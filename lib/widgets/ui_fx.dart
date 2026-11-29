@@ -72,10 +72,10 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
   double _prevBass = 0;
   double _kick = 0;
 
-  // Bass → speed. [_peak] follows the loudest recent bass so quiet and loud
-  // songs both hit full speed on their drops; [_speed] glides toward the
-  // target (quick to rush, slow to settle) so the motion never jerks.
-  double _peak = 0.2;
+  // Bass → speed. Beat.drive says how hard the bass hits compared with the
+  // song's own quiet and loud parts (your volume doesn't matter); [_speed]
+  // glides toward the target (quick to rush, slow to settle) so the motion
+  // never jerks.
   double _speed = 1;
   String? _lastSong;
   Offset? _lastMouse;
@@ -113,6 +113,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     final id = widget.player.currentId.value;
     if (id == null || id == _lastSong) return;
     _lastSong = id;
+    Beat.instance.newSong();
     if (!_motion || _size == Size.zero) return;
     final wide = _size.width >= 860;
     _bursts.add(_Burst(Offset(_size.width / 2, _size.height - (wide ? 52 : 140)), _rnd.nextInt(1 << 20)));
@@ -168,10 +169,9 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     if (_motes.isEmpty) _seed(_size);
 
     Beat.instance.step();
-    final bass = Beat.instance.bass.clamp(0.0, 1.0);
-    final energy = Beat.instance.energy.clamp(0.0, 1.0);
-    if (bass - _prevBass > 0.1) _kick = 1;
-    _prevBass = bass;
+    final drive = Beat.instance.drive.clamp(0.0, 1.0);
+    if (drive - _prevBass > 0.25) _kick = 1;
+    _prevBass = drive;
     _kick = math.max(0.0, _kick - dt * 3);
 
     final playing = widget.player.playing && _motion;
@@ -180,11 +180,8 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
 
     final theme = Clay.current.id;
 
-    // How hard the bass is hitting, relative to this song's own drops.
-    _peak = math.max(math.max(bass, 0.12), _peak - dt * 0.07 * _peak);
-    final hit = ((bass / _peak - 0.42) / 0.58).clamp(0.0, 1.0);
     final heavy = theme == 'harvest' || theme == 'western' ? 4.0 : 8.0; // leaves and dust rush less
-    final target = playing ? 1 + heavy * math.pow(hit, 1.6).toDouble() + energy * 0.6 : 1.0;
+    final target = playing ? 1 + heavy * math.pow(drive, 1.6).toDouble() : 1.0;
     final rate = target > _speed ? 10.0 : 2.2;
     _speed += (target - _speed) * (1 - math.exp(-rate * dt));
 
@@ -253,7 +250,8 @@ class _FxPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final theme = Clay.current.id;
-    final bass = Beat.instance.bass.clamp(0.0, 1.0);
+    // The song's own bass (not your volume), like the particles' speed.
+    final bass = Beat.instance.drive.clamp(0.0, 1.0);
     final accent = Clay.candle;
     final boil = StopMotion.instance.frame % 3;
     final speed = s._speed;

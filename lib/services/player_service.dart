@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
 import '../models/models.dart' show Song;
+import 'beat.dart';
 import 'library.dart';
 
 /// Wraps the mpv player: queue, transport, shuffle/repeat, lock screen.
@@ -129,14 +130,7 @@ class PlayerService extends ChangeNotifier {
 
     // Visualizer feed: 20 bands, ~20 fps. The FFT only runs while the
     // visualizer is on screen (the stream is lazy).
-    player.setSpectrum(const SpectrumSettings(
-      bandCount: 20,
-      bandLowHz: 40,
-      bandHighHz: 16000,
-      emitInterval: Duration(milliseconds: 50),
-      attackSmoothing: 0.6,
-      releaseSmoothing: 0.18,
-    ));
+    player.setSpectrum(Beat.spectrumSettings);
 
     // Shuffle is ours (see playSongs); keep mpv's own shuffle off.
     if (player.state.playback.shuffle) await player.setShuffle(false);
