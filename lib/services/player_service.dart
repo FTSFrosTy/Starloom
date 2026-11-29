@@ -92,9 +92,15 @@ class PlayerService extends ChangeNotifier {
     }));
     // [shuffle] is our own sticky mode (like Spotify's button), not mpv's
     // flag, which gets switched off and on while loading new lists.
+    // [loop] is the repeat button's setting. mpv's own value can briefly
+    // echo other modes while switching; if it ever stays different, put
+    // the button's setting back.
     _subs.add(player.stream.loop.listen((v) {
-      loop = v;
-      notifyListeners();
+      if (v != loop) {
+        Future<void>.delayed(const Duration(milliseconds: 400), () {
+          if (player.state.playback.loop != loop) player.setLoop(loop);
+        });
+      }
     }));
     _subs.add(player.stream.duration.listen((v) {
       duration = v;
@@ -125,6 +131,9 @@ class PlayerService extends ChangeNotifier {
       releaseSmoothing: 0.18,
     ));
 
+    // Shuffle is ours (see playSongs); keep mpv's own shuffle off.
+    if (player.state.playback.shuffle) await player.setShuffle(false);
+
     // Lock screen, Control Center, AirPods, Windows media keys.
     await player.setMediaSession(const MediaSession(
       appName: 'Starloom',
@@ -135,13 +144,12 @@ class PlayerService extends ChangeNotifier {
         MediaAction.next,
         MediaAction.previous,
         MediaAction.seek,
-        MediaAction.setShuffle,
-        MediaAction.setRepeatMode,
       },
     ));
   }
 
   void _onPlaylist(Playlist pl) {
+    if (_bulk > 0) return;
     // One queue row per mpv playlist entry, so a row's number is the
     // entry's number (tapping row 5 plays entry 5). Entries the library
     // doesn't know (yet) get a stand-in from their own tags.
@@ -205,9 +213,20 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The list you started playing (playlist, album…), in its own order.
+  /// Shuffle on/off rebuilds the queue from it.
+  List<Song> _context = const [];
+  List<String> get contextIds => [for (final s in _context) s.id];
+
+  /// While the queue is being rebuilt entry by entry, hold UI updates.
+  int _bulk = 0;
+
   /// Replace the queue with [songs] and start at [start]. With shuffle on,
   /// that song plays first and the rest come in random order; turning
   /// shuffle off later puts the list back in order.
+  ///
+  /// Shuffling is done here, not by mpv: mpv's own shuffle mode (and the
+  /// OS media controls toggling it) reshuffles behind our back.
   Future<void> playSongs(List<Song> songs, int start, {bool shuffled = false, String? from}) async {
     if (songs.isEmpty) return;
     playingFrom = from;
@@ -215,20 +234,26 @@ class PlayerService extends ChangeNotifier {
       shuffle = true;
       onModesChanged?.call(shuffle, loop);
     }
+    _context = List.of(songs);
     final at = shuffled ? Random().nextInt(songs.length) : start.clamp(0, songs.length - 1);
-    // mpv's own shuffle flag would scramble the list as it loads.
-    if (player.state.playback.shuffle) await player.setShuffle(false);
+    final list = shuffle ? _shuffledFrom(songs, at) : songs;
     queuedAhead = 0;
-    await player.openAll(songs.map(_media).toList(), index: at, play: true);
-    if (shuffle) await _shuffleAroundCurrent();
+    await player.openAll(list.map(_media).toList(), index: shuffle ? 0 : at, play: true);
     notifyListeners();
   }
 
+  /// [songs] with the one at [at] first and the rest in random order.
+  static List<Song> _shuffledFrom(List<Song> songs, int at) {
+    final rest = [for (var i = 0; i < songs.length; i++) if (i != at) songs[i]]..shuffle(Random());
+    return [songs[at], ...rest];
+  }
+
   /// Puts back the last session's queue, paused at the same spot.
-  Future<void> restoreQueue(List<Song> songs, int index, {Duration position = Duration.zero, String? from, int queuedAhead = 0}) async {
+  Future<void> restoreQueue(List<Song> songs, int index,
+      {Duration position = Duration.zero, String? from, int queuedAhead = 0, List<Song>? context}) async {
     if (songs.isEmpty) return;
     playingFrom = from;
-    if (player.state.playback.shuffle) await player.setShuffle(false);
+    _context = context == null || context.isEmpty ? List.of(songs) : context;
     await player.openAll(songs.map(_media).toList(), index: index.clamp(0, songs.length - 1), play: false);
     // The file has to be open before mpv can seek in it.
     for (var i = 0; i < 40 && duration == Duration.zero; i++) {
@@ -239,29 +264,23 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Shuffles the queue but keeps the playing song first, so every other
-  /// song is still ahead of you.
-  Future<void> _shuffleAroundCurrent() async {
-    final id = current?.id ?? currentId.value;
-    final order = [for (final m in player.state.playback.playlist.items) m.extras?['id']].join('|');
-    await player.setShuffle(true);
-    queuedAhead = 0;
-    // The new order arrives from mpv a moment later: wait for it, then put
-    // the playing song first so every other song is still ahead.
-    for (var t = 0; t < 25; t++) {
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      final items = player.state.playback.playlist.items;
-      final changed = [for (final m in items) m.extras?['id']].join('|') != order;
-      if (!changed && items.length > 2 && t < 24) continue;
-      final i = player.state.playback.playlist.index;
-      if (i > 0) await player.move(i, 0);
-      return;
+  /// Rebuilds the queue around the playing song without interrupting it:
+  /// [before] goes ahead of it, [after] follows it.
+  Future<void> _rebuildAround(List<Song> before, List<Song> after, {int queued = 0}) async {
+    _bulk++;
+    try {
+      await player.clearPlaylist(keepCurrent: true);
+      for (final s in after) {
+        await player.add(_media(s));
+      }
+      for (var i = 0; i < before.length; i++) {
+        await player.insert(i, _media(before[i]));
+      }
+    } finally {
+      _bulk--;
     }
-  }
-
-  Future<void> togglePlay() async {
-    if (current == null) return;
-    playing ? await player.pause() : await player.play();
+    queuedAhead = queued;
+    _onPlaylist(player.state.playback.playlist);
   }
 
   Future<void> next() async {
@@ -288,12 +307,20 @@ class PlayerService extends ChangeNotifier {
     shuffle = !shuffle;
     notifyListeners();
     onModesChanged?.call(shuffle, loop);
-    if (queue.isEmpty) return;
+    final cur = current;
+    if (cur == null || queue.isEmpty) return;
+    // Songs you queued by hand stay next either way.
+    final end = (index + 1 + queuedAhead).clamp(index + 1, queue.length);
+    final queued = queue.sublist(index + 1, end);
+    final context = _context.isEmpty ? List.of(queue) : _context;
+    final pos = context.indexWhere((s) => s.id == cur.id);
+    final others = [for (var i = 0; i < context.length; i++) if (i != pos) context[i]];
     if (shuffle) {
-      await _shuffleAroundCurrent();
+      await _rebuildAround(const [], [...queued, ...(others..shuffle(Random()))], queued: queued.length);
     } else {
-      queuedAhead = 0;
-      await player.setShuffle(false); // back to the original order
+      final before = pos < 0 ? const <Song>[] : context.sublist(0, pos);
+      final after = pos < 0 ? context : context.sublist(pos + 1);
+      await _rebuildAround(before, [...queued, ...after], queued: queued.length);
     }
   }
 

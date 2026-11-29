@@ -42,6 +42,7 @@ class SessionKeeper {
             position: pos,
             from: raw['from'] as String?,
             queuedAhead: (raw['queuedAhead'] as num?)?.toInt() ?? 0,
+            context: [for (final id in ((raw['context'] as List?) ?? const [])) ?_library.byId('$id')],
           );
         }
       }
@@ -91,6 +92,7 @@ class SessionKeeper {
       'posMs': _player.position.inMilliseconds,
       'from': _player.playingFrom,
       'queuedAhead': _player.queuedAhead,
+      'context': _player.contextIds,
     };
     // Skip identical saves (paused, nothing changed).
     final secs = _player.position.inSeconds;
