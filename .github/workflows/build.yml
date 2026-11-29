@@ -40,7 +40,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --dart-define=STARLOOM_BUILD=${{ github.run_number }}
 
       - name: Build Apple Watch app
         run: bash tool/watch/build_watch.sh
@@ -84,7 +84,7 @@ jobs:
         run: flutter pub get
 
       - name: Build
-        run: flutter build windows --release
+        run: flutter build windows --release --dart-define=STARLOOM_BUILD=${{ github.run_number }}
 
       - name: Package
         shell: pwsh

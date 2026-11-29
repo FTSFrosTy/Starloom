@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../services/app_scope.dart';
+import '../services/updater.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
@@ -229,7 +230,11 @@ class SettingsScreen extends StatelessWidget {
               title: 'About',
               seed: 1020,
               children: [
-                Text('Starloom 0.2', style: Clay.title(22)),
+                Text('Starloom ${Updater.version}', style: Clay.title(22)),
+                if (Updater.instance.supported) ...[
+                  const SizedBox(height: 8),
+                  const _UpdateCheck(),
+                ],
                 const SizedBox(height: 4),
                 Text('Plays your own music files. Audio engine: mpv (LGPL).', style: Clay.book(15)),
                 const SizedBox(height: 8),
@@ -270,6 +275,57 @@ class _Section extends StatelessWidget {
             ...children,
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _UpdateCheck extends StatefulWidget {
+  const _UpdateCheck();
+
+  @override
+  State<_UpdateCheck> createState() => _UpdateCheckState();
+}
+
+class _UpdateCheckState extends State<_UpdateCheck> {
+  String? _note;
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = Updater.instance;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) => Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (u.available)
+            ClayButton(
+              label: u.busy ? (u.status ?? 'Updating…') : 'Update to build ${u.latest}',
+              icon: Icons.download_rounded,
+              color: Clay.candle,
+              onTap: u.busy ? null : u.install,
+            )
+          else
+            ClayButton(
+              label: _busy ? 'Checking…' : 'Check for updates',
+              icon: Icons.refresh_rounded,
+              onTap: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      final found = await u.check();
+                      if (!mounted) return;
+                      setState(() {
+                        _busy = false;
+                        _note = found ? null : (u.latest == null ? "Couldn't reach GitHub." : "You're on the newest build.");
+                      });
+                    },
+            ),
+          if (_note != null && !u.available) Text(_note!, style: Clay.book(15)),
+        ],
       ),
     );
   }

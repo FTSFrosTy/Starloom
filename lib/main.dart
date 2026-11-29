@@ -20,6 +20,7 @@ import 'services/connect.dart';
 import 'services/session.dart';
 import 'services/sync.dart';
 import 'services/watch_bridge.dart';
+import 'services/updater.dart';
 import 'services/user_data.dart';
 import 'theme/palette.dart';
 import 'widgets/clay.dart';
@@ -132,6 +133,7 @@ Future<void> _start() async {
     await connect.init();
     await watch.init();
     await covers.init();
+    Updater.instance.start();
   }));
 }
 
@@ -212,7 +214,12 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
           // Dark status bar icons on the light themes.
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: Clay.current.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-            child: TapFx(child: UiFx(player: AppScope.of(context).player, child: child!)),
+            child: TapFx(
+              child: UiFx(
+                player: AppScope.of(context).player,
+                child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner()]),
+              ),
+            ),
           );
         },
         home: const HomeShell(),
