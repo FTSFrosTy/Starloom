@@ -142,31 +142,43 @@ class PlayerService extends ChangeNotifier {
   }
 
   void _onPlaylist(Playlist pl) {
+    // One queue row per mpv playlist entry, so a row's number is the
+    // entry's number (tapping row 5 plays entry 5). Entries the library
+    // doesn't know (yet) get a stand-in from their own tags.
     final songs = <Song>[];
-    var newIndex = -1;
-    for (var i = 0; i < pl.items.length; i++) {
-      final id = pl.items[i].extras?['id'];
+    for (final item in pl.items) {
+      final id = item.extras?['id'];
       final song = id is String ? (_library.byId(id) ?? remote[id]) : null;
-      if (song == null) continue;
-      if (i == pl.index) newIndex = songs.length;
-      songs.add(song);
+      songs.add(song ??
+          Song(
+            id: id is String ? id : item.uri,
+            path: item.uri,
+            title: (item.extras?['title'] as String?) ?? Uri.decodeComponent(item.uri.split('/').last),
+            artist: (item.extras?['artist'] as String?) ?? '',
+            album: (item.extras?['album'] as String?) ?? '',
+            durationMs: 0,
+            size: 0,
+            modifiedMs: 0,
+            hasTags: true,
+          ));
     }
-    queue = songs;
+    final newIndex = pl.index;
     final before = currentId.value;
-    final songChanged = newIndex != index || current?.id != before;
-    index = newIndex;
-    final now = current?.id;
-    if (newIndex != index) {
+    final oldIndex = index;
+    queue = songs;
+    if (newIndex != oldIndex) {
       // Moving forward one step uses up a hand-queued song; jumping
       // anywhere else leaves the hand-queued block behind.
-      if (newIndex == index + 1 && queuedAhead > 0) {
+      if (newIndex == oldIndex + 1 && queuedAhead > 0) {
         queuedAhead--;
-      } else if (newIndex != index + 1) {
+      } else if (newIndex != oldIndex + 1) {
         queuedAhead = 0;
       }
     }
+    index = newIndex;
     queuedAhead = queuedAhead.clamp(0, (songs.length - newIndex - 1).clamp(0, 1 << 20));
-    if (songChanged && now != null && now != before) {
+    final now = current?.id;
+    if (now != null && now != before) {
       if (sleepAfterSong && before != null) {
         sleepAfterSong = false;
         player.pause();
@@ -231,17 +243,19 @@ class PlayerService extends ChangeNotifier {
   /// song is still ahead of you.
   Future<void> _shuffleAroundCurrent() async {
     final id = current?.id ?? currentId.value;
+    final order = [for (final m in player.state.playback.playlist.items) m.extras?['id']].join('|');
     await player.setShuffle(true);
     queuedAhead = 0;
-    // The new order arrives from mpv a moment later.
-    for (var t = 0; t < 10; t++) {
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+    // The new order arrives from mpv a moment later: wait for it, then put
+    // the playing song first so every other song is still ahead.
+    for (var t = 0; t < 25; t++) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
       final items = player.state.playback.playlist.items;
-      final i = items.indexWhere((m) => m.extras?['id'] == id);
-      if (i >= 0) {
-        if (i > 0) await player.move(i, 0);
-        return;
-      }
+      final changed = [for (final m in items) m.extras?['id']].join('|') != order;
+      if (!changed && items.length > 2 && t < 24) continue;
+      final i = player.state.playback.playlist.index;
+      if (i > 0) await player.move(i, 0);
+      return;
     }
   }
 
@@ -293,6 +307,12 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
     onModesChanged?.call(shuffle, loop);
     await player.setLoop(nextLoop);
+    // Repeat-one is easy to leave on by accident: say so.
+    errors.value = switch (nextLoop) {
+      Loop.file => 'Repeat one: this song will play over and over. Tap repeat again to turn it off.',
+      Loop.playlist => 'Repeat all',
+      _ => 'Repeat off',
+    };
   }
 
   /// Straight after the current song, ahead of anything already queued.

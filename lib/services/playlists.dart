@@ -27,7 +27,26 @@ class PlaylistStore extends ChangeNotifier {
     if (raw is Map && raw['deleted'] is Map) {
       (raw['deleted'] as Map).forEach((k, v) => deleted[k as String] = (v as num).toInt());
     }
+    // Once: older imports could list the same file twice (two Spotify
+    // versions of one song), which played it back to back.
+    if (raw is Map && raw['dedupedV1'] != true) {
+      for (final pl in playlists) {
+        final seen = <String>{};
+        pl.songIds.retainWhere(seen.add);
+      }
+      await _save();
+    }
     notifyListeners();
+  }
+
+  /// Removes repeats of the same song from a playlist (keeps the first).
+  Future<int> removeDuplicates(Playlist pl) async {
+    final seen = <String>{};
+    final before = pl.songIds.length;
+    pl.songIds.retainWhere(seen.add);
+    final n = before - pl.songIds.length;
+    if (n > 0) await _save(pl);
+    return n;
   }
 
   Future<void> _save([Playlist? changed]) async {
@@ -36,6 +55,7 @@ class PlaylistStore extends ChangeNotifier {
     await _storage.write('playlists.json', {
       'playlists': playlists.map((p) => p.toJson()).toList(),
       'deleted': deleted,
+      'dedupedV1': true,
     });
   }
 
@@ -142,10 +162,15 @@ class PlaylistStore extends ChangeNotifier {
 // ---------------------------------------------------------------------------
 
 class ImportReport {
-  ImportReport({required this.matched, required this.missing, required this.streaming, required this.skippedLines});
+  ImportReport({required this.matched, required this.missing, required this.streaming, required this.skippedLines, this.duplicates = 0});
 
-  /// Matched song ids, in playlist order (duplicates kept).
+  /// Matched song ids, in playlist order, each song once.
   final List<String> matched;
+
+  /// Lines that matched a song already in the list (e.g. two Spotify
+  /// versions of a song you only have one file of). Left out so the same
+  /// song doesn't play twice.
+  final int duplicates;
   final List<MissingEntry> missing;
   final List<MissingEntry> streaming;
   final int skippedLines;
@@ -197,6 +222,16 @@ ImportReport importSpotifyList(String text, List<Song> library, {Map<String, Str
   }
 
   final matched = <String>[];
+  final seen = <String>{};
+  var duplicates = 0;
+  void add(Song s) {
+    if (seen.add(s.id)) {
+      matched.add(s.id);
+    } else {
+      duplicates++;
+    }
+  }
+
   final missing = <MissingEntry>[];
   final streaming = <MissingEntry>[];
   var skipped = 0;
@@ -209,7 +244,7 @@ ImportReport importSpotifyList(String text, List<Song> library, {Map<String, Str
       final title = trackTitles[id];
       final song = title == null ? null : _bestMatch(_LocalEntry('', '', title, 0), byTitle);
       if (song != null) {
-        matched.add(song.id);
+        add(song);
       } else {
         streaming.add(MissingEntry(title: title ?? 'Spotify track $id', artist: '', album: '', seconds: 0, streaming: true));
       }
@@ -222,12 +257,12 @@ ImportReport importSpotifyList(String text, List<Song> library, {Map<String, Str
     }
     final song = _bestMatch(e, byTitle);
     if (song != null) {
-      matched.add(song.id);
+      add(song);
     } else {
       missing.add(MissingEntry(title: e.title, artist: e.artist, album: e.album, seconds: e.seconds, streaming: false));
     }
   }
-  return ImportReport(matched: matched, missing: missing, streaming: streaming, skippedLines: skipped);
+  return ImportReport(matched: matched, missing: missing, streaming: streaming, skippedLines: skipped, duplicates: duplicates);
 }
 
 Song? _bestMatch(_LocalEntry e, Map<String, List<Song>> byTitle) {

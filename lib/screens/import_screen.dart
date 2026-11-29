@@ -176,6 +176,7 @@ class _ImportScreenState extends State<ImportScreen> {
                   _stat(Icons.check_circle_rounded, Clay.moss, '${r.matched.length} matched to your files'),
                   _stat(Icons.help_rounded, Clay.rose, '${r.missing.length} not found in your folders'),
                   _stat(Icons.cloud_rounded, Clay.ghost, '${r.streaming.length} Spotify songs you don\'t have as files'),
+                  if (r.duplicates > 0) _stat(Icons.copy_all_rounded, Clay.ash, '${r.duplicates} repeats of the same file left out'),
                   if (r.skippedLines > 0) _stat(Icons.remove_circle_outline, Clay.ash, '${r.skippedLines} lines weren\'t Spotify links'),
                   const SizedBox(height: 14),
                   ClayButton(
