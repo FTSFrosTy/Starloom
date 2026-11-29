@@ -13,7 +13,8 @@ import 'clay.dart';
 /// Music-reactive layer drawn over the whole app (never blocks input):
 ///
 /// * themed motes drifting across the screen — embers, fireflies, dust,
-///   snow or falling leaves — that get kicked by the kick drum,
+///   snow or falling leaves — at different depths, that rush forward with
+///   the bass (old-school Trap Nation style) and streak when they're fast,
 /// * a warm glow breathing in from the screen edges with the bass,
 /// * a clay splat + flash when the song changes,
 /// * a little trail of clay crumbs behind the mouse on PC.
@@ -31,10 +32,16 @@ class UiFx extends StatefulWidget {
 }
 
 class _Mote {
-  _Mote(this.x, this.y, this.vx, this.vy, this.size, this.seed);
+  _Mote(this.x, this.y, this.vx, this.vy, this.size, this.seed, this.z);
   double x, y, vx, vy, size;
   double spin = 0;
   final int seed;
+
+  /// Depth: 0.3 far away (small, dim, slow) … 1.25 close (big, fast).
+  final double z;
+
+  /// Velocity drawn last frame (for the motion streak).
+  double dx = 0, dy = 0;
 }
 
 class _Burst {
@@ -64,6 +71,12 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
   double _flash = 0;
   double _prevBass = 0;
   double _kick = 0;
+
+  // Bass → speed. [_peak] follows the loudest recent bass so quiet and loud
+  // songs both hit full speed on their drops; [_speed] glides toward the
+  // target (quick to rush, slow to settle) so the motion never jerks.
+  double _peak = 0.2;
+  double _speed = 1;
   String? _lastSong;
   Offset? _lastMouse;
 
@@ -105,9 +118,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     _bursts.add(_Burst(Offset(_size.width / 2, _size.height - (wide ? 52 : 140)), _rnd.nextInt(1 << 20)));
     if (_bursts.length > 3) _bursts.removeAt(0);
     _flash = 1;
-    for (final m in _motes) {
-      m.vy -= 40 + _rnd.nextDouble() * 50; // everything jumps
-    }
+    _speed = math.max(_speed, 5); // a whoosh into the new song
     _wake();
   }
 
@@ -140,11 +151,14 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
         : falls
             ? -10.0
             : size.height + 10;
-    final vx = sideways ? 14 + _rnd.nextDouble() * 22 : (_rnd.nextDouble() - 0.5) * 12;
-    final vy = falls ? 14 + _rnd.nextDouble() * 22 : (sideways ? (_rnd.nextDouble() - 0.5) * 6 : -(10 + _rnd.nextDouble() * 22));
     final big = (size.shortestSide / 700).clamp(1.0, 2.0);
-    final sz = (theme == 'harvest' ? 4.0 + _rnd.nextDouble() * 3 : 1.4 + _rnd.nextDouble() * 2.4) * big;
-    return _Mote(x, y, vx, vy, sz, _rnd.nextInt(1 << 20));
+    // Mostly far-away motes, a few close ones.
+    final z = 0.3 + math.pow(_rnd.nextDouble(), 1.7).toDouble() * 0.95;
+    final drift = (18 + _rnd.nextDouble() * 20) * big;
+    final vx = sideways ? drift : (_rnd.nextDouble() - 0.5) * 10 * big;
+    final vy = falls ? drift : (sideways ? (_rnd.nextDouble() - 0.5) * 5 : -drift);
+    final sz = (theme == 'harvest' ? 3.2 + _rnd.nextDouble() * 2 : 1.1 + _rnd.nextDouble() * 1.2) * big * (0.55 + z * 0.9);
+    return _Mote(x, y, vx, vy, sz, _rnd.nextInt(1 << 20), z);
   }
 
   void _tick(Duration now) {
@@ -165,17 +179,28 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     _flash = math.max(0.0, _flash - dt * 2.2);
 
     final theme = Clay.current.id;
-    final speed = 0.6 + energy * 1.6;
+
+    // How hard the bass is hitting, relative to this song's own drops.
+    _peak = math.max(math.max(bass, 0.12), _peak - dt * 0.07 * _peak);
+    final hit = ((bass / _peak - 0.42) / 0.58).clamp(0.0, 1.0);
+    final heavy = theme == 'harvest' || theme == 'western' ? 4.0 : 8.0; // leaves and dust rush less
+    final target = playing ? 1 + heavy * math.pow(hit, 1.6).toDouble() + energy * 0.6 : 1.0;
+    final rate = target > _speed ? 10.0 : 2.2;
+    _speed += (target - _speed) * (1 - math.exp(-rate * dt));
+
+    final t = now.inMicroseconds / 1e6;
     for (var i = 0; i < _motes.length; i++) {
       final m = _motes[i];
-      final sway = math.sin(m.seed * 0.01 + now.inMilliseconds / 900.0) * 10;
-      m.x += (m.vx + sway) * dt * speed;
-      m.y += m.vy * dt * speed - (_kick * 30 * dt * (theme == 'snow' ? -0.4 : 1));
-      m.spin += dt * (1 + m.size * 0.2);
-      // Ease kicks back toward drifting speed.
-      final base = theme == 'snow' || theme == 'harvest' ? 20.0 : (theme == 'western' ? 0.0 : -18.0);
-      m.vy += (base - m.vy) * dt * 0.8;
-      if (m.y < -20 || m.y > _size.height + 20 || m.x < -20 || m.x > _size.width + 20) {
+      // A gentle wander that fades out when they rush (straight, clean streaks).
+      final sway = math.sin(m.seed * 0.01 + t * 1.1) * 9 / math.sqrt(_speed);
+      final dx = (m.vx * _speed + (theme == 'western' ? 0 : sway)) * m.z;
+      final dy = (m.vy * _speed + (theme == 'western' ? sway * 0.4 : 0)) * m.z;
+      m.x += dx * dt;
+      m.y += dy * dt;
+      m.dx = dx;
+      m.dy = dy;
+      m.spin += dt * (1 + m.size * 0.2) * math.sqrt(_speed);
+      if (m.y < -40 || m.y > _size.height + 40 || m.x < -40 || m.x > _size.width + 40) {
         _motes[i] = _spawn(_size);
         if (theme == 'western') _motes[i].x = -10;
       }
@@ -231,6 +256,7 @@ class _FxPainter extends CustomPainter {
     final bass = Beat.instance.bass.clamp(0.0, 1.0);
     final accent = Clay.candle;
     final boil = StopMotion.instance.frame % 3;
+    final speed = s._speed;
 
     // Edge glow breathing with the bass (and a little on every kick).
     final glow = s._show * (0.05 + 0.2 * bass + 0.1 * s._kick);
@@ -259,13 +285,32 @@ class _FxPainter extends CustomPainter {
     if (s._show > 0.01) {
       final glowPaint = Paint()..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
       final body = Paint();
+      final streak = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
+      // Motion streak: where the mote was over the last ~40 ms.
+      void trail(_Mote m, Color c, double a, double width) {
+        final len = math.sqrt(m.dx * m.dx + m.dy * m.dy) * 0.04;
+        if (len < width * 1.5) return;
+        final at = Offset(m.x, m.y);
+        final from = at - Offset(m.dx, m.dy) * 0.04;
+        streak
+          ..strokeWidth = width
+          ..shader = ui.Gradient.linear(from, at, [c.withValues(alpha: 0), c.withValues(alpha: a)]);
+        canvas.drawLine(from, at, streak);
+      }
+
       for (final m in s._motes) {
-        final tw = 0.55 + 0.45 * math.sin(m.seed * 0.37 + m.spin * 2.3);
-        final a = s._show * (0.35 + 0.5 * tw) * (0.7 + 0.6 * bass).clamp(0.0, 1.0);
+        final tw = 0.6 + 0.4 * math.sin(m.seed * 0.37 + m.spin * 2.3);
+        // Far motes are dim, close ones bright; everything brightens on the bass.
+        final depth = (0.35 + 0.55 * m.z).clamp(0.0, 1.0);
+        final a = (s._show * tw * depth * (0.75 + 0.35 * bass + 0.04 * speed)).clamp(0.0, 1.0);
         final at = Offset(m.x, m.y);
         switch (theme) {
           case 'snow':
             body.color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.9);
+            trail(m, const Color(0xFFFFFFFF), a * 0.6, m.size * 1.6);
             canvas.drawCircle(at, m.size * 1.2, body);
           case 'harvest':
             canvas.save();
@@ -276,14 +321,18 @@ class _FxPainter extends CustomPainter {
             canvas.restore();
           case 'western':
             body.color = Clay.bone.withValues(alpha: a * 0.45);
+            trail(m, Clay.bone, a * 0.3, m.size * 1.4);
             canvas.drawCircle(at, m.size, body);
           default:
-            // Embers / fireflies: soft halo plus a hot core.
+            // Embers / fireflies: soft halo, a streak when they rush, a hot core.
             final c = theme == 'moonlit' && m.seed % 3 == 0 ? Clay.ghost : accent;
-            glowPaint.shader = ui.Gradient.radial(at, m.size * 5, [c.withValues(alpha: a * 0.45), c.withValues(alpha: 0)]);
-            canvas.drawCircle(at, m.size * 5, glowPaint);
-            body.color = Color.lerp(c, const Color(0xFFFFF6D8), 0.5)!.withValues(alpha: a);
-            canvas.drawCircle(at, m.size * (0.8 + 0.2 * boil), body);
+            final hot = Color.lerp(c, const Color(0xFFFFF6D8), 0.5)!;
+            final halo = m.size * (4 + 2 * m.z);
+            glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.4), c.withValues(alpha: 0)]);
+            canvas.drawCircle(at, halo, glowPaint);
+            trail(m, hot, a * 0.85, m.size * 1.5);
+            body.color = hot.withValues(alpha: a);
+            canvas.drawCircle(at, m.size * 0.85, body);
         }
       }
     }
