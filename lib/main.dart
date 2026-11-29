@@ -14,6 +14,7 @@ import 'services/cover_finder.dart';
 import 'services/eq.dart';
 import 'services/library.dart';
 import 'services/player_service.dart';
+import 'services/party.dart';
 import 'services/playlists.dart';
 import 'services/storage.dart';
 import 'services/connect.dart';
@@ -25,6 +26,7 @@ import 'services/user_data.dart';
 import 'theme/palette.dart';
 import 'widgets/clay.dart';
 import 'widgets/nav.dart';
+import 'widgets/party.dart';
 import 'widgets/tap_fx.dart';
 import 'widgets/ui_fx.dart';
 
@@ -110,6 +112,7 @@ Future<void> _start() async {
   final connect = ConnectService(storage, library, player, sync);
   final watch = WatchBridge(storage, library, playlists, user);
   final covers = CoverFinder(storage, library);
+  PartyService.instance = PartyService(storage, library, player);
 
   runApp(AppScope(
     library: library,
@@ -132,6 +135,7 @@ Future<void> _start() async {
     await sync.init();
     await connect.init();
     await watch.init();
+    await PartyService.instance.init();
     await covers.init();
     Updater.instance.start();
   }));
@@ -217,7 +221,7 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
             child: TapFx(
               child: UiFx(
                 player: AppScope.of(context).player,
-                child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner()]),
+                child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner(), const PartyBanner()]),
               ),
             ),
           );

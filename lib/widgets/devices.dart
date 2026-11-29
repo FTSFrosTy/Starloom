@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../services/app_scope.dart';
+import '../services/party.dart';
 import '../services/cast.dart';
 import '../services/connect.dart';
 import '../theme/palette.dart';
+import 'party.dart' show showParty;
 import 'song_tile.dart' show promptText;
 
 /// The "Connect to a device" button. Lights up while casting.
@@ -174,6 +176,33 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                     style: TextStyle(color: Clay.ash, fontSize: 12.5),
                   ),
                 ),
+
+              // ---- listening party ----
+              _header('Listening party'),
+              ListenableBuilder(
+                listenable: PartyService.instance,
+                builder: (context, _) {
+                  final party = PartyService.instance;
+                  return _tile(
+                    icon: Icons.celebration_rounded,
+                    title: party.hosting
+                        ? 'Your party is on'
+                        : party.inParty
+                            ? 'In ${party.joinedHost ?? 'a'}\'s party'
+                            : 'Host or join a party',
+                    subtitle: party.hosting
+                        ? '${party.listenerNames.length} listening · tap for the link'
+                        : party.inParty
+                            ? 'Tap to see who\'s here or leave'
+                            : 'Listen together over the internet. Share a link in Discord',
+                    selected: party.hosting || party.inParty,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      showParty(context);
+                    },
+                  );
+                },
+              ),
 
               // ---- speakers & TVs ----
               _header('Speakers & TVs', trailing: connect.scanning

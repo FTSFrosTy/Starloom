@@ -24,6 +24,13 @@ class PlayerService extends ChangeNotifier {
   /// Songs streamed from the PC (not in the local library), by id.
   final Map<String, Song> remote = {};
 
+  /// Set while listening to someone else's party: the host picks the songs.
+  PartyGuest? partyGuest;
+  bool get inParty => partyGuest != null;
+  Loop? _loopBeforeParty;
+
+  void _hostDecides() => errors.value = 'In a party the host picks the songs. Leave the party to play your own.';
+
   List<Song> queue = const [];
 
   /// How many songs right after the current one were added by hand
@@ -191,7 +198,7 @@ class PlayerService extends ChangeNotifier {
         sleepAfterSong = false;
         player.pause();
       }
-      onSongStarted?.call(now);
+      if (!now.startsWith('party::')) onSongStarted?.call(now);
     }
     currentId.value = now;
     notifyListeners();
@@ -229,6 +236,8 @@ class PlayerService extends ChangeNotifier {
   /// OS media controls toggling it) reshuffles behind our back.
   Future<void> playSongs(List<Song> songs, int start, {bool shuffled = false, String? from}) async {
     if (songs.isEmpty) return;
+    // Picking your own music takes you out of a party.
+    partyGuest?.leave();
     playingFrom = from;
     if (shuffled && !shuffle) {
       shuffle = true;
@@ -284,16 +293,20 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> togglePlay() async {
+    final guest = partyGuest;
+    if (guest != null) return guest.togglePause();
     if (current == null) return;
     playing ? await player.pause() : await player.play();
   }
 
   Future<void> next() async {
+    if (inParty) return _hostDecides();
     await player.next();
   }
 
   /// Like most players: restart the song if we're past 3 s, else go back.
   Future<void> previous() async {
+    if (inParty) return _hostDecides();
     if (position > const Duration(seconds: 3) || index <= 0) {
       await seek(Duration.zero);
     } else {
@@ -302,13 +315,21 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> seek(Duration d) {
+    if (inParty) {
+      _hostDecides();
+      return Future.value();
+    }
     _output?.seek(d);
     return player.seek(d);
   }
 
-  Future<void> jumpTo(int i) => player.jump(i);
+  Future<void> jumpTo(int i) async {
+    if (inParty) return _hostDecides();
+    await player.jump(i);
+  }
 
   Future<void> toggleShuffle() async {
+    if (inParty) return _hostDecides();
     shuffle = !shuffle;
     notifyListeners();
     onModesChanged?.call(shuffle, loop);
@@ -330,6 +351,7 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<void> cycleLoop() async {
+    if (inParty) return _hostDecides();
     final nextLoop = switch (loop) {
       Loop.off => Loop.playlist,
       Loop.playlist => Loop.file,
@@ -349,6 +371,7 @@ class PlayerService extends ChangeNotifier {
 
   /// Straight after the current song, ahead of anything already queued.
   Future<void> playNext(Song s) async {
+    if (inParty) return _hostDecides();
     if (current == null) return playSongs([s], 0);
     queuedAhead++;
     await player.insert(player.state.playback.playlist.index + 1, _media(s));
@@ -357,6 +380,7 @@ class PlayerService extends ChangeNotifier {
   /// After the current song and the songs you already queued, but before
   /// the rest of the album/playlist.
   Future<void> addToQueue(Song s) async {
+    if (inParty) return _hostDecides();
     if (current == null) return playSongs([s], 0);
     final at = player.state.playback.playlist.index + 1 + queuedAhead;
     queuedAhead++;
@@ -405,6 +429,46 @@ class PlayerService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---------------------------------------------------------------------
+  // Listening parties (guest side). The party code drives these directly.
+  // ---------------------------------------------------------------------
+
+  /// Joined a party: repeat off for now (the host decides what's next),
+  /// without touching the repeat setting you saved.
+  Future<void> enterParty(PartyGuest guest) async {
+    partyGuest = guest;
+    _loopBeforeParty ??= loop;
+    loop = Loop.off;
+    await player.setLoop(Loop.off);
+    notifyListeners();
+  }
+
+  /// Left the party: stop the stream, put repeat back.
+  Future<void> exitParty() async {
+    if (partyGuest == null) return;
+    partyGuest = null;
+    loop = _loopBeforeParty ?? loop;
+    _loopBeforeParty = null;
+    await player.setLoop(loop);
+    if (current?.path.startsWith('http') ?? false) {
+      await player.pause();
+      await player.clearPlaylist(keepCurrent: false);
+    }
+    notifyListeners();
+  }
+
+  /// Starts the host's song (streamed), optionally at a spot.
+  Future<void> playPartySong(Song s, {required bool play, String? from}) async {
+    remote[s.id] = s;
+    playingFrom = from;
+    queuedAhead = 0;
+    _context = [s];
+    await player.openAll([_media(s)], play: play, index: 0);
+  }
+
+  /// Seek/pause/play without the party guard (the party keeps us in sync).
+  Future<void> partySeek(Duration d) => player.seek(d);
+
   /// Pause after [d], or at the end of the current song when [endOfSong].
   void setSleepTimer(Duration? d, {bool endOfSong = false}) {
     _sleepTimer?.cancel();
@@ -431,6 +495,15 @@ class PlayerService extends ChangeNotifier {
     player.dispose();
     super.dispose();
   }
+}
+
+/// The bit of a joined party the player talks to.
+abstract class PartyGuest {
+  /// Pause/resume listening (you stay in the party).
+  Future<void> togglePause();
+
+  /// Leave the party (you picked your own music).
+  void leave();
 }
 
 /// Another speaker playing in sync with the (muted) local player.

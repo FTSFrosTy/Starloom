@@ -84,6 +84,8 @@ class SessionKeeper {
 
   void _save() {
     if (!_ready || _restoring) return;
+    // A party's songs are someone else's: keep your own spot saved.
+    if (_player.inParty) return;
     final q = _player.queue;
     final data = <String, Object?>{
       'ids': [for (final s in q) if (!s.path.startsWith('http')) s.id],
