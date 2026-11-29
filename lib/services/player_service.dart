@@ -283,6 +283,11 @@ class PlayerService extends ChangeNotifier {
     _onPlaylist(player.state.playback.playlist);
   }
 
+  Future<void> togglePlay() async {
+    if (current == null) return;
+    playing ? await player.pause() : await player.play();
+  }
+
   Future<void> next() async {
     await player.next();
   }
