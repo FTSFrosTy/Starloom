@@ -77,8 +77,7 @@ jobs:
         run: |
           flutter create --platforms=windows --org com.ftsfrosty --project-name starloom .
           Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
-          Copy-Item tool/icon/app_icon.ico windows/runner/resources/app_icon.ico -Force
-          (Get-Content windows/runner/main.cpp) -replace 'L"starloom"', 'L"Starloom"' | Set-Content windows/runner/main.cpp
+          ./tool/windows/patch_windows.ps1
 
       - name: Get packages
         run: flutter pub get

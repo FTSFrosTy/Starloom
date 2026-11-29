@@ -46,6 +46,13 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{group}\Starloom"; Filename: "{app}\Starloom.exe"
 Name: "{userdesktop}\Starloom"; Filename: "{app}\Starloom.exe"; Tasks: desktopicon
 
+[Registry]
+; starloom:// links open Starloom (the party page's "Open in Starloom" button).
+Root: HKCU; Subkey: "Software\Classes\starloom"; ValueType: string; ValueName: ""; ValueData: "URL:Starloom"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\starloom"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\starloom\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Starloom.exe,0"
+Root: HKCU; Subkey: "Software\Classes\starloom\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Starloom.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\Starloom.exe"; Description: "Open Starloom"; Flags: nowait postinstall
 

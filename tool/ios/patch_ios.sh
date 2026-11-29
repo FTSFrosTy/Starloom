@@ -30,6 +30,17 @@ pb "Delete :NSAppTransportSecurity"
 pb "Add :NSAppTransportSecurity dict"
 pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
 
+# starloom:// links (the party page's "Open in Starloom" button).
+pb "Delete :CFBundleURLTypes"
+pb "Add :CFBundleURLTypes array"
+pb "Add :CFBundleURLTypes:0 dict"
+pb "Add :CFBundleURLTypes:0:CFBundleURLName string com.ftsfrosty.starloom"
+pb "Add :CFBundleURLTypes:0:CFBundleURLSchemes array"
+pb "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string starloom"
+# Links are handled by the app_links plugin, not Flutter's router.
+pb "Delete :FlutterDeepLinkingEnabled"
+pb "Add :FlutterDeepLinkingEnabled bool false"
+
 pb "Delete :CFBundleDisplayName"
 pb "Add :CFBundleDisplayName string Starloom"
 pb "Delete :ITSAppUsesNonExemptEncryption"

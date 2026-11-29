@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
@@ -26,7 +27,34 @@ import 'storage.dart';
 /// to stay in step. Nobody needs the files; the host's own EQ doesn't
 /// apply to guests, each guest's EQ does.
 class PartyService extends ChangeNotifier implements PartyGuest {
-  PartyService(this._storage, this._library, this._player);
+  PartyService(this._storage, this._library, this._player) {
+    // Listen right away so the link that launched the app isn't missed.
+    try {
+      _links = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
+    } catch (_) {}
+  }
+
+  StreamSubscription<Uri>? _links;
+  bool _ready = false;
+  String? _waitingLink;
+
+  /// `starloom://join?u=<party link>` from the party page's button.
+  void _onLink(Uri uri) {
+    if (uri.scheme != 'starloom') return;
+    final link = normalizeLink(uri.queryParameters['u'] ?? uri.toString());
+    if (link == null) return;
+    if (!_ready) {
+      _waitingLink = link;
+      return;
+    }
+    unawaited(_joinFromLink(link));
+  }
+
+  Future<void> _joinFromLink(String link) async {
+    if (joinedBase == link) return;
+    final err = await join(link);
+    if (err != null) _player.errors.value = err;
+  }
 
   static late PartyService instance;
 
@@ -56,7 +84,14 @@ class PartyService extends ChangeNotifier implements PartyGuest {
         return AppExitResponse.exit;
       },
     );
-    unawaited(_checkClipboard());
+    _ready = true;
+    final waiting = _waitingLink;
+    _waitingLink = null;
+    if (waiting != null) {
+      unawaited(_joinFromLink(waiting));
+    } else {
+      unawaited(_checkClipboard());
+    }
   }
 
   Future<void> setName(String v) async {
@@ -470,6 +505,7 @@ body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial
 h1{font-size:20px;margin:0 0 18px;font-weight:700}
 img{width:220px;height:220px;border-radius:22px;object-fit:cover;background:#2b2548;display:block;margin:0 auto 16px}
 .t{font-size:22px;font-weight:800}.a{opacity:.7;margin-bottom:6px}.s{opacity:.6;font-size:13px;min-height:1.4em}
+button.alt{background:#2b2548;color:#efe6d2;display:block;margin:10px auto 0}
 button{margin-top:18px;border:0;border-radius:18px;padding:14px 26px;font:700 17px system-ui;background:#e8b93c;color:#231b05;cursor:pointer}
 input{width:100%;box-sizing:border-box;border:0;border-radius:14px;padding:11px 14px;background:#2b2548;color:inherit;font:15px system-ui;margin-top:16px}
 .how{margin-top:22px;font-size:13px;opacity:.65}
@@ -478,8 +514,9 @@ input{width:100%;box-sizing:border-box;border:0;border-radius:14px;padding:11px 
 <img id="art" alt="">
 <div class="t" id="t">…</div><div class="a" id="a"></div><div class="s" id="s"></div>
 <input id="n" placeholder="Your name (so the host sees who's here)" maxlength="32">
-<button id="go">Listen here</button>
-<div class="how">Have Starloom? Copy this page's link, open Starloom › Devices › Join a party.</div>
+<button id="app">Open in Starloom</button>
+<button id="go" class="alt">Listen in this browser</button>
+<div class="how">Starloom opens and joins by itself. Without it, listen right here in the browser.</div>
 <audio id="au" preload="auto"></audio>
 </div><script>
 const base=location.pathname.replace(/\\/\$/,''),au=document.getElementById('au'),\$=i=>document.getElementById(i);
@@ -495,7 +532,10 @@ if(!on)return;
 const target=(st.posMs+(st.playing?(Date.now()+off-st.at):0))/1000;
 if(au.readyState>0&&Math.abs(au.currentTime-target)>1.5&&Date.now()-lastSeek>4000){au.currentTime=target+(st.playing?0.4:0);lastSeek=Date.now()}
 if(st.playing&&au.paused)au.play().catch(()=>{});if(!st.playing&&!au.paused)au.pause();}
-\$('go').onclick=async()=>{localStorage.setItem('slname',\$('n').value);on=!on;\$('go').textContent=on?'Stop listening':'Listen here';
+const applink='starloom://join?u='+encodeURIComponent(location.origin+base);
+\$('app').onclick=()=>{localStorage.setItem('slapp','1');location.href=applink};
+if(localStorage.getItem('slapp')==='1'){setTimeout(()=>{location.href=applink},300)}
+\$('go').onclick=async()=>{localStorage.setItem('slname',\$('n').value);on=!on;\$('go').textContent=on?'Stop listening':'Listen in this browser';
 if(on){await clock();cur=null;await tick()}else{au.pause()}};
 clock();tick();setInterval(tick,1000);setInterval(clock,30000);
 </script></body></html>''';
@@ -847,6 +887,7 @@ clock();tick();setInterval(tick,1000);setInterval(clock,30000);
   @override
   void dispose() {
     _life?.dispose();
+    _links?.cancel();
     _timer?.cancel();
     unawaited(endHost());
     super.dispose();

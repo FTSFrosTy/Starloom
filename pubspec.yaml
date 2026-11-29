@@ -19,6 +19,8 @@ dependencies:
   image: ^4.3.0
   # Folder picker on Windows. iOS uses the local starloom_folders plugin.
   file_selector: ^1.0.3
+  # starloom:// links: the party page's "Open in Starloom" button.
+  app_links: ^7.2.2
   starloom_folders:
     path: packages/starloom_folders
 

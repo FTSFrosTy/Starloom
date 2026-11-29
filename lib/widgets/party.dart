@@ -329,6 +329,9 @@ class PartyBanner extends StatelessWidget {
             ),
             _Pill(icon: Icons.close_rounded, label: '', onTap: p.dismissOffer),
           ];
+        } else if (p.guestStatus != null) {
+          text = p.guestStatus!;
+          actions = const [];
         } else {
           return const SizedBox.shrink();
         }
