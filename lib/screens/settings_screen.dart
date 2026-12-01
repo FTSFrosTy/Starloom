@@ -287,46 +287,102 @@ class _UpdateCheck extends StatefulWidget {
   State<_UpdateCheck> createState() => _UpdateCheckState();
 }
 
+/// Settings > About: check GitHub for a newer build, see what changed, and
+/// update (PC) or see how to reinstall (iPhone).
 class _UpdateCheckState extends State<_UpdateCheck> {
-  String? _note;
-  bool _busy = false;
+  bool _checking = false;
+  bool _checkedHere = false;
+
+  String _ago(DateTime t) {
+    final m = DateTime.now().difference(t).inMinutes;
+    if (m < 1) return 'just now';
+    if (m < 60) return '$m min ago';
+    final h = m ~/ 60;
+    return h < 24 ? '$h h ago' : '${h ~/ 24} d ago';
+  }
 
   @override
   Widget build(BuildContext context) {
     final u = Updater.instance;
     return ListenableBuilder(
       listenable: u,
-      builder: (context, _) => Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (u.available)
-            ClayButton(
-              label: u.busy ? (u.status ?? 'Updating…') : 'Update to build ${u.latest}',
-              icon: Icons.download_rounded,
-              color: Clay.candle,
-              onTap: u.busy ? null : u.install,
-            )
-          else
-            ClayButton(
-              label: _busy ? 'Checking…' : 'Check for updates',
-              icon: Icons.refresh_rounded,
-              onTap: _busy
-                  ? null
-                  : () async {
-                      setState(() => _busy = true);
-                      final found = await u.check();
-                      if (!mounted) return;
-                      setState(() {
-                        _busy = false;
-                        _note = found ? null : (u.latest == null ? "Couldn't reach GitHub." : "You're on the newest build.");
-                      });
-                    },
+      builder: (context, _) {
+        final String note;
+        if (u.busy) {
+          note = u.status ?? 'Updating…';
+        } else if (u.failed && u.status != null) {
+          note = u.status!;
+        } else if (u.available) {
+          note = 'Build ${u.latest} is on GitHub.';
+        } else if (u.checkError != null && (_checkedHere || u.lastChecked == null)) {
+          note = u.checkError!;
+        } else if (u.lastChecked != null) {
+          note = "You're on the newest build (checked ${_ago(u.lastChecked!)}).";
+        } else {
+          note = 'Checks GitHub for new builds by itself.';
+        }
+        final d = u.daysLeft;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (Platform.isIOS && d != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  d <= 0 ? 'This install runs out today: reinstall with Sideloadly.' : 'This install works for $d more day${d == 1 ? '' : 's'}.',
+                  style: Clay.book(15, color: d <= 2 ? Clay.pumpkin : Clay.ash),
+                ),
+              ),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (u.available && u.canInstall)
+                  ClayButton(
+                    label: u.busy ? 'Updating…' : (u.failed ? 'Try again' : 'Update to build ${u.latest}'),
+                    icon: Icons.download_rounded,
+                    color: Clay.candle,
+                    onTap: u.busy ? null : u.install,
+                  )
+                else if (u.available)
+                  ClayButton(
+                    label: 'How to update',
+                    icon: Icons.phone_iphone_rounded,
+                    color: Clay.candle,
+                    onTap: () => showUpdateSheet(context),
+                  )
+                else
+                  ClayButton(
+                    label: _checking ? 'Checking…' : 'Check for updates',
+                    icon: Icons.refresh_rounded,
+                    onTap: _checking
+                        ? null
+                        : () async {
+                            setState(() => _checking = true);
+                            await u.check();
+                            if (!mounted) return;
+                            setState(() {
+                              _checking = false;
+                              _checkedHere = true;
+                            });
+                          },
+                  ),
+                TextButton(
+                  onPressed: () => showUpdateSheet(context),
+                  child: Text("What's new", style: TextStyle(color: Clay.candle)),
+                ),
+              ],
             ),
-          if (_note != null && !u.available) Text(_note!, style: Clay.book(15)),
-        ],
-      ),
+            const SizedBox(height: 6),
+            Text(note, style: Clay.book(15)),
+            if (u.busy && u.progress != null) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: u.progress, minHeight: 6, color: Clay.candle),
+            ],
+          ],
+        );
+      },
     );
   }
 }

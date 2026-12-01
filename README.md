@@ -23,17 +23,16 @@ A stop-motion claymation music player for your own music files, for iPhone and W
 | `tool/ios/patch_ios.sh` | iOS settings (background audio, Files sharing, iOS 15, icon) applied at build time. |
 | `.github/workflows/build.yml` | Builds the iPhone `.ipa` (on macOS) and the Windows app on every push. |
 
-## Getting the builds
+## Install it (for friends)
 
-1. Open the repo on GitHub → **Actions** tab → newest **Build Starloom** run.
-2. When it's green, scroll down to **Artifacts**:
-   - **Starloom-iPhone**: zip containing `Starloom.ipa`
-   - **Starloom-Windows**: zip containing the Windows app (unzip and run `Starloom.exe`)
+Everything is on the **[latest release](https://github.com/FTSFrosTy/Starloom/releases/latest)**. The step-by-step guide is **[docs/INSTALL.md](docs/INSTALL.md)**.
 
-## Installing on iPhone (no Mac)
+- **PC:** download and run `Starloom-Setup.exe`. After that Starloom updates itself from GitHub: press **Update** when the pill shows up.
+- **iPhone:** download `Starloom.ipa` on your PC and install it with Sideloadly. Starloom tells you when a new build is out and when the free 7-day signature is about to run out; reinstalling keeps your library.
 
-Use **Sideloadly** on Windows with your Apple ID. A free Apple ID signs the app for 7 days. After that, reinstall it with Sideloadly. A paid developer account ($99/yr) removes the 7-day limit.
-The first time, turn on **Settings → Privacy & Security → Developer Mode** on the iPhone, and trust your Apple ID under **Settings → General → VPN & Device Management**.
+## How updates work
+
+Every push to `main` builds both apps and replaces the `latest` release. `tool/release_notes.py` writes its notes: a `Build N · sha` line (how the app spots a new build) and a "What's new" list with every commit since the last build, carried over for the last 25 builds. The app shows that list in the update pill and in **Settings → About**. The Windows updater (`lib/services/updater.dart`) downloads `Starloom-Setup.exe` from that release, checks its size and SHA-256 against GitHub's, and runs it silently.
 
 ## Getting music in (iPhone)
 

@@ -15,6 +15,9 @@ AppId={{{#AppGuid}}
 AppName=Starloom
 AppVersion={#AppVersion}
 AppPublisher=FTSFrosTy
+AppPublisherURL=https://github.com/FTSFrosTy/Starloom
+AppSupportURL=https://github.com/FTSFrosTy/Starloom/blob/main/docs/INSTALL.md
+AppUpdatesURL=https://github.com/FTSFrosTy/Starloom/releases/latest
 DefaultDirName={localappdata}\Programs\Starloom
 DefaultGroupName=Starloom
 DisableProgramGroupPage=yes
@@ -174,6 +177,8 @@ var
   List: String;
 begin
   if RegValueExists(HKCU, 'Software\FTSFrosTy\Starloom', 'KeepOldCopies') then Exit;
+  // In-app updates run silently: don't ask (or remember a "no") then.
+  if WizardSilent then Exit;
   OldCopies := TStringList.Create;
   try
     FindOldCopies(ExpandConstant('{%USERPROFILE}\Downloads'));

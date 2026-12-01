@@ -124,10 +124,34 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Full history, so the notes can list every commit since the last build.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
+
+      # The app reads these notes: "Build N" tells it a new build is out, and
+      # the "### Build N" sections are the "What's new" list it shows.
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view latest --json body --jq .body > old_body.md 2>/dev/null || : > old_body.md
+          prev=$(grep -oE 'Build [0-9]+ · [0-9a-f]{7,40}' old_body.md | head -1 | awk '{print $NF}')
+          if [ -n "$prev" ] && git cat-file -e "$prev^{commit}" 2>/dev/null; then
+            range="$prev..$GITHUB_SHA"
+          else
+            range="-15 $GITHUB_SHA"
+          fi
+          echo "Commits: $range"
+          git log $range --no-merges --format='%s' > commits.txt
+          python3 tool/release_notes.py "${{ github.run_number }}" "$GITHUB_SHA" old_body.md commits.txt > notes.md
+          cat notes.md
 
       - name: Publish "latest" release
         env:
@@ -137,12 +161,5 @@ jobs:
           find out -type f -exec mv -n {} out/ \;
           ls -lh out
           gh release delete latest --yes --cleanup-tag || true
-          cat > notes.md <<'NOTES'
-          **iPhone:** download `Starloom.ipa`, drag it into Sideloadly, hit Start.
-
-          **PC:** download `Starloom-Setup.exe` and run it. It installs over the old version and keeps your library. (`Starloom-Windows-portable.zip` is the no-install version.)
-          NOTES
-          echo "" >> notes.md
-          echo "Build ${{ github.run_number }} · ${GITHUB_SHA::7}" >> notes.md
           gh release create latest out/Starloom.ipa out/Starloom-Setup.exe out/Starloom-Windows-portable.zip \
             --title "Starloom (newest build)" --notes-file notes.md --target "$GITHUB_SHA" --latest
