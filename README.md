@@ -6,6 +6,7 @@ A stop-motion claymation music player for your own music files, for iPhone and W
 - **Listening**: Home, Library (songs / albums / artists with cover art), Liked Songs, playlists with cover mosaics, queue editing, lyrics, sleep timer, volume, 10-band EQ with bass boost.
 - **Spotify playlist import**, lock screen / AirPods / media key controls.
 - **Sync between PC and phone** over home Wi-Fi: playlists and likes both ways, copy songs either direction, stream the PC library on the phone.
+- **Apple Watch**: playlists copied to the watch play through AirPods with no phone. Install guide: [docs/apple-watch.md](docs/apple-watch.md).
 
 ## What's in here
 
@@ -21,6 +22,7 @@ A stop-motion claymation music player for your own music files, for iPhone and W
 | `tool/render/` | The Blender scripts that build and render the sets (`python3 gothic.py 1440 24 out.png` with the `bpy` package). |
 | `packages/starloom_folders/` | Small iOS plugin: pick a folder in Files and keep access to it across launches. |
 | `tool/ios/patch_ios.sh` | iOS settings (background audio, Files sharing, iOS 15, icon) applied at build time. |
+| `watch/` | The Apple Watch app (SwiftUI) and its watch-face complication. |
 | `.github/workflows/build.yml` | Builds the iPhone `.ipa` (on macOS) and the Windows app on every push. |
 
 ## Install it (for friends)
