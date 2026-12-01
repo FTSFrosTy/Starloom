@@ -59,5 +59,13 @@ bool FocusOpenStarloom() {
 }
 Set-Content $main $src -NoNewline
 if ((Get-Content $main -Raw) -notmatch 'FocusOpenStarloom\(\)\) return') { throw 'main.cpp patch did not apply' }
+# The webview plugin still uses <experimental/coroutine>, which new MSVC
+# refuses unless this is defined (Microsoft's own suggested switch).
+$cm = 'windows/CMakeLists.txt'
+$cmSrc = Get-Content $cm -Raw
+if ($cmSrc -notmatch 'SILENCE_EXPERIMENTAL_COROUTINE') {
+  Add-Content $cm "`r`nif(TARGET flutter_inappwebview_windows_plugin)`r`n  target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)`r`nendif()`r`n"
+}
+
 Write-Host '--- main.cpp after patch ---'
 Get-Content $main | Select-Object -First 60
