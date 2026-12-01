@@ -2,14 +2,19 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../services/app_scope.dart';
 import '../services/party.dart';
+import '../services/party_types.dart' show youTubeId;
+import '../services/youtube_solo.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 
 /// Floating YouTube player shown while the party is on a YouTube item
-/// (PartyService.instance.youtubeUrl != null).
+/// (PartyService.instance.youtubeUrl != null), or for a YouTube link played
+/// on its own outside a party (YouTubeSolo).
 ///
 /// It sits in MaterialApp.builder above the Navigator, so: no Tooltips
 /// (there's no Overlay up here) and its own transparent Material.
@@ -19,21 +24,28 @@ class PartyYouTubeOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PartyService.instance;
+    final solo = YouTubeSolo.instance;
     return ListenableBuilder(
-      listenable: p,
+      listenable: Listenable.merge([p, solo]),
       builder: (context, _) {
-        final url = p.youtubeUrl;
+        final partyOn = p.hosting || p.inParty;
+        // A party takes over: the solo video goes.
+        if (partyOn && solo.url != null) scheduleMicrotask(solo.close);
+        final url = partyOn ? p.youtubeUrl : solo.url;
         if (url == null) return const SizedBox.shrink();
-        return _YouTubePanel(url: url);
+        return _YouTubePanel(url: url, onClose: partyOn ? null : solo.close);
       },
     );
   }
 }
 
 class _YouTubePanel extends StatefulWidget {
-  const _YouTubePanel({required this.url});
+  const _YouTubePanel({required this.url, this.onClose});
 
   final String url;
+
+  /// Shows a close button (solo videos; a party's video follows the party).
+  final VoidCallback? onClose;
 
   @override
   State<_YouTubePanel> createState() => _YouTubePanelState();
@@ -237,6 +249,10 @@ class _YouTubePanelState extends State<_YouTubePanel> {
                           label: _small ? 'Make the YouTube player bigger' : 'Make the YouTube player smaller',
                           onTap: () => setState(() => _small = !_small),
                         ),
+                        if (widget.onClose != null) ...[
+                          const SizedBox(width: 6),
+                          _CornerButton(icon: Icons.close_rounded, label: 'Close the YouTube player', onTap: widget.onClose!),
+                        ],
                       ]),
                     ),
                   ]),
@@ -286,6 +302,81 @@ class _CornerButton extends StatelessWidget {
           child: Icon(icon, size: 16, color: Colors.white),
         ),
       ),
+    );
+  }
+}
+
+/// Asks for a YouTube link and plays it in the floating panel (outside a
+/// party). In a party, use the party's request sheet instead.
+Future<void> showPlayYouTubeLink(BuildContext context) async {
+  final scope = AppScope.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final link = await showDialog<String>(
+    context: context,
+    useRootNavigator: true,
+    builder: (context) => const _YouTubeLinkDialog(),
+  );
+  if (link == null || link.trim().isEmpty) return;
+  final err = await YouTubeSolo.instance.play(link, scope.player);
+  if (err != null) messenger?.showSnackBar(SnackBar(content: Text(err)));
+}
+
+class _YouTubeLinkDialog extends StatefulWidget {
+  const _YouTubeLinkDialog();
+
+  @override
+  State<_YouTubeLinkDialog> createState() => _YouTubeLinkDialogState();
+}
+
+class _YouTubeLinkDialogState extends State<_YouTubeLinkDialog> {
+  final _text = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Fill in a YouTube link that's already on the clipboard.
+    unawaited(Clipboard.getData(Clipboard.kTextPlain).then((d) {
+      final t = d?.text?.trim() ?? '';
+      if (mounted && _text.text.isEmpty && youTubeId(t) != null) _text.text = t;
+    }).catchError((_) {}));
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _go() => Navigator.of(context).pop(_text.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Clay.panel,
+      title: Text('Play a YouTube link', style: Clay.title(22)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _text,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.go,
+            onSubmitted: (_) => _go(),
+            decoration: const InputDecoration(hintText: 'https://youtu.be/…'),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Plays in YouTube\'s own player. Your music pauses.',
+            style: Clay.book(13, color: Clay.ash),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        TextButton(onPressed: _go, child: const Text('Play')),
+      ],
     );
   }
 }

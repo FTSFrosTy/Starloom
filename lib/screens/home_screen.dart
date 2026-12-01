@@ -7,6 +7,7 @@ import '../widgets/clay.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/cover.dart';
 import '../widgets/nav.dart';
+import '../widgets/youtube_panel.dart';
 import 'collection_screens.dart';
 import 'home_shell.dart';
 
@@ -104,6 +105,15 @@ class HomeScreen extends StatelessWidget {
               title: _greeting(),
               subtitle: '${songCount(lib.songs.length)}${liked.isNotEmpty ? '  ·  ${liked.length} liked' : ''}',
               trailing: [
+                ClayIconButton(
+                  icon: Icons.smart_display_rounded,
+                  tooltip: 'Play a YouTube link',
+                  size: 48,
+                  color: Clay.plum,
+                  seed: 37,
+                  onTap: () => showPlayYouTubeLink(context),
+                ),
+                const SizedBox(width: 8),
                 ClayIconButton(
                   icon: Icons.shuffle_rounded,
                   tooltip: 'Shuffle everything',

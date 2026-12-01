@@ -189,3 +189,6 @@ Keep the stubs' public API: `PartyClient(base, name)` with `search`,
   Guests' reports are used only if the host's panel says nothing for 20 s.
 - The silent stand-in is 6 hours (2 kHz 8-bit mono, ~43 MB).
 - The panel can be dragged to any corner (grip button next to minimise).
+- **Solo YouTube** (`lib/services/youtube_solo.dart`): Home › ▶ button › paste a link. A loopback-only
+  web server (127.0.0.1, random token path) serves a page with YouTube's own embedded player, shown in
+  the same floating panel with a close button. Your music pauses. Refused while in a party.
