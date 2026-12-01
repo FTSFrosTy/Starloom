@@ -24,6 +24,8 @@ dependencies:
   # The party's YouTube panel: YouTube's own embedded player (WKWebView on
   # iPhone, WebView2 on Windows).
   flutter_inappwebview: ^6.1.5
+  # Opens YouTube / Google Cloud in your browser (Open YouTube, setting up search).
+  url_launcher: ^6.3.1
   starloom_folders:
     path: packages/starloom_folders
 

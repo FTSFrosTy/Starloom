@@ -1,16 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart' show Song;
 import '../services/app_scope.dart';
 import '../services/party.dart';
 import '../services/party_types.dart';
+import '../services/youtube_search.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 import 'cover.dart';
 import 'nav.dart';
+import 'youtube_picker.dart';
 
 /// Guest: search the host's songs, paste a YouTube link, send one of your
 /// own songs. Host: add a YouTube link.
@@ -168,10 +169,6 @@ class _RequestSheetState extends State<_RequestSheet> {
   String? _searchedFor;
   final Map<String, String> _asked = {}; // host song id → "Requested" / "Asking…"
 
-  // YouTube.
-  final _yt = TextEditingController();
-  bool _ytBusy = false;
-
   // Your songs.
   final _mine = TextEditingController();
   String? _sendingId;
@@ -202,7 +199,6 @@ class _RequestSheetState extends State<_RequestSheet> {
     _debounce?.cancel();
     _queueTimer?.cancel();
     _search.dispose();
-    _yt.dispose();
     _mine.dispose();
     super.dispose();
   }
@@ -279,33 +275,10 @@ class _RequestSheetState extends State<_RequestSheet> {
 
   // ---- YouTube ----------------------------------------------------------
 
-  Future<void> _pasteYouTube() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
-    if (!mounted) return;
-    if (youTubeId(text) == null) {
-      _say('No YouTube link on the clipboard.', error: true);
-      return;
-    }
-    setState(() => _yt.text = text);
-    _say(null);
-  }
-
-  Future<void> _addYouTube() async {
-    final url = _yt.text.trim();
-    if (url.isEmpty) {
-      _say('Paste a YouTube link first.', error: true);
-      return;
-    }
-    if (youTubeId(url) == null) {
-      _say('That doesn\'t look like a YouTube link.', error: true);
-      return;
-    }
-    setState(() => _ytBusy = true);
-    _say(null);
-    final String? err;
+  Future<String?> _addYouTubeUrl(String url) async {
     final q = _party.queue;
     final c = _party.client;
+    final String? err;
     if (q != null) {
       err = await q.addYouTube(url, by: _party.name);
     } else if (c != null) {
@@ -313,14 +286,8 @@ class _RequestSheetState extends State<_RequestSheet> {
     } else {
       err = 'You\'re not in a party any more.';
     }
-    if (!mounted) return;
-    setState(() {
-      _ytBusy = false;
-      if (err == null) _yt.clear();
-    });
-    final waiting = q == null && !_autoAccept;
-    _say(err ?? (waiting ? 'Asked for. Waiting for the host to OK it.' : 'Added to the queue.'), error: err != null);
     unawaited(_refreshQueue());
+    return err;
   }
 
   // ---- your songs -------------------------------------------------------
@@ -446,39 +413,21 @@ class _RequestSheetState extends State<_RequestSheet> {
     ];
   }
 
-  List<Widget> _youtube() => [
-        _label('YouTube link'),
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _yt,
-              style: TextStyle(color: Clay.bone),
-              decoration: _field('https://youtu.be/…', icon: Icons.smart_display_rounded),
-              onSubmitted: (_) => _addYouTube(),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Paste',
-            onPressed: _pasteYouTube,
-            icon: Icon(Icons.content_paste_rounded, color: Clay.ash),
-          ),
-        ]),
-        const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ClayButton(
-            label: _ytBusy ? 'Adding…' : 'Add',
-            icon: Icons.add_rounded,
-            color: Clay.candle,
-            onTap: _ytBusy ? null : _addYouTube,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Plays through YouTube\'s own player. Some videos don\'t allow being played outside YouTube; those get skipped.',
-          style: TextStyle(color: Clay.ash, fontSize: 12.5),
-        ),
-      ];
+  List<Widget> _youtube() {
+    final q = _party.queue;
+    final c = _party.client;
+    final waiting = q == null && !_autoAccept;
+    return [
+      _label('Add a YouTube video'),
+      YouTubePicker(
+        // The host searches with its own key; guests search through the host.
+        search: q != null ? YouTubeSearch.instance.search : (c != null ? c.searchYouTube : (_) async => const YtSearch([])),
+        canSetKey: q != null,
+        pickedText: waiting ? 'Asked for. Waiting for the host to OK it.' : 'Added to the queue.',
+        onPick: _addYouTubeUrl,
+      ),
+    ];
+  }
 
   List<Widget> _yours(BuildContext context) {
     final all = AppScope.of(context).library.songs;

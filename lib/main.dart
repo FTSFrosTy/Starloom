@@ -23,6 +23,7 @@ import 'services/sync.dart';
 import 'services/watch_bridge.dart';
 import 'services/updater.dart';
 import 'services/user_data.dart';
+import 'services/youtube_search.dart';
 import 'theme/palette.dart';
 import 'widgets/clay.dart';
 import 'widgets/nav.dart';
@@ -98,7 +99,7 @@ Future<void> _start() async {
 
   await prefs.init();
   Squish.haptics = prefs.haptics;
-  await Future.wait([playlists.init(), player.init(), user.init()]);
+  await Future.wait([playlists.init(), player.init(), user.init(), YouTubeSearch.instance.init(storage)]);
   await eq.init(player.player);
   await player.setVolume(prefs.volume);
   await player.restoreModes(

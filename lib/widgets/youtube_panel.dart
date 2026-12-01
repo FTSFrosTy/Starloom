@@ -2,16 +2,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../services/app_scope.dart';
 import '../services/party.dart';
-import '../services/party_types.dart' show youTubeId;
+import '../services/youtube_search.dart';
 import '../services/youtube_solo.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 import 'party_requests.dart' show showPartyRequests;
+import 'youtube_picker.dart';
 
 /// Floating YouTube player shown while the party is on a YouTube item
 /// (PartyService.instance.youtubeUrl != null), or for a YouTube link played
@@ -328,62 +328,31 @@ Future<void> showPlayYouTubeLink(BuildContext context) async {
   if (err != null) messenger?.showSnackBar(SnackBar(content: Text(err)));
 }
 
-class _YouTubeLinkDialog extends StatefulWidget {
+class _YouTubeLinkDialog extends StatelessWidget {
   const _YouTubeLinkDialog();
-
-  @override
-  State<_YouTubeLinkDialog> createState() => _YouTubeLinkDialogState();
-}
-
-class _YouTubeLinkDialogState extends State<_YouTubeLinkDialog> {
-  final _text = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    // Fill in a YouTube link that's already on the clipboard.
-    unawaited(Clipboard.getData(Clipboard.kTextPlain).then((d) {
-      final t = d?.text?.trim() ?? '';
-      if (mounted && _text.text.isEmpty && youTubeId(t) != null) _text.text = t;
-    }).catchError((_) {}));
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  void _go() => Navigator.of(context).pop(_text.text);
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: Clay.panel,
-      title: Text('Play a YouTube link', style: Clay.title(22)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _text,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.go,
-            onSubmitted: (_) => _go(),
-            decoration: const InputDecoration(hintText: 'https://youtu.be/…'),
+      title: Text('Play from YouTube', style: Clay.title(22)),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: YouTubePicker(
+            search: YouTubeSearch.instance.search,
+            canSetKey: true,
+            pickLabel: 'Play',
+            pickedText: null,
+            noKeyText: 'YouTube search isn\'t turned on.',
+            onPick: (url) async {
+              Navigator.of(context).pop(url);
+              return null;
+            },
           ),
-          const SizedBox(height: 10),
-          Text(
-            'Plays in YouTube\'s own player. Your music pauses.',
-            style: Clay.book(13, color: Clay.ash),
-          ),
-        ],
+        ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        TextButton(onPressed: _go, child: const Text('Play')),
-      ],
+      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
     );
   }
 }

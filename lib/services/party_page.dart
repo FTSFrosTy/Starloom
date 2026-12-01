@@ -114,6 +114,9 @@ button.sm{margin:0;padding:10px 16px;font-size:15px;border-radius:14px;flex:none
 .bar{height:6px;border-radius:6px;background:#2b2548;overflow:hidden;margin-top:10px;display:none}
 .bar>div{height:100%;width:0;background:#e8b93c;transition:width .2s}
 .empty{opacity:.55;font-size:14px;padding:6px 4px}
+.th{width:64px;height:36px;border-radius:8px;object-fit:cover;flex:none;background:#2b2548}
+.gh{font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;opacity:.6;margin:14px 0 2px}
+#ytn a{color:#e8b93c}
 #file{display:none}
 </style></head><body><div class="card">
 <h1>$title</h1>
@@ -127,12 +130,13 @@ button.sm{margin:0;padding:10px 16px;font-size:15px;border-radius:14px;flex:none
 <audio id="au" preload="auto"></audio>
 </div>
 <div class="card">
-<h2>Add a song</h2>
-<input id="q" type="search" placeholder="Search the host’s music" autocomplete="off" enterkeyhint="search" style="margin-top:0">
+<h2>Add a song or YouTube video</h2>
+<input id="q" type="search" placeholder="Song name, or paste a YouTube link" autocomplete="off" enterkeyhint="search" style="margin-top:0">
+<div class="lbl" style="margin-top:8px">Search the host’s music and YouTube, or paste a link from YouTube.</div>
 <div class="list" id="res"></div>
-<div class="sep"></div>
-<div class="lbl">Or paste a YouTube link</div>
-<div class="row"><input id="yu" type="url" placeholder="https://youtu.be/…" autocomplete="off" inputmode="url"><button class="sm" id="ya">Add</button></div>
+<button class="alt" id="yts" style="display:none;width:100%"></button>
+<div class="list" id="ytr"></div>
+<div class="msg" id="ytn"></div>
 <div class="sep"></div>
 <button class="alt" id="up" style="margin-top:0;width:100%">Send a song from this device</button>
 <input id="file" type="file" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus,.alac,.aiff,.aif">
@@ -200,23 +204,38 @@ async function post(path,body){const r=await fetch(base+path,{method:'POST',head
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function fmt(ms){if(!ms)return '';const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
 
-let qSeq=0,qTimer=0;
+let qSeq=0,qTimer=0,ytSeq=0;
+const ytLink=/(?:youtube\\.com\\/(?:watch\\?(?:[^#\\s]*&)?v=|embed\\/|shorts\\/|live\\/|v\\/)|youtu\\.be\\/)([A-Za-z0-9_-]{11})/;
 \$('q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(search,300)};
-\$('q').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(qTimer);search();\$('q').blur()}};
-async function search(){const q=\$('q').value.trim(),seq=++qSeq,box=\$('res');
-if(!q){box.replaceChildren();return}
+\$('q').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(qTimer);search(true);\$('q').blur()}};
+function addBtn(label,body,okText){const b=el('button','sm',label);b.onclick=async()=>{b.disabled=true;b.textContent='…';let j2;try{j2=await post('/request',Object.assign({by:who()},body))}catch(e){j2={ok:false,error:'Couldn’t reach the host.'}}
+if(done(j2)){b.textContent=j2.pending?'Asked':okText}else{b.disabled=false;b.textContent=label}};return b}
+function ytRow(v){const it=el('div','it'),m=el('div','m');const im=el('img','th');im.loading='lazy';im.alt='';im.src=v.thumb;m.append(el('div','n',v.title),el('div','w',[v.channel,fmt(v.durationMs)].filter(Boolean).join(' · ')));
+it.append(im,m,addBtn('Add',{kind:'youtube',url:'https://www.youtube.com/watch?v='+v.id},'Added'));return it}
+function ytNote(text,link){const n=\$('ytn');n.className='msg';n.replaceChildren(text);if(link){n.append(' ');const a=el('a',null,'Find it on YouTube ↗');a.href=link;a.target='_blank';a.rel='noopener noreferrer';n.append(a,'. Copy the video’s link, then paste it in the box above.')}}
+async function search(enter){const q=\$('q').value.trim(),seq=++qSeq,box=\$('res');\$('ytr').replaceChildren();ytNote('');
+const yts=\$('yts');
+if(!q){box.replaceChildren();yts.style.display='none';return}
+const m=q.match(ytLink);
+if(m){yts.style.display='none';const it=el('div','it'),mm=el('div','m');const im=el('img','th');im.alt='';im.src='https://i.ytimg.com/vi/'+m[1]+'/mqdefault.jpg';mm.append(el('div','n','YouTube video'),el('div','w','From the link you pasted'));
+it.append(im,mm,addBtn('Add',{kind:'youtube',url:q},'Added'));box.replaceChildren(el('div','gh','YouTube link'),it);return}
+yts.textContent='Search YouTube for “'+q+'”';yts.style.display='block';yts.onclick=()=>ytSearch(q);
 let j;try{j=await (await fetch(base+'/search?q='+encodeURIComponent(q),{cache:'no-store'})).json()}catch(e){if(seq===qSeq)box.replaceChildren(el('div','empty','Couldn’t search right now.'));return}
 if(seq!==qSeq)return;const rs=(j&&j.results)||[];
-if(!rs.length){box.replaceChildren(el('div','empty','No songs match.'));return}
-box.replaceChildren(...rs.map(r=>{const it=el('div','it'),m=el('div','m');m.append(el('div','n',r.title),el('div','w',[r.artist,r.album,fmt(r.durationMs)].filter(Boolean).join(' · ')));
-const b=el('button','sm','Request');b.onclick=async()=>{b.disabled=true;b.textContent='…';let j2;try{j2=await post('/request',{by:who(),kind:'song',id:r.id})}catch(e){j2={ok:false,error:'Couldn’t reach the host.'}}
-if(done(j2)){b.textContent=j2.pending?'Asked':'Added'}else{b.disabled=false;b.textContent='Request'}};
-it.append(m,b);return it}))}
-
-\$('ya').onclick=async()=>{const u=\$('yu').value.trim();if(!u){msg('Paste a YouTube link first.',true);return}
-\$('ya').disabled=true;let j;try{j=await post('/request',{by:who(),kind:'youtube',url:u})}catch(e){j={ok:false,error:'Couldn’t reach the host.'}}
-\$('ya').disabled=false;if(done(j))\$('yu').value=''};
-\$('yu').onkeydown=e=>{if(e.key==='Enter')\$('ya').click()};
+const head=el('div','gh','The host’s music');
+if(!rs.length){box.replaceChildren(head,el('div','empty','No songs match. Try YouTube below.'))}
+else box.replaceChildren(head,...rs.map(r=>{const it=el('div','it'),mm=el('div','m');mm.append(el('div','n',r.title),el('div','w',[r.artist,r.album,fmt(r.durationMs)].filter(Boolean).join(' · ')));
+it.append(mm,addBtn('Request',{kind:'song',id:r.id},'Added'));return it}));
+if(enter&&!rs.length)ytSearch(q)}
+async function ytSearch(q){const seq=++ytSeq,box=\$('ytr'),b=\$('yts');b.disabled=true;b.textContent='Searching YouTube…';ytNote('');
+let j;try{j=await (await fetch(base+'/ytsearch?q='+encodeURIComponent(q),{cache:'no-store'})).json()}catch(e){j=null}
+if(seq!==ytSeq)return;b.disabled=false;b.style.display='none';
+const page='https://www.youtube.com/results?search_query='+encodeURIComponent(q);
+if(!j){ytNote('Couldn’t search YouTube.',page);return}
+if(j.needKey){ytNote('YouTube search isn’t turned on at the host.',page);return}
+if(j.error){ytNote(j.error,page);return}
+const rs=j.results||[];if(!rs.length){ytNote('Nothing on YouTube matches that.',page);return}
+box.replaceChildren(el('div','gh','YouTube'),...rs.map(ytRow))}
 
 const exts=['mp3','m4a','aac','flac','wav','ogg','opus','alac','aiff','aif'];
 \$('up').onclick=()=>\$('file').click();

@@ -11,6 +11,7 @@ import '../models/models.dart' show Song;
 import 'library.dart';
 import 'party_types.dart';
 import 'player_service.dart';
+import 'youtube_search.dart';
 
 /// Host side of party requests: search, requests, uploads, YouTube items.
 ///
@@ -110,10 +111,10 @@ class PartyQueue extends ChangeNotifier {
   // HTTP
   // =====================================================================
 
-  /// Handles `search`, `request`, `upload`, `queue` and `ytinfo`.
+  /// Handles `search`, `ytsearch`, `request`, `upload`, `queue` and `ytinfo`.
   /// Returns false when [what] isn't one of those (the caller handles it).
   Future<bool> handle(HttpRequest req, String what) async {
-    const routes = {'search': 'GET', 'queue': 'GET', 'request': 'POST', 'upload': 'POST', 'ytinfo': 'POST'};
+    const routes = {'search': 'GET', 'ytsearch': 'GET', 'queue': 'GET', 'request': 'POST', 'upload': 'POST', 'ytinfo': 'POST'};
     final method = routes[what];
     if (method == null) return false;
     final res = req.response;
@@ -136,6 +137,8 @@ class PartyQueue extends ChangeNotifier {
       switch (what) {
         case 'search':
           await _json(res, {'results': _search(req.uri.queryParameters['q'] ?? '')});
+        case 'ytsearch':
+          await _onYtSearch(req);
         case 'queue':
           await _json(res, {'items': _listed(), 'autoAccept': autoAccept});
         case 'request':
@@ -551,6 +554,26 @@ class PartyQueue extends ChangeNotifier {
         await _deleteFile(file);
       }
     }
+  }
+
+  // ---- ytsearch -------------------------------------------------------
+
+  /// YouTube search for guests, done by the host with the host's own key
+  /// (guests never see the key). Without a key: `needKey` and YouTube's
+  /// own search page, so guests can find a video there and paste its link.
+  Future<void> _onYtSearch(HttpRequest req) async {
+    final res = req.response;
+    var q = (req.uri.queryParameters['q'] ?? '').trim();
+    if (q.length > 100) q = q.substring(0, 100);
+    final page = youTubeSearchPage(q);
+    final r = await YouTubeSearch.instance.search(q);
+    await _json(res, {
+      'ok': r.error == null && !r.needKey,
+      'needKey': r.needKey,
+      if (r.error != null) 'error': r.error,
+      'searchPage': page,
+      'results': [for (final v in r.videos) v.toJson()],
+    });
   }
 
   // ---- ytinfo ---------------------------------------------------------

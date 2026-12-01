@@ -192,3 +192,17 @@ Keep the stubs' public API: `PartyClient(base, name)` with `search`,
 - **Solo YouTube** (`lib/services/youtube_solo.dart`): Home › ▶ button › paste a link. A loopback-only
   web server (127.0.0.1, random token path) serves a page with YouTube's own embedded player, shown in
   the same floating panel with a close button. Your music pauses. Refused while in a party.
+
+## YouTube search (Dec 1)
+
+- `lib/services/youtube_search.dart`: YouTube Data API v3 search with the user's own free key
+  (saved in `youtube.json`). `search` + `videos?part=contentDetails` = 101 units of 10,000/day,
+  so ~99 searches a day; results cached 6 h; 20 searches/minute cap. Only embeddable videos.
+- `GET ytsearch?q=` on the party (party_queue.dart): the host searches with its key for guests.
+  Without a key: `{needKey: true, searchPage}`.
+- Party web page: one box ("Song name, or paste a YouTube link") searches the host's music live;
+  "Search YouTube for …" button (on demand, to save quota); a pasted link shows "Add" at once;
+  without a key it links to YouTube's own search page.
+- App: `lib/widgets/youtube_picker.dart` (party YouTube tab + Home's "Play a YouTube link"):
+  search, paste button, clipboard link auto-fills (also when coming back from YouTube),
+  Open YouTube (url_launcher), "Turn on YouTube search" key setup with plain steps.

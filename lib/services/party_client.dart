@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/models.dart' show Song;
 import 'party_types.dart';
+import 'youtube_search.dart';
 
 /// Guest side: talks to the host's party service (see docs/party-v2.md).
 class PartyClient {
@@ -29,6 +30,23 @@ class PartyClient {
     final list = r.json?['results'];
     if (list is! List) return const [];
     return [for (final j in list) if (j is Map) RemoteSong.fromJson(j)];
+  }
+
+  /// YouTube search through the host (with the host's key).
+  Future<YtSearch> searchYouTube(String q) async {
+    q = q.trim();
+    if (q.isEmpty) return const YtSearch([]);
+    final r = await _send('GET', 'ytsearch?q=${Uri.encodeQueryComponent(q)}');
+    final j = r.json;
+    if (j == null) {
+      return YtSearch(const [], error: r.status == 404 ? 'The host\'s Starloom is too old for YouTube search.' : (r.error ?? 'Couldn\'t search.'));
+    }
+    if (j['needKey'] == true) return const YtSearch([], needKey: true);
+    final list = j['results'];
+    return YtSearch(
+      [for (final v in (list is List ? list : const [])) ?YtVideo.fromJson(v)],
+      error: j['ok'] == true ? null : '${j['error'] ?? 'Couldn\'t search.'}',
+    );
   }
 
   /// Each returns an error message, or null when it worked.
