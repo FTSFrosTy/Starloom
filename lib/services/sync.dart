@@ -862,6 +862,10 @@ class SyncService extends ChangeNotifier {
     if (isHostPlatform || !paired || busy) return;
     final last = lastSyncMs ?? 0;
     if (DateTime.now().millisecondsSinceEpoch - last < 60000) return;
+    // Let the library scan finish first, so synced songs match up right away.
+    for (var i = 0; i < 90 && _library.scanning; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
     await syncNow(quiet: true);
   }
 
