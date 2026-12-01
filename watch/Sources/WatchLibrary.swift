@@ -56,6 +56,28 @@ final class WatchLibrary: NSObject, ObservableObject, WCSessionDelegate {
 
   func songs(in pl: WPlaylist) -> [WSong] { pl.keys.compactMap { songs[$0] } }
 
+  /// Albums on the watch, A–Z, each with its songs in title order.
+  var albums: [(name: String, artist: String, songs: [WSong])] {
+    let groups = Dictionary(grouping: songs.values) { $0.album.isEmpty ? "Unknown album" : $0.album }
+    return groups.map { name, list in
+      let sorted = list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+      return (name, sorted.first?.artist ?? "", sorted)
+    }
+    .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+
+  /// Artists on the watch, A–Z, with their songs grouped by album.
+  var artists: [(name: String, songs: [WSong])] {
+    let groups = Dictionary(grouping: songs.values) { $0.artist.isEmpty ? "Unknown artist" : $0.artist }
+    return groups.map { name, list in
+      (name, list.sorted { ($0.album, $0.title) < ($1.album, $1.title) })
+    }
+    .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+
+  /// True for a little while after a song arrives from the phone.
+  var receiving: Bool { lastReceived.map { Date().timeIntervalSince($0) < 20 } ?? false }
+
   var allSongs: [WSong] {
     songs.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
   }
@@ -108,7 +130,13 @@ final class WatchLibrary: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-    apply(context: session.receivedApplicationContext)
+    if session.receivedApplicationContext["playlists"] != nil {
+      apply(context: session.receivedApplicationContext)
+    } else {
+      // Fresh install (or the phone never sent a list): still tell the phone
+      // what's here, so it re-sends anything it thinks it already copied.
+      DispatchQueue.main.async { self.reportHave() }
+    }
   }
 
   func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {

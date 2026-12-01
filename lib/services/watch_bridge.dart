@@ -30,6 +30,9 @@ class WatchBridge extends ChangeNotifier {
   bool installed = false;
   bool reachable = false;
   int pending = 0;
+
+  /// Keys of songs still on their way to the watch.
+  Set<String> _pendingKeys = {};
   String? lastError;
 
   /// Playlists the user put on the watch (id -> name). 'liked' = Liked Songs.
@@ -78,6 +81,7 @@ class WatchBridge extends ChangeNotifier {
       installed = s['installed'] == true;
       reachable = s['reachable'] == true;
       pending = (s['pending'] as num?)?.toInt() ?? 0;
+      _pendingKeys = {for (final k in (s['pendingKeys'] as List?) ?? const []) '$k'};
     } catch (_) {
       supported = false;
     }
@@ -99,13 +103,18 @@ class WatchBridge extends ChangeNotifier {
         await refresh();
       case 'watchMessage':
         // The watch reports what it actually has (e.g. after it cleaned up).
+        // Songs still in flight count as sent, or they'd be sent twice.
         final have = (call.arguments as Map?)?['have'];
         if (have is List) {
+          await refresh();
           _sent
             ..clear()
-            ..addAll(have.map((e) => '$e'));
+            ..addAll(have.map((e) => '$e'))
+            ..addAll(_pendingKeys);
           await _save();
           notifyListeners();
+          // Anything missing (say the watch app was reinstalled) is re-sent.
+          _libraryChanged();
         }
     }
     return null;

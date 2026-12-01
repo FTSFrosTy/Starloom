@@ -20,6 +20,13 @@ xcodebuild -quiet \
 
 APP="../build/watch/Build/Products/Release-watchos/StarloomWatch.app"
 test -d "$APP"
+echo "Watch app contents:"
+ls "$APP" "$APP/PlugIns" || true
+test -d "$APP/PlugIns/StarloomComplication.appex"
+
+# WATCH_ONLY=1: just check the watch app compiles (branch checks).
+if [ "${WATCH_ONLY:-}" = "1" ]; then exit 0; fi
+
 RUNNER="../build/ios/iphoneos/Runner.app"
 rm -rf "$RUNNER/Watch"
 mkdir -p "$RUNNER/Watch"

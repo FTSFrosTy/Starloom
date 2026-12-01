@@ -40,6 +40,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
         "installed": s.isWatchAppInstalled,
         "reachable": s.isReachable,
         "pending": s.outstandingFileTransfers.count,
+        "pendingKeys": s.outstandingFileTransfers.compactMap { $0.file.metadata?["key"] as? String },
       ])
     case "sendFile":
       guard let args = call.arguments as? [String: Any],
