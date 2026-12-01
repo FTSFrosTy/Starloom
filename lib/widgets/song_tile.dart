@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../screens/collection_screens.dart';
 import '../services/app_scope.dart';
+import '../theme/clay_shapes.dart';
 import '../theme/palette.dart';
 import 'cover.dart';
 import 'context_menu.dart';
@@ -45,10 +46,11 @@ class _SongTileState extends State<SongTile> {
       child: SizedBox(
       height: kSongRowHeight,
       child: Material(
+        // Hover lifts a soft lump of clay under the row.
         color: _hover ? Clay.bone.withValues(alpha: 0.07) : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        shape: _rowShape(song.id.hashCode),
         child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        customBorder: _rowShape(song.id.hashCode),
         onTap: widget.onTap,
         onLongPress: () => showSongActions(context, song, onRemove: onRemove),
         child: LayoutBuilder(builder: (context, box) {
@@ -71,7 +73,10 @@ class _SongTileState extends State<SongTile> {
                     Container(
                       width: 46,
                       height: 46,
-                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(8)),
+                      decoration: ShapeDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(10)), seed: 13, wobble: 0.8, rim: false),
+                      ),
                       child: Icon(Icons.play_arrow_rounded, color: Clay.bone, size: 26),
                     ),
                 ]),
@@ -180,7 +185,11 @@ class _SongTileState extends State<SongTile> {
       direction: DismissDirection.startToEnd,
       dismissThresholds: const {DismissDirection.startToEnd: 0.25},
       background: Container(
-        color: Clay.moss.withValues(alpha: 0.85),
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        decoration: ShapeDecoration(
+          color: Clay.moss.withValues(alpha: 0.85),
+          shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 77),
+        ),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 22),
         child: Row(children: [
@@ -322,3 +331,7 @@ Future<String?> promptText(BuildContext context, {required String title, String 
     ),
   );
 }
+
+/// A row's hover/press shape: a gently lumpy slab, different per song so a
+/// list doesn't look stamped out.
+ClayBorder _rowShape(int seed) => ClayBorder(radius: const BorderRadius.all(Radius.circular(14)), seed: seed & 0xff, wobble: 0.6, rim: false);
