@@ -165,8 +165,8 @@ class Updater extends ChangeNotifier {
       if (res.statusCode != 200) throw 'GitHub answered ${res.statusCode}.';
       final data = jsonDecode(text) as Map<String, dynamic>;
       final body = '${data['body'] ?? ''}';
-      final m = RegExp(r'Build (\d+)').firstMatch(body);
-      if (m == null) throw "Couldn't read the release notes.";
+      final n = parseLatestBuild(body);
+      if (n == null) throw "Couldn't read the release notes.";
       _assetUrl = null;
       for (final a in (data['assets'] as List? ?? const [])) {
         if (a is Map && a['name'] == 'Starloom-Setup.exe') {
@@ -176,7 +176,6 @@ class Updater extends ChangeNotifier {
           _assetSha = d.startsWith('sha256:') ? d.substring(7).toLowerCase() : null;
         }
       }
-      final n = int.parse(m.group(1)!);
       if (n != latest) hidden = false;
       latest = n;
       notes = parseNotes(body);
@@ -193,6 +192,13 @@ class Updater extends ChangeNotifier {
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// The newest build number in a release body: the first "Build N" in it
+  /// (the "Build N · sha" line `tool/release_notes.py` writes above the notes).
+  static int? parseLatestBuild(String body) {
+    final m = RegExp(r'Build (\d+)').firstMatch(body);
+    return m == null ? null : int.tryParse(m.group(1)!);
   }
 
   /// Splits the release body into "### Build N · date" sections.
