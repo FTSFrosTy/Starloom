@@ -44,6 +44,8 @@ class PartyQueue extends ChangeNotifier {
   static const _maxListed = 50;
   static const _maxKept = 200;
   static const _audioExts = {'.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.opus', '.alac', '.aiff'};
+  /// Length of the silent stand-in track.
+  static const silenceHours = 6;
   static final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
 
   /// Every request this party, oldest first.
@@ -61,9 +63,31 @@ class PartyQueue extends ChangeNotifier {
   /// Items whose song may now count as "the request playing".
   final Set<String> _armed = {};
 
-  /// What the YouTube player pages told us, by video id.
+  /// What the YouTube player pages told us, by video id. Only the host's
+  /// own player page (it sends [ytKey]) is believed straight away.
   final Map<String, int> _ytDuration = {};
   final Set<String> _ytError = {};
+
+  /// Videos the host's own player page has reported on.
+  final Set<String> _ytHostHeard = {};
+
+  /// The host's page couldn't run the player at all (e.g. error 153).
+  final Set<String> _ytHostBroken = {};
+
+  /// What guests' pages said, used only when the host's page stays quiet
+  /// for [_guestGrace] after a video starts (so a guest can't skip a video
+  /// by faking an error or a short length).
+  final Map<String, int> _ytGuestDuration = {};
+  final Set<String> _ytGuestError = {};
+
+  /// When each stand-in (by Song.id) became the current song.
+  final Map<String, int> _ytStartedAt = {};
+
+  static const _guestGrace = 20000;
+
+  /// Proof that a `ytinfo` report comes from the host's own YouTube panel.
+  /// party.dart puts it in that panel's URL (`k=`); guests never see it.
+  late final String ytKey = List.generate(24, (_) => _rand.nextInt(16).toRadixString(16)).join();
 
   /// Stand-ins already skipped/paused at their end (once each).
   final Set<String> _ended = {};
@@ -362,15 +386,16 @@ class PartyQueue extends ChangeNotifier {
     return null;
   }
 
-  /// `<workDir>/silence.wav`: one hour of silence (4 kHz, mono, 8-bit,
-  /// about 14 MB), written once in chunks and kept for next time.
+  /// `<workDir>/silence.wav`: [silenceHours] hours of silence (2 kHz,
+  /// mono, 8-bit: about 43 MB), written once in chunks and kept for next
+  /// time. A video longer than this ends early for the party.
   Future<String?> _silentTrack() => _silence ??= _writeSilence().then((path) {
         if (path == null) _silence = null; // try again next time
         return path;
       });
 
   Future<String?> _writeSilence() async {
-    const rate = 4000, seconds = 3600;
+    const rate = 2000, seconds = silenceHours * 3600;
     const dataLen = rate * seconds;
     final path = p.join(workDir, 'silence.wav');
     final file = File(path);
@@ -537,19 +562,54 @@ class PartyQueue extends ChangeNotifier {
     if (body == null || v is! String || !_videoId.hasMatch(v)) return _error(res, 'Which video?');
     // Only videos this party knows about.
     if (!_items.any((i) => i.yt == v && i.status != 'denied')) return _json(res, {'ok': true});
+    final k = body['k'];
+    final fromHost = k is String && k.length == ytKey.length && k == ytKey;
     if (body['error'] != null) {
-      if (_ytError.add(v)) notifyListeners();
+      // `player: 1`: the player itself couldn't run on that device (not a
+      // problem with the video), so it never skips the video by itself.
+      final playerTrouble = body['player'] != null;
+      if (fromHost) {
+        if (playerTrouble) {
+          _ytHostBroken.add(v);
+        } else {
+          _ytHostHeard.add(v);
+          if (_ytError.add(v)) notifyListeners();
+        }
+      } else if (!playerTrouble) {
+        _ytGuestError.add(v);
+      }
     } else {
       final d = body['durationMs'];
       final ms = d is num && d.isFinite ? d.round() : 0;
       if (ms <= 0 || ms > 24 * 3600 * 1000) return _error(res, 'That length doesn\'t look right.');
-      if (_ytDuration[v] != ms) {
-        _ytDuration[v] = ms;
-        _setYouTubeDuration(v, ms);
-        notifyListeners();
+      if (fromHost) {
+        _ytHostHeard.add(v);
+        _ytHostBroken.remove(v);
+        _useYouTubeDuration(v, ms);
+      } else {
+        _ytGuestDuration[v] ??= ms;
       }
     }
     await _json(res, {'ok': true});
+  }
+
+  void _useYouTubeDuration(String v, int ms) {
+    if (_ytDuration[v] != ms) {
+      _ytDuration[v] = ms;
+      _setYouTubeDuration(v, ms);
+      notifyListeners();
+    }
+  }
+
+  /// The host's page has been quiet about [v] for a while (it may not be
+  /// able to run YouTube's player): go by what guests' pages said, and if
+  /// nobody can say anything, move on rather than sit in silence.
+  void _youTubeFallback(String v, int playedMs) {
+    if (_ytHostHeard.contains(v)) return;
+    final gd = _ytGuestDuration[v];
+    if (_ytDuration[v] == null && gd != null && gd > playedMs) _useYouTubeDuration(v, gd);
+    if (_ytDuration[v] == null && _ytGuestError.contains(v)) _ytError.add(v);
+    if (_ytDuration[v] == null && _ytHostBroken.contains(v) && gd == null && playedMs > 30000) _ytError.add(v);
   }
 
   /// Records a video's length on its items and stand-in songs.
@@ -716,6 +776,8 @@ class PartyQueue extends ChangeNotifier {
     // video can't play (e.g. embedding turned off).
     final v = youTubeIdOf(cur);
     if (cur != null && v != null && !_ended.contains(cur.id)) {
+      final started = _ytStartedAt[cur.id] ??= now;
+      if (now - started > _guestGrace) _youTubeFallback(v, player.position.inMilliseconds);
       final dur = _ytDuration[v] ?? 0;
       final over = _ytError.contains(v) || (dur > 0 && player.position.inMilliseconds >= dur);
       if (over) {
@@ -770,6 +832,11 @@ class PartyQueue extends ChangeNotifier {
     _ended.clear();
     _ytDuration.clear();
     _ytError.clear();
+    _ytHostHeard.clear();
+    _ytHostBroken.clear();
+    _ytGuestDuration.clear();
+    _ytGuestError.clear();
+    _ytStartedAt.clear();
     _reservedBytes = 0;
     // Keep silence.wav for next time; uploads go.
     final dir = Directory(p.join(workDir, 'uploads'));

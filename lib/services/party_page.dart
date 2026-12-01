@@ -10,33 +10,67 @@ String partyEsc(String s) =>
 /// Shared JS for both pages: a YouTube IFrame player kept in step with the
 /// party's `state`. Needs `base` (the party's path) and `off` (host clock
 /// minus ours, ms) declared by the page. Uses only YouTube's official
-/// IFrame Player API; Starloom never touches YouTube's media itself.
+/// embedded player and IFrame Player API; Starloom never touches YouTube's
+/// media itself.
+///
+/// The embed iframe is made by hand (not by the API) so it always carries
+/// `referrerpolicy` and an `origin`: YouTube refuses embeds that don't say
+/// which site they're on (error 153). If autoplay with sound is blocked, it
+/// starts muted and shows a "Tap for sound" button (`#snd`) instead.
+///
+/// Only errors about the video itself (gone, private, embedding off) are
+/// reported to the host, so a player that can't run here doesn't skip it
+/// for everyone. The host's own page passes its key (`k` in its URL); the
+/// host trusts only that page's reports and falls back to guests' ones.
 const String _ytCore = '''
-let ytP=null,ytReady=false,ytCur=null,ytErr=null,ytSeek=0,ytApi=null,ytPlayed=null,ytShown=null;const ytSent={};
-function ytLoadApi(){if(ytApi)return ytApi;ytApi=new Promise(r=>{const prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=()=>{if(prev)prev();r()};const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.async=true;document.head.appendChild(s)});return ytApi}
-function ytPost(o){fetch(base+'/ytinfo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).catch(()=>{})}
+let ytP=null,ytReady=false,ytCur=null,ytErr=null,ytCfg=null,ytSeek=0,ytApi=null,ytPlayed=null,ytShown=null,ytTry=0,ytAutoMuted=false;const ytSent={};
+const ytKey=new URLSearchParams(location.search).get('k')||'';
+const ytVideoErrors=[2,100,101,150];
+function ytLoadApi(){if(ytApi)return ytApi;ytApi=new Promise((r,j)=>{const prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=()=>{if(prev)prev();r()};const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.async=true;s.onerror=()=>{ytApi=null;j()};document.head.appendChild(s)});return ytApi}
+function ytPost(o){if(ytKey)o.k=ytKey;fetch(base+'/ytinfo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).catch(()=>{})}
 function ytDur(){if(!ytReady||!ytCur||ytErr===ytCur||ytSent[ytCur])return;let d=0;try{d=ytP.getDuration()||0}catch(e){}if(d>0){ytSent[ytCur]=1;ytPost({v:ytCur,durationMs:Math.round(d*1000)})}}
+function ytSnd(){const b=document.getElementById('snd');if(b)b.style.display=ytAutoMuted&&ytCur&&ytErr!==ytCur?'block':'none'}
+function ytUnmute(){ytAutoMuted=false;ytTry=0;if(ytReady){try{ytP.unMute();ytP.setVolume(100);if(ytCur&&ytErr!==ytCur)ytP.playVideo()}catch(e){}}ytSnd()}
 let ytMaking=null;
-function ytMake(el){if(ytMaking)return ytMaking;ytMaking=ytLoadApi().then(()=>new Promise(r=>{ytP=new YT.Player(el,{width:'100%',height:'100%',playerVars:{playsinline:1,controls:0,rel:0,modestbranding:1,disablekb:1,fs:0,iv_load_policy:3,origin:location.origin},events:{
+function ytMake(el,v){if(ytMaking)return ytMaking;ytMaking=ytLoadApi().then(()=>new Promise(r=>{
+const box=typeof el==='string'?document.getElementById(el):el;
+const f=document.createElement('iframe');
+const q=new URLSearchParams({enablejsapi:'1',playsinline:'1',controls:'0',rel:'0',modestbranding:'1',disablekb:'1',fs:'0',iv_load_policy:'3',autoplay:'0',origin:location.origin,widget_referrer:location.origin});
+f.src='https://www.youtube.com/embed/'+encodeURIComponent(v||'')+'?'+q.toString();
+f.setAttribute('referrerpolicy','strict-origin-when-cross-origin');
+f.setAttribute('allow','autoplay; encrypted-media; picture-in-picture');
+f.setAttribute('frameborder','0');f.setAttribute('title','YouTube video player');
+f.style.cssText='width:100%;height:100%;border:0;display:block';
+box.replaceWith(f);f.id=box.id;
+ytP=new YT.Player(f,{events:{
 onReady:()=>{ytReady=true;r()},
-onStateChange:e=>{if(e.data===1)ytPlayed=ytCur;if(e.data===1||e.data===2||e.data===5)ytShown=ytCur;ytDur();if(window.ytOnChange)window.ytOnChange()},
-onError:e=>{const v=ytCur;if(!v)return;ytErr=v;if(!ytSent[v+'!']){ytSent[v+'!']=1;ytPost({v:v,error:e.data})}if(window.ytOnChange)window.ytOnChange()}}})}));return ytMaking}
+onStateChange:e=>{if(e.data===1){ytPlayed=ytCur;ytTry=0}if(e.data===1||e.data===2||e.data===5)ytShown=ytCur;ytDur();ytSnd();if(window.ytOnChange)window.ytOnChange()},
+onError:e=>{const v=ytCur;if(!v)return;const c=Number(e.data);
+if(ytVideoErrors.includes(c)){ytErr=v;if(!ytSent[v+'!']){ytSent[v+'!']=1;ytPost({v:v,error:c})}}
+else{ytCfg=c;if(!ytSent[v+'?']){ytSent[v+'?']=1;ytPost({v:v,error:c,player:1})}}
+ytSnd();if(window.ytOnChange)window.ytOnChange()}}})}));
+ytMaking.catch(()=>{ytMaking=null});return ytMaking}
 function ytTarget(st){return (st.posMs+(st.playing?(Date.now()+off-st.at):0))/1000}
+function ytWant(){if(!ytTry)ytTry=Date.now()}
 function ytSync(st,active){if(!ytReady)return;const v=st.song.yt,t=Math.max(0,ytTarget(st));
-if(v!==ytCur){ytCur=v;ytErr=null;ytPlayed=null;ytShown=null;ytSeek=Date.now();if(active&&st.playing)ytP.loadVideoById({videoId:v,startSeconds:t});else ytP.cueVideoById({videoId:v,startSeconds:t});return}
+if(v!==ytCur){ytCur=v;ytErr=null;ytCfg=null;ytPlayed=null;ytShown=null;ytTry=0;ytSeek=Date.now();if(active&&st.playing){ytWant();ytP.loadVideoById({videoId:v,startSeconds:t})}else ytP.cueVideoById({videoId:v,startSeconds:t});ytSnd();return}
 if(ytErr===v)return;ytDur();let ps=-1;try{ps=ytP.getPlayerState()}catch(e){}
-if(!active){if(ps===1||ps===3)ytP.pauseVideo();return}
+if(!active){ytTry=0;if(ps===1||ps===3)ytP.pauseVideo();return}
 const d=ytP.getDuration()||0;if(ps===0&&d>0&&t>=d-1)return;
-if(st.playing){if(ps!==1&&ps!==3)ytP.playVideo()}else if(ps===1||ps===3)ytP.pauseVideo();
+if(st.playing){if(ps!==1&&ps!==3){ytWant();ytP.playVideo();
+if(Date.now()-ytTry>2500&&!ytAutoMuted){let m=false;try{m=ytP.isMuted()}catch(e){}if(!m){ytAutoMuted=true;try{ytP.mute();ytP.playVideo()}catch(e){}ytSnd()}}}}
+else{ytTry=0;if(ps===1||ps===3)ytP.pauseVideo()}
 if(ps===1||ps===2){const ct=ytP.getCurrentTime()||0;if(Math.abs(ct-t)>1.5&&Date.now()-ytSeek>4000){ytP.seekTo(t+(st.playing?0.3:0),true);ytSeek=Date.now()}}}
-function ytStop(){if(ytReady&&ytCur){try{ytP.stopVideo()}catch(e){}}ytCur=null;ytErr=null;ytPlayed=null;ytShown=null}
-function ytPlayNow(){if(ytReady&&ytCur&&ytErr!==ytCur){try{ytP.playVideo()}catch(e){}}}
+function ytStop(){if(ytReady&&ytCur){try{ytP.stopVideo()}catch(e){}}ytCur=null;ytErr=null;ytCfg=null;ytPlayed=null;ytShown=null;ytTry=0;ytSnd()}
+function ytPlayNow(){if(ytReady&&ytCur&&ytErr!==ytCur){try{ytP.unMute();ytP.playVideo()}catch(e){}ytAutoMuted=false;ytSnd()}}
+function ytCfgText(){return ytCfg===153||ytCfg===152?'YouTube wouldn’t start the player here (error '+ytCfg+'). Try reloading.':'YouTube couldn’t play this here (error '+ytCfg+').'}
 ''';
 
 /// [title] and [desc] are already HTML-escaped.
 String partyPageHtml({required String title, required String desc}) {
   return '''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>$title</title>
 <meta property="og:title" content="$title">
@@ -51,8 +85,9 @@ body{margin:0;min-height:100vh;background:#0e0c1c radial-gradient(ellipse at 50%
 h1{font-size:20px;margin:0 0 18px;font-weight:700}
 h2{font-size:15px;margin:0 0 12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;opacity:.75;text-align:left}
 img#art{width:220px;height:220px;max-width:100%;border-radius:22px;object-fit:cover;background:#2b2548;display:block;margin:0 auto 16px}
-#ytbox{display:none;width:100%;aspect-ratio:16/9;border-radius:18px;overflow:hidden;background:#000;margin:0 0 16px;box-shadow:0 10px 30px #0008}
+#ytbox{display:none;position:relative;width:100%;aspect-ratio:16/9;border-radius:18px;overflow:hidden;background:#000;margin:0 0 16px;box-shadow:0 10px 30px #0008}
 #ytbox iframe,#ytbox>div{width:100%;height:100%;border:0;display:block}
+#snd{display:none;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);margin:0;padding:9px 18px;font-size:15px;border-radius:14px;box-shadow:0 6px 18px #000a}
 .t{font-size:22px;font-weight:800;overflow-wrap:anywhere}.a{opacity:.7;margin-bottom:6px}.s{opacity:.6;font-size:13px;min-height:1.4em}
 .by{font-size:13px;color:#e8b93c;min-height:0}
 button.alt{background:#2b2548;color:#efe6d2;display:block;margin:10px auto 0}
@@ -83,7 +118,7 @@ button.sm{margin:0;padding:10px 16px;font-size:15px;border-radius:14px;flex:none
 </style></head><body><div class="card">
 <h1>$title</h1>
 <img id="art" alt="">
-<div id="ytbox"><div id="ytp"></div></div>
+<div id="ytbox"><div id="ytp"></div><button id="snd" type="button">Tap for sound</button></div>
 <div class="t" id="t">…</div><div class="a" id="a"></div><div class="by" id="by"></div><div class="s" id="s"></div>
 <input id="n" placeholder="Your name (so the host sees who's here)" maxlength="32" autocomplete="nickname">
 <button id="app">Open in Starloom</button>
@@ -117,7 +152,8 @@ $_ytCore
 function who(){return (\$('n').value.trim()||('Guest '+gid.slice(4,8))).slice(0,32)}
 async function clock(){try{const a=Date.now();const j=await (await fetch(base+'/time',{cache:'no-store'})).json();const b=Date.now();off=j.now-(a+b)/2}catch(e){}}
 function showYt(y){\$('ytbox').style.display=y?'block':'none';\$('art').style.display=y?'none':'block'}
-function ytHint(){const st=last;if(!st||!st.song||!st.song.yt)return;if(ytErr===st.song.yt){\$('s').textContent='This video can’t be played outside YouTube. The host will skip it.';return}}
+function ytHint(){const st=last;if(!st||!st.song||!st.song.yt)return;if(ytErr===st.song.yt){\$('s').textContent='This video can’t be played outside YouTube. The host will skip it.';return}if(ytCfg&&ytCur===st.song.yt){\$('s').textContent=ytCfgText();return}}
+\$('snd').onclick=ytUnmute;
 window.ytOnChange=ytHint;
 let fails=0,gone=0,ended=false,lastT=-1,stuck=0,ticker=0,qTicker=0;
 function endParty(t){if(ended)return;ended=true;on=false;clearInterval(ticker);clearInterval(qTicker);au.pause();au.removeAttribute('src');try{ytStop()}catch(e){}showYt(false);
@@ -134,7 +170,7 @@ if(!s){\$('t').textContent=st.host+' isn’t playing anything';\$('a').textConte
 if(s.yt){
 if(cur!==s.id){cur=s.id;\$('art').removeAttribute('src')}
 if(!au.paused)au.pause();if(au.getAttribute('src')){au.removeAttribute('src');au.load()}
-showYt(true);if(!ytReady){ytMake('ytp');return}
+showYt(true);if(!ytReady){ytMake('ytp',s.yt).catch(()=>{});return}
 ytSync(st,on);ytHint();
 if(on&&st.playing&&ytErr!==s.yt&&ytPlayed!==s.yt){let ps=-1;try{ps=ytP.getPlayerState()}catch(e){}if(ps===-1||ps===5)\$('s').textContent='Tap the video if it doesn’t start'}
 return}
@@ -214,6 +250,7 @@ loadQueue();qTicker=setInterval(()=>{if(!document.hidden)loadQueue()},3000);
 String partyYouTubeHtml({required bool host}) {
   return '''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Starloom · YouTube</title>
 <style>
@@ -221,9 +258,11 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#efe6d2;fon
 #wrap{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,177.778vh);height:min(100vh,56.25vw);visibility:hidden}
 #wrap iframe,#wrap>div{width:100%;height:100%;border:0;display:block}
 #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;opacity:.75;pointer-events:none}
+#snd{display:none;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);border:0;border-radius:12px;padding:8px 16px;font:700 14px system-ui;background:#e8b93c;color:#231b05;box-shadow:0 6px 18px #000a;cursor:pointer}
 </style></head><body>
 <div id="wrap"><div id="ytp"></div></div>
 <div id="msg">Starting…</div>
+<button id="snd" type="button">Tap for sound</button>
 <script>
 const base=location.pathname.replace(/\\/yt\\/?\$/,'');let off=0;
 $_ytCore
@@ -232,14 +271,16 @@ function show(v,m){wrap.style.visibility=v?'visible':'hidden';msgEl.textContent=
 let last=null;
 function paint(){const s=last&&last.song;if(!s||!s.yt){show(false,'');return}
 if(ytErr===s.yt){show(false,'This video can’t be played outside YouTube');return}
+if(ytCfg&&ytCur===s.yt&&ytShown!==s.yt){show(false,ytCfgText());return}
 if(ytShown===s.yt){show(true,'');return}
 show(false,'Starting…')}
 window.ytOnChange=paint;
+document.getElementById('snd').onclick=ytUnmute;
 async function clock(){try{const a=Date.now();const j=await (await fetch(base+'/time',{cache:'no-store'})).json();const b=Date.now();off=j.now-(a+b)/2}catch(e){}}
 async function tick(){let st;try{st=await (await fetch(base+'/state',{cache:'no-store'})).json()}catch(e){return}
 last=st;const s=st.song;
 if(!s||!s.yt){ytStop();paint();return}
-if(!ytReady){paint();ytMake('ytp').then(()=>tick());return}
+if(!ytReady){paint();ytMake('ytp',s.yt).then(()=>tick(),()=>{});return}
 ytSync(st,true);paint()}
 clock().then(tick);setInterval(tick,1000);setInterval(clock,30000);
 </script></body></html>''';

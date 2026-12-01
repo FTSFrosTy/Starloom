@@ -207,8 +207,12 @@ class PartyService extends ChangeNotifier implements PartyGuest {
   /// Host: show the YouTube panel while a YouTube item is playing.
   void _followYouTube() {
     final server = _server;
-    final v = queue?.youTubeIdOf(_player.current);
-    final url = v == null || server == null ? null : 'http://127.0.0.1:${server.port}/p/$_token/yt?v=$v&role=host';
+    final q = queue;
+    final v = q?.youTubeIdOf(_player.current);
+    // `k` tells the host which video reports come from its own panel.
+    final url = v == null || server == null || q == null
+        ? null
+        : 'http://127.0.0.1:${server.port}/p/$_token/yt?v=$v&role=host&k=${q.ytKey}';
     if (url != youtubeUrl) {
       youtubeUrl = url;
       notifyListeners();

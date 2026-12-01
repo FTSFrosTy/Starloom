@@ -41,6 +41,11 @@ class _YouTubePanel extends StatefulWidget {
 
 class _YouTubePanelState extends State<_YouTubePanel> {
   bool _small = false;
+
+  /// Which corner the panel sits in (drag the grip to move it). Kept for
+  /// the next video while the app is open.
+  static Alignment _corner = Alignment.bottomLeft;
+  Offset _drag = Offset.zero;
   InAppWebViewController? _web;
   String? _loaded;
 
@@ -135,72 +140,121 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     return u == null ? url : '${u.scheme}://${u.authority}/';
   }
 
+  /// Space kept clear at the edges: the player bar on PC (74 px + margins),
+  /// the mini player and tabs on phones, the update pill (bottom-right,
+  /// 104 px up on PC) and the status bar / notch at the top.
+  EdgeInsets _margins(MediaQueryData mq, bool wide) {
+    final bottomSafe = mq.padding.bottom * 0.6;
+    final right = _corner.x > 0;
+    return EdgeInsets.only(
+      left: wide ? 16 : 12,
+      right: wide ? 16 : 12,
+      top: mq.padding.top + (wide ? 16 : 10),
+      bottom: wide ? (right ? 160.0 : 112.0) : 160.0 + bottomSafe,
+    );
+  }
+
+  void _dragEnd(Size screen, Size panel, EdgeInsets m) {
+    final left = _corner.x < 0;
+    final top = _corner.y < 0;
+    final cx = (left ? m.left + panel.width / 2 : screen.width - m.right - panel.width / 2) + _drag.dx;
+    final cy = (top ? m.top + panel.height / 2 : screen.height - m.bottom - panel.height / 2) + _drag.dy;
+    setState(() {
+      _corner = Alignment(cx < screen.width / 2 ? -1 : 1, cy < screen.height / 2 ? -1 : 1);
+      _drag = Offset.zero;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final size = mq.size;
     final wide = size.width >= 860;
-    // Clear of the player bar (PC) or the mini player + tabs (phone), and
-    // the update pill (bottom-right, 104 px up).
-    final bottom = wide ? 112.0 : 192.0 + mq.padding.bottom * 0.6;
+    final m = _margins(mq, wide);
     final full = wide ? 360.0 : (size.width - 24).clamp(160.0, 520.0);
     final w = _small ? 160.0 : full;
     final h = w * 9 / 16;
     final note = Platform.isIOS && !_small;
+    final panel = Size(w + 10, h + 10 + (note ? 22 : 0));
 
     return Align(
-      alignment: Alignment.bottomLeft,
+      alignment: _corner,
       child: Padding(
-        padding: EdgeInsets.only(left: wide ? 16 : 12, bottom: bottom),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ClayBox(
-            color: Clay.plum,
-            seed: 63,
-            depth: 5,
-            squareness: 5,
-            wobble: 0.5,
-            padding: const EdgeInsets.all(5),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // The webview keeps the same place in the tree when the panel
-                // shrinks, so it keeps playing.
-                Stack(children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    width: w,
-                    height: h,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(_small ? 10 : 14)),
-                    child: _webView(),
-                  ),
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: _CornerButton(
-                      icon: _small ? Icons.open_in_full_rounded : Icons.close_fullscreen_rounded,
-                      label: _small ? 'Make the YouTube player bigger' : 'Make the YouTube player smaller',
-                      onTap: () => setState(() => _small = !_small),
+        padding: m,
+        child: Transform.translate(
+          offset: _drag,
+          child: Material(
+            type: MaterialType.transparency,
+            child: ClayBox(
+              color: Clay.plum,
+              seed: 63,
+              depth: 5,
+              squareness: 5,
+              wobble: 0.5,
+              padding: const EdgeInsets.all(5),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // The webview keeps the same place in the tree when the panel
+                  // shrinks or moves, so it keeps playing.
+                  Stack(children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      width: w,
+                      height: h,
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(_small ? 10 : 14)),
+                      child: _webView(),
                     ),
-                  ),
-                ]),
-                if (note)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
-                    child: SizedBox(
-                      width: w - 16,
-                      child: Text(
-                        'YouTube pauses if your screen locks',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Clay.ash, fontSize: 11.5),
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        // Drag to move the panel to another corner.
+                        Semantics(
+                          label: 'Move the YouTube player',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onPanUpdate: (d) => setState(() => _drag += d.delta),
+                            onPanEnd: (_) => _dragEnd(size, panel, m),
+                            onPanCancel: () => _dragEnd(size, panel, m),
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.move,
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), shape: BoxShape.circle),
+                                child: const Icon(Icons.open_with_rounded, size: 16, color: Colors.white),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _CornerButton(
+                          icon: _small ? Icons.open_in_full_rounded : Icons.close_fullscreen_rounded,
+                          label: _small ? 'Make the YouTube player bigger' : 'Make the YouTube player smaller',
+                          onTap: () => setState(() => _small = !_small),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                  if (note)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
+                      child: SizedBox(
+                        width: w - 16,
+                        child: Text(
+                          'YouTube pauses if your screen locks',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Clay.ash, fontSize: 11.5),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

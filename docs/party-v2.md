@@ -39,7 +39,7 @@ everything under `/p/<token>/`. It already calls
 | `POST request` | guests | JSON `{"by": name, "kind": "song", "id": hostSongId}` or `{"by": name, "kind": "youtube", "url": "<YouTube link>"}` | `{"ok": true, "item": PartyItem, "pending": bool}` or `{"ok": false, "error": "…"}` |
 | `POST upload?by=&title=&artist=&name=<file name>` | guests | raw audio bytes as the body, `Content-Length` required, max 80 MB, extension from `name` must be an audio type (mp3, m4a, aac, flac, wav, ogg, opus, alac, aiff) | same as `request` |
 | `GET queue` | guests, page | | `{"items": [PartyItem…], "autoAccept": bool}` (not-yet-played and recent items, newest last, at most 50) |
-| `POST ytinfo` | the YouTube player pages | JSON `{"v": videoId, "durationMs": n}` or `{"v": videoId, "error": code}` | `{"ok": true}` |
+| `POST ytinfo` | the YouTube player pages | JSON `{"v": videoId, "durationMs": n}` or `{"v": videoId, "error": code}` (`"player": 1` when the player itself failed, e.g. 153), plus `"k"` from the host panel's URL | `{"ok": true}` |
 | `GET yt?v=<id>[&role=host]` | app webviews | | HTML (served by party.dart via `partyYouTubeHtml`) |
 | `GET state` (exists) | everyone | | now also has, inside `song`: `"kind": "song"/"upload"/"youtube"`, `"yt": videoId or null`, `"by": requester name or null` |
 
@@ -176,3 +176,16 @@ Keep the stubs' public API: `PartyClient(base, name)` with `search`,
 - Your branch passes `analyze.yml` (no errors).
 - Don't edit files owned by another part. If you truly need a change in
   party.dart, describe it in your final report instead.
+
+## YouTube hardening (Dec 1)
+
+- The embed iframe is built by hand with `referrerpolicy="strict-origin-when-cross-origin"`,
+  `origin` and `widget_referrer`, so YouTube always knows the embedding site (fixes error 153).
+- Autoplay: if the video hasn't started 2.5 s after we asked, it's muted and played,
+  and a **Tap for sound** button appears.
+- Only errors about the video (2, 100, 101, 150) skip it. Player errors (152, 153, 5…)
+  are reported with `player: 1` and never skip on their own.
+- The host trusts `ytinfo` only from its own panel (`k=` in its URL, `PartyQueue.ytKey`).
+  Guests' reports are used only if the host's panel says nothing for 20 s.
+- The silent stand-in is 6 hours (2 kHz 8-bit mono, ~43 MB).
+- The panel can be dragged to any corner (grip button next to minimise).
