@@ -192,7 +192,8 @@ class PlayerService extends ChangeNotifier {
         sleepAfterSong = false;
         player.pause();
       }
-      if (!now.startsWith('party::')) onSongStarted?.call(now);
+      // Party songs aren't yours: keep them out of play counts / recents.
+      if (!now.startsWith('party::') && !now.startsWith('yt::') && !now.startsWith('up::')) onSongStarted?.call(now);
     }
     currentId.value = now;
     notifyListeners();
