@@ -1,7 +1,11 @@
-// STUB: replaced by the full host-side request queue (see docs/party-v2.md).
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../models/models.dart' show Song;
 import 'library.dart';
@@ -9,6 +13,16 @@ import 'party_types.dart';
 import 'player_service.dart';
 
 /// Host side of party requests: search, requests, uploads, YouTube items.
+///
+/// Requests go into the host's own queue right after the current song and
+/// after earlier requests (the player's "Add to queue" spot), so guests
+/// take turns instead of waiting for the whole playlist.
+///
+/// YouTube items play as a silent stand-in track in the host's player, so
+/// play/pause/seek/skip and the party clock work unchanged; everyone's
+/// YouTube panel plays the actual video in step with it. Starloom never
+/// downloads or relays YouTube media: the only call to YouTube made here
+/// is the public oEmbed lookup for the title.
 class PartyQueue extends ChangeNotifier {
   PartyQueue({required this.library, required this.player, required this.workDir, required this.hostName});
 
@@ -22,32 +36,836 @@ class PartyQueue extends ChangeNotifier {
   /// Guests' requests go straight into the queue (else the host OKs them).
   bool autoAccept = true;
 
-  List<PartyItem> get items => const [];
+  static const _maxUpload = 80 * 1024 * 1024;
+  static const _maxJson = 64 * 1024;
+  static const _maxUploadsTotal = 2 * 1024 * 1024 * 1024;
+  static const _perGuest = 5;
+  static const _maxResults = 40;
+  static const _maxListed = 50;
+  static const _maxKept = 200;
+  static const _audioExts = {'.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.opus', '.alac', '.aiff'};
+  static final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+
+  /// Every request this party, oldest first.
+  final List<PartyItem> _items = [];
+
+  /// Stand-ins and uploads by `Song.id` (also registered in `player.remote`).
+  final Map<String, Song> _songs = {};
+
+  /// Uploaded files by item key.
+  final Map<String, File> _files = {};
+
+  /// Where the player was when an item was queued (see [tick]).
+  final Map<String, ({String? id, int index, int at})> _queuedAt = {};
+
+  /// Items whose song may now count as "the request playing".
+  final Set<String> _armed = {};
+
+  /// What the YouTube player pages told us, by video id.
+  final Map<String, int> _ytDuration = {};
+  final Set<String> _ytError = {};
+
+  /// Stand-ins already skipped/paused at their end (once each).
+  final Set<String> _ended = {};
+
+  /// Uploads still streaming in: guest name → count, and bytes reserved.
+  final Map<String, int> _uploading = {};
+  int _reservedBytes = 0;
+
+  final _rand = Random.secure();
+  int _ytCount = 0;
+  bool _closed = false;
+  Future<String?>? _silence;
+
+  List<PartyItem> get items => List.unmodifiable(_items);
   List<PartyItem> get pending => [for (final i in items) if (i.status == 'pending') i];
+
+  static int get _now => DateTime.now().millisecondsSinceEpoch;
+
+  // =====================================================================
+  // HTTP
+  // =====================================================================
 
   /// Handles `search`, `request`, `upload`, `queue` and `ytinfo`.
   /// Returns false when [what] isn't one of those (the caller handles it).
-  Future<bool> handle(HttpRequest req, String what) async => false;
+  Future<bool> handle(HttpRequest req, String what) async {
+    const routes = {'search': 'GET', 'queue': 'GET', 'request': 'POST', 'upload': 'POST', 'ytinfo': 'POST'};
+    final method = routes[what];
+    if (method == null) return false;
+    final res = req.response;
+    try {
+      if (req.method == 'OPTIONS') {
+        res.statusCode = HttpStatus.noContent;
+        res.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+        await res.close();
+        return true;
+      }
+      if (req.method != method) {
+        await _error(res, 'Use $method for $what.', status: HttpStatus.methodNotAllowed);
+        return true;
+      }
+      if (_closed) {
+        await _error(res, 'The party has ended.', status: HttpStatus.serviceUnavailable);
+        return true;
+      }
+      switch (what) {
+        case 'search':
+          await _json(res, {'results': _search(req.uri.queryParameters['q'] ?? '')});
+        case 'queue':
+          await _json(res, {'items': _listed(), 'autoAccept': autoAccept});
+        case 'request':
+          await _onRequest(req);
+        case 'upload':
+          await _onUpload(req);
+        case 'ytinfo':
+          await _onYtInfo(req);
+      }
+    } catch (_) {
+      try {
+        await _error(res, 'Something went wrong on the host.', status: HttpStatus.internalServerError);
+      } catch (_) {}
+    }
+    return true;
+  }
+
+  Future<void> _json(HttpResponse res, Object? data, {int status = HttpStatus.ok}) async {
+    res.statusCode = status;
+    res.headers.contentType = ContentType.json;
+    res.write(jsonEncode(data));
+    await res.close();
+  }
+
+  Future<void> _error(HttpResponse res, String message, {int status = HttpStatus.badRequest}) =>
+      _json(res, {'ok': false, 'error': message}, status: status);
+
+  /// Answer for `request` and `upload`.
+  Future<void> _answer(HttpResponse res, ({PartyItem? item, String? error}) r) async {
+    final item = r.item;
+    if (item == null) return _error(res, r.error ?? 'Couldn\'t add that.');
+    await _json(res, {'ok': true, 'item': item.toJson(), 'pending': item.status == 'pending'});
+  }
+
+  /// Reads a small JSON body (at most 64 KB). Null when it isn't valid.
+  Future<Map<dynamic, dynamic>?> _readJson(HttpRequest req) async {
+    if (req.contentLength > _maxJson) return null;
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in req) {
+      bytes.add(chunk);
+      if (bytes.length > _maxJson) return null;
+    }
+    try {
+      final j = jsonDecode(utf8.decode(bytes.takeBytes()));
+      return j is Map ? j : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A display name from a guest: one line, at most [max] characters.
+  static String _clean(Object? raw, {int max = 32, String fallback = ''}) {
+    var s = raw is String ? raw : '';
+    s = s.replaceAll(RegExp(r'[\u0000-\u001f\u007f]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (s.length > max) s = s.substring(0, max).trim();
+    return s.isEmpty ? fallback : s;
+  }
+
+  static String _guest(Object? raw) => _clean(raw, fallback: 'Someone');
+
+  // ---- search ---------------------------------------------------------
+
+  List<Map<String, Object?>> _search(String q) {
+    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return const [];
+    final out = <Map<String, Object?>>[];
+    for (final s in library.songs) {
+      final text = '${s.title} ${s.artist} ${s.album}'.toLowerCase();
+      if (!words.every(text.contains)) continue;
+      out.add(RemoteSong(
+        id: s.id,
+        title: s.title,
+        artist: s.artist,
+        album: s.album,
+        durationMs: s.durationMs,
+        art: s.artKey != null,
+      ).toJson());
+      if (out.length >= _maxResults) break;
+    }
+    return out;
+  }
+
+  // ---- queue ----------------------------------------------------------
+
+  /// Not-yet-played and recent items, newest last, at most 50.
+  List<Map<String, Object?>> _listed() {
+    final shown = [for (final i in _items) if (i.status != 'denied') i];
+    final from = max(0, shown.length - _maxListed);
+    return [for (final i in shown.sublist(from)) i.toJson()];
+  }
+
+  // ---- request --------------------------------------------------------
+
+  Future<void> _onRequest(HttpRequest req) async {
+    final res = req.response;
+    final body = await _readJson(req);
+    if (body == null) return _error(res, 'That request wasn\'t readable.');
+    final by = _guest(body['by']);
+    switch (body['kind']) {
+      case 'song':
+        final id = body['id'];
+        final song = id is String ? library.byId(id) : null;
+        if (song == null) return _error(res, 'That song isn\'t in the host\'s library.');
+        await _answer(res, await _addSong(song, by));
+      case 'youtube':
+        final url = body['url'];
+        if (url is! String || url.length > 2000) return _error(res, 'That isn\'t a YouTube link.');
+        await _answer(res, await _addYouTube(url, by, host: false));
+      default:
+        await _error(res, 'Unknown kind of request.');
+    }
+  }
+
+  /// Why [by] can't add another item (too many waiting), or null.
+  String? _limitFor(String by, {bool host = false}) {
+    if (host) return null;
+    final waiting = _items.where((i) => i.by == by && (i.status == 'pending' || i.status == 'queued')).length;
+    if (waiting + (_uploading[by] ?? 0) >= _perGuest) {
+      return 'You already have $_perGuest songs waiting. Try again once one has played.';
+    }
+    return null;
+  }
+
+  static bool _unplayed(PartyItem i) => i.status == 'pending' || i.status == 'queued' || i.status == 'playing';
+
+  Future<({PartyItem? item, String? error})> _addSong(Song song, String by) async {
+    final limit = _limitFor(by);
+    if (limit != null) return (item: null, error: limit);
+    if (_items.any((i) => i.kind == PartyItemKind.song && i.songId == song.id && _unplayed(i))) {
+      return (item: null, error: '"${song.title}" is already on its way.');
+    }
+    final item = PartyItem(
+      key: _newKey(),
+      kind: PartyItemKind.song,
+      title: song.title,
+      artist: song.artist,
+      by: by,
+      status: autoAccept ? 'queued' : 'pending',
+      durationMs: song.durationMs,
+      songId: song.id,
+    );
+    _remember(item);
+    if (item.status == 'queued') await _enqueue(item, song);
+    notifyListeners();
+    return (item: item, error: null);
+  }
+
+  // ---- YouTube --------------------------------------------------------
 
   /// The host adds a YouTube link itself. Returns an error message or null.
-  Future<String?> addYouTube(String url, {required String by}) async => 'Coming soon';
+  Future<String?> addYouTube(String url, {required String by}) async {
+    try {
+      final r = await _addYouTube(url, _clean(by, fallback: hostName), host: true);
+      return r.error;
+    } catch (e) {
+      return 'Couldn\'t add that video: $e';
+    }
+  }
 
-  Future<void> approve(String key) async {}
-  Future<void> deny(String key) async {}
+  Future<({PartyItem? item, String? error})> _addYouTube(String url, String by, {required bool host}) async {
+    if (_closed) return (item: null, error: 'The party has ended.');
+    final v = youTubeId(url.trim());
+    if (v == null) return (item: null, error: 'That isn\'t a YouTube link.');
+    final limit = _limitFor(by, host: host);
+    if (limit != null) return (item: null, error: limit);
+    bool dup() => _items.any((i) => i.yt == v && _unplayed(i));
+    if (dup()) return (item: null, error: 'That video is already on its way.');
+    final meta = await _oEmbed(v);
+    // Checked again: the lookup took a moment and others may have asked too.
+    if (_closed) return (item: null, error: 'The party has ended.');
+    if (dup()) return (item: null, error: 'That video is already on its way.');
+    final again = _limitFor(by, host: host);
+    if (again != null) return (item: null, error: again);
+    final item = PartyItem(
+      key: _newKey(),
+      kind: PartyItemKind.youtube,
+      title: meta.title,
+      artist: meta.author,
+      by: by,
+      status: host || autoAccept ? 'queued' : 'pending',
+      yt: v,
+      durationMs: _ytDuration[v] ?? 0,
+    );
+    _remember(item);
+    if (item.status == 'queued') {
+      final err = await _enqueueYouTube(item);
+      if (err != null) {
+        _items.remove(item);
+        notifyListeners();
+        return (item: null, error: err);
+      }
+    }
+    notifyListeners();
+    return (item: item, error: null);
+  }
+
+  /// Title and channel from YouTube's public oEmbed endpoint (metadata
+  /// only; nothing else is fetched from YouTube).
+  Future<({String title, String author})> _oEmbed(String v) async {
+    const fallback = (title: 'YouTube video', author: '');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final watch = 'https://www.youtube.com/watch?v=$v';
+      final uri = Uri.https('www.youtube.com', '/oembed', {'url': watch, 'format': 'json'});
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+      req.headers.set('User-Agent', 'Starloom');
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) {
+        await res.drain<void>().catchError((_) {});
+        return fallback;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in res.timeout(const Duration(seconds: 8))) {
+        bytes.add(chunk);
+        if (bytes.length > _maxJson) return fallback;
+      }
+      final j = jsonDecode(utf8.decode(bytes.takeBytes()));
+      if (j is! Map) return fallback;
+      return (
+        title: _clean(j['title'], max: 200, fallback: fallback.title),
+        author: _clean(j['author_name'], max: 100),
+      );
+    } catch (_) {
+      return fallback;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Puts a YouTube item into the host's queue as a silent stand-in.
+  Future<String?> _enqueueYouTube(PartyItem item) async {
+    final silence = await _silentTrack();
+    if (silence == null) return 'Couldn\'t prepare the YouTube track on the host.';
+    final song = Song(
+      id: 'yt::${item.yt}::${_ytCount++}',
+      path: silence,
+      title: item.title,
+      artist: item.artist,
+      album: 'YouTube',
+      durationMs: item.durationMs,
+      size: 0,
+      modifiedMs: _now,
+      hasTags: true,
+    );
+    _songs[song.id] = song;
+    player.remote[song.id] = song;
+    await _enqueue(item, song);
+    return null;
+  }
+
+  /// `<workDir>/silence.wav`: one hour of silence (4 kHz, mono, 8-bit,
+  /// about 14 MB), written once in chunks and kept for next time.
+  Future<String?> _silentTrack() => _silence ??= _writeSilence().then((path) {
+        if (path == null) _silence = null; // try again next time
+        return path;
+      });
+
+  Future<String?> _writeSilence() async {
+    const rate = 4000, seconds = 3600;
+    const dataLen = rate * seconds;
+    final path = p.join(workDir, 'silence.wav');
+    final file = File(path);
+    try {
+      if (await file.exists() && await file.length() == 44 + dataLen) return path;
+      await Directory(workDir).create(recursive: true);
+      final header = ByteData(44);
+      void tag(int at, String s) {
+        for (var i = 0; i < 4; i++) {
+          header.setUint8(at + i, s.codeUnitAt(i));
+        }
+      }
+
+      tag(0, 'RIFF');
+      header.setUint32(4, 36 + dataLen, Endian.little);
+      tag(8, 'WAVE');
+      tag(12, 'fmt ');
+      header.setUint32(16, 16, Endian.little); // fmt chunk size
+      header.setUint16(20, 1, Endian.little); // PCM
+      header.setUint16(22, 1, Endian.little); // mono
+      header.setUint32(24, rate, Endian.little); // sample rate
+      header.setUint32(28, rate, Endian.little); // bytes per second
+      header.setUint16(32, 1, Endian.little); // block align
+      header.setUint16(34, 8, Endian.little); // bits per sample
+      tag(36, 'data');
+      header.setUint32(40, dataLen, Endian.little);
+
+      final part = File('$path.part');
+      final raf = await part.open(mode: FileMode.write);
+      try {
+        await raf.writeFrom(header.buffer.asUint8List());
+        // 8-bit PCM is unsigned: silence is 0x80.
+        final chunk = Uint8List(64 * 1024)..fillRange(0, 64 * 1024, 0x80);
+        var left = dataLen;
+        while (left > 0) {
+          final n = min(left, chunk.length);
+          await raf.writeFrom(chunk, 0, n);
+          left -= n;
+        }
+      } finally {
+        await raf.close();
+      }
+      if (await file.exists()) await file.delete();
+      await part.rename(path);
+      return path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---- upload ---------------------------------------------------------
+
+  Future<void> _onUpload(HttpRequest req) async {
+    final res = req.response;
+    final q = req.uri.queryParameters;
+    final by = _guest(q['by']);
+    final name = _clean(q['name'], max: 200);
+    final ext = p.extension(name).toLowerCase();
+    final len = req.contentLength;
+
+    // Turned away before reading the body: don't keep the connection.
+    Future<void> refuse(String msg, [int status = HttpStatus.badRequest]) {
+      res.persistentConnection = false;
+      return _error(res, msg, status: status);
+    }
+
+    if (!_audioExts.contains(ext)) {
+      return refuse('Only audio files can be sent (mp3, m4a, aac, flac, wav, ogg, opus, alac, aiff).');
+    }
+    if (len < 0) return refuse('The upload needs a Content-Length.', HttpStatus.badRequest);
+    if (len == 0) return refuse('That file is empty.');
+    if (len > _maxUpload) return refuse('That file is too big (80 MB at most).', HttpStatus.requestEntityTooLarge);
+    if (_reservedBytes + len > _maxUploadsTotal) {
+      return refuse('The host has no room for more songs right now.', HttpStatus.requestEntityTooLarge);
+    }
+    final limit = _limitFor(by);
+    if (limit != null) return refuse(limit);
+    final title = _clean(q['title'], max: 200, fallback: _clean(p.basenameWithoutExtension(name), max: 200, fallback: 'Song'));
+    final artist = _clean(q['artist'], max: 200);
+    if (_items.any((i) => i.kind == PartyItemKind.upload && i.by == by && i.title == title && i.artist == artist && _unplayed(i))) {
+      return refuse('"$title" is already on its way.');
+    }
+
+    final key = _newKey();
+    final file = File(p.join(workDir, 'uploads', '$key$ext'));
+    _uploading[by] = (_uploading[by] ?? 0) + 1;
+    _reservedBytes += len;
+    var kept = false;
+    try {
+      await file.parent.create(recursive: true);
+      // Streamed straight to disk, counting as it comes.
+      final sink = file.openWrite();
+      var got = 0, tooBig = false;
+      try {
+        await for (final chunk in req) {
+          got += chunk.length;
+          if (got > len || got > _maxUpload) {
+            tooBig = true;
+            break;
+          }
+          sink.add(chunk);
+          await sink.flush();
+        }
+      } finally {
+        await sink.close();
+      }
+      if (tooBig) {
+        await refuse('That file is too big (80 MB at most).', HttpStatus.requestEntityTooLarge);
+        return;
+      }
+      if (got != len) {
+        await refuse('The upload didn\'t finish. Try again.');
+        return;
+      }
+      if (_closed) {
+        await refuse('The party has ended.', HttpStatus.serviceUnavailable);
+        return;
+      }
+
+      final song = Song(
+        id: 'up::$key',
+        path: file.path,
+        title: title,
+        artist: artist,
+        album: 'Sent by $by',
+        durationMs: 0,
+        size: got,
+        modifiedMs: _now,
+        hasTags: true,
+      );
+      final item = PartyItem(
+        key: key,
+        kind: PartyItemKind.upload,
+        title: title,
+        artist: artist,
+        by: by,
+        status: autoAccept ? 'queued' : 'pending',
+        songId: song.id,
+      );
+      _songs[song.id] = song;
+      _files[key] = file;
+      player.remote[song.id] = song;
+      _remember(item);
+      kept = true;
+      if (item.status == 'queued') await _enqueue(item, song);
+      notifyListeners();
+      await _answer(res, (item: item, error: null));
+    } finally {
+      _uploading[by] = max(0, (_uploading[by] ?? 1) - 1);
+      if (_uploading[by] == 0) _uploading.remove(by);
+      if (!kept) {
+        _reservedBytes -= len;
+        await _deleteFile(file);
+      }
+    }
+  }
+
+  // ---- ytinfo ---------------------------------------------------------
+
+  Future<void> _onYtInfo(HttpRequest req) async {
+    final res = req.response;
+    final body = await _readJson(req);
+    final v = body?['v'];
+    if (body == null || v is! String || !_videoId.hasMatch(v)) return _error(res, 'Which video?');
+    // Only videos this party knows about.
+    if (!_items.any((i) => i.yt == v && i.status != 'denied')) return _json(res, {'ok': true});
+    if (body['error'] != null) {
+      if (_ytError.add(v)) notifyListeners();
+    } else {
+      final d = body['durationMs'];
+      final ms = d is num && d.isFinite ? d.round() : 0;
+      if (ms <= 0 || ms > 24 * 3600 * 1000) return _error(res, 'That length doesn\'t look right.');
+      if (_ytDuration[v] != ms) {
+        _ytDuration[v] = ms;
+        _setYouTubeDuration(v, ms);
+        notifyListeners();
+      }
+    }
+    await _json(res, {'ok': true});
+  }
+
+  /// Records a video's length on its items and stand-in songs.
+  void _setYouTubeDuration(String v, int ms) {
+    for (final i in _items) {
+      if (i.yt == v) i.durationMs = ms;
+    }
+    // Song.durationMs is final: swap in a copy with the length.
+    for (final id in [for (final id in _songs.keys) if (youTubeIdOf(_songs[id]) == v) id]) {
+      final old = _songs[id]!;
+      if (old.durationMs == ms) continue;
+      final s = Song(
+        id: old.id,
+        path: old.path,
+        title: old.title,
+        artist: old.artist,
+        album: old.album,
+        durationMs: ms,
+        size: old.size,
+        modifiedMs: old.modifiedMs,
+        hasTags: old.hasTags,
+      );
+      _songs[id] = s;
+      player.remote[id] = s;
+      try {
+        final q = player.queue;
+        for (var k = 0; k < q.length; k++) {
+          if (q[k].id == id) q[k] = s;
+        }
+      } catch (_) {
+        // The queue may be an unmodifiable list; it picks up the copy
+        // from player.remote the next time it changes.
+      }
+    }
+    player.outputChanged();
+  }
+
+  // =====================================================================
+  // Host controls
+  // =====================================================================
+
+  Future<void> approve(String key) async {
+    final item = _byKey(key);
+    if (item == null || item.status != 'pending' || _closed) return;
+    try {
+      switch (item.kind) {
+        case PartyItemKind.song:
+          final song = library.byId(item.songId ?? '');
+          if (song == null) {
+            item.status = 'denied';
+          } else {
+            item.status = 'queued';
+            await _enqueue(item, song);
+          }
+        case PartyItemKind.upload:
+          final song = _songs[item.songId];
+          if (song == null) {
+            item.status = 'denied';
+          } else {
+            item.status = 'queued';
+            await _enqueue(item, song);
+          }
+        case PartyItemKind.youtube:
+          item.status = 'queued';
+          final err = await _enqueueYouTube(item);
+          if (err != null) {
+            item.status = 'pending';
+            player.errors.value = err;
+          }
+      }
+    } catch (e) {
+      player.errors.value = 'Couldn\'t add "${item.title}": $e';
+    }
+    notifyListeners();
+  }
+
+  Future<void> deny(String key) async {
+    final item = _byKey(key);
+    if (item == null || item.status != 'pending') return;
+    item.status = 'denied';
+    await _forgetUpload(item);
+    notifyListeners();
+  }
+
   void setAutoAccept(bool v) {
     autoAccept = v;
     notifyListeners();
   }
 
+  // =====================================================================
+  // Lookups for party.dart
+  // =====================================================================
+
   /// The YouTube video id when [s] is a YouTube item's stand-in, else null.
-  String? youTubeIdOf(Song? s) => null;
+  String? youTubeIdOf(Song? s) {
+    final id = s?.id;
+    if (id == null || !id.startsWith('yt::')) return null;
+    final parts = id.split('::');
+    return parts.length >= 2 && _videoId.hasMatch(parts[1]) ? parts[1] : null;
+  }
 
   /// The request [s] came from, if any (for "requested by").
-  PartyItem? itemOf(Song? s) => null;
+  PartyItem? itemOf(Song? s) {
+    final id = s?.id;
+    if (id == null) return null;
+    PartyItem? queued;
+    for (final i in _items.reversed) {
+      if (i.songId != id) continue;
+      if (i.status == 'playing') return i;
+      // Stand-ins and uploads are unique, so a queued one is the one
+      // (until the next tick marks it playing). A library song may also
+      // be in the host's own playlist, so only "playing" counts for it.
+      final unique = id.startsWith('yt::') || id.startsWith('up::');
+      if (queued == null && unique && (i.status == 'queued' || i.status == 'played')) queued = i;
+    }
+    return queued;
+  }
+
+  // =====================================================================
+  // Each second
+  // =====================================================================
 
   /// Called about once a second while hosting.
-  void tick() {}
+  void tick() {
+    if (_closed) return;
+    try {
+      _tick();
+    } catch (_) {
+      // Next tick tries again.
+    }
+  }
+
+  void _tick() {
+    final cur = player.current;
+    final idx = player.index;
+    final now = _now;
+    var changed = false;
+
+    for (final i in _items) {
+      final id = i.songId;
+      if (id == null) continue;
+      if (i.status == 'playing') {
+        if (cur?.id != id) {
+          i.status = 'played';
+          changed = true;
+        }
+      } else if (i.status == 'queued') {
+        final at = _queuedAt[i.key];
+        // The same library song may already have been playing when it
+        // was requested: count it only once the player has moved on.
+        if (at != null && (cur?.id != at.id || idx != at.index)) _armed.add(i.key);
+        if (cur?.id == id && _armed.contains(i.key)) {
+          i.status = 'playing';
+          changed = true;
+        } else if (at != null && now - at.at > 5000 && !_stillAhead(id, idx)) {
+          // The host removed it or jumped past it.
+          i.status = 'played';
+          changed = true;
+        }
+      }
+    }
+
+    // YouTube stand-in: move on at the video's end, or right away if the
+    // video can't play (e.g. embedding turned off).
+    final v = youTubeIdOf(cur);
+    if (cur != null && v != null && !_ended.contains(cur.id)) {
+      final dur = _ytDuration[v] ?? 0;
+      final over = _ytError.contains(v) || (dur > 0 && player.position.inMilliseconds >= dur);
+      if (over) {
+        _ended.add(cur.id);
+        if (idx < player.queue.length - 1) {
+          unawaited(player.next().catchError((_) {}));
+        } else {
+          unawaited(player.player.pause().catchError((_) {}));
+          final item = itemOf(cur);
+          if (item != null && item.status != 'played') {
+            item.status = 'played';
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      _prune();
+      notifyListeners();
+    }
+  }
+
+  /// [id] is still current or coming up in the player's queue.
+  bool _stillAhead(String id, int idx) {
+    final q = player.queue;
+    for (var k = max(0, idx); k < q.length; k++) {
+      if (q[k].id == id) return true;
+    }
+    return false;
+  }
+
+  // =====================================================================
+  // Close
+  // =====================================================================
 
   /// Party over: forget requests and delete uploaded files.
-  Future<void> close() async {}
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    try {
+      await _dropFromPlayer();
+    } catch (_) {}
+    for (final id in _songs.keys) {
+      player.remote.remove(id);
+    }
+    _songs.clear();
+    _files.clear();
+    _items.clear();
+    _queuedAt.clear();
+    _armed.clear();
+    _ended.clear();
+    _ytDuration.clear();
+    _ytError.clear();
+    _reservedBytes = 0;
+    // Keep silence.wav for next time; uploads go.
+    final dir = Directory(p.join(workDir, 'uploads'));
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+        break;
+      } catch (_) {
+        // Windows: the player may still hold a file for a moment.
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Takes this party's stand-ins and uploads out of the host's queue
+  /// (their files are about to go).
+  Future<void> _dropFromPlayer() async {
+    bool ours(Song s) => _songs.containsKey(s.id);
+    final q = List.of(player.queue);
+    final idx = player.index;
+    for (var k = q.length - 1; k > idx; k--) {
+      if (ours(q[k])) await player.removeFromQueue(k);
+    }
+    final cur = player.current;
+    if (cur != null && ours(cur)) {
+      await player.player.pause();
+      await player.removeFromQueue(player.index);
+    }
+  }
+
+  // =====================================================================
+  // Helpers
+  // =====================================================================
+
+  String _newKey() {
+    const chars = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    return List.generate(12, (_) => chars[_rand.nextInt(chars.length)]).join();
+  }
+
+  PartyItem? _byKey(String key) {
+    for (final i in _items) {
+      if (i.key == key) return i;
+    }
+    return null;
+  }
+
+  void _remember(PartyItem item) {
+    _items.add(item);
+    _prune();
+  }
+
+  /// Keeps the list from growing forever: drops the oldest finished items.
+  void _prune() {
+    var extra = _items.length - _maxKept;
+    if (extra <= 0) return;
+    _items.removeWhere((i) {
+      if (extra <= 0 || (i.status != 'played' && i.status != 'denied')) return false;
+      extra--;
+      _queuedAt.remove(i.key);
+      _armed.remove(i.key);
+      return true;
+    });
+  }
+
+  /// Into the host's queue after the current song and earlier requests
+  /// (the player's "Add to queue" spot, which [PlayerService.queuedAhead]
+  /// tracks), so requests play in the order they came.
+  Future<void> _enqueue(PartyItem item, Song song) async {
+    item.songId = song.id;
+    final cur = player.current;
+    _queuedAt[item.key] = (id: cur?.id, index: player.index, at: _now);
+    if (cur == null || cur.id != song.id) _armed.add(item.key);
+    await player.addToQueue(song);
+  }
+
+  /// A denied upload: its file and stand-in go.
+  Future<void> _forgetUpload(PartyItem item) async {
+    if (item.kind != PartyItemKind.upload) return;
+    final file = _files.remove(item.key);
+    final id = item.songId;
+    if (id != null) {
+      _songs.remove(id);
+      player.remote.remove(id);
+    }
+    if (file != null) {
+      try {
+        _reservedBytes = max(0, _reservedBytes - await file.length());
+      } catch (_) {}
+      await _deleteFile(file);
+    }
+  }
+
+  static Future<void> _deleteFile(File f) async {
+    try {
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
 }
