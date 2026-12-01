@@ -29,6 +29,8 @@ pb "Add :NSBonjourServices:0 string _googlecast._tcp"
 pb "Delete :NSAppTransportSecurity"
 pb "Add :NSAppTransportSecurity dict"
 pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
+# The party YouTube panel loads plain-http party pages (127.0.0.1 / LAN IPs).
+pb "Add :NSAppTransportSecurity:NSAllowsArbitraryLoadsInWebContent bool true"
 
 # starloom:// links (the party page's "Open in Starloom" button).
 pb "Delete :CFBundleURLTypes"

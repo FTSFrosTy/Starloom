@@ -72,6 +72,9 @@ jobs:
           channel: stable
           cache: true
 
+      # The webview plugin fetches WebView2 headers with nuget while building.
+      - uses: nuget/setup-nuget@v2
+
       - name: Generate Windows project
         shell: pwsh
         run: |
