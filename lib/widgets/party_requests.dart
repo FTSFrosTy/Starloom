@@ -14,7 +14,8 @@ import 'nav.dart';
 
 /// Guest: search the host's songs, paste a YouTube link, send one of your
 /// own songs. Host: add a YouTube link.
-void showPartyRequests(BuildContext context) {
+/// [youtube] opens straight on the YouTube tab.
+void showPartyRequests(BuildContext context, {bool youtube = false}) {
   // Opened from the party sheet / corner pill: use the root navigator.
   final ctx = Nav.root.currentContext ?? context;
   showModalBottomSheet<void>(
@@ -25,7 +26,7 @@ void showPartyRequests(BuildContext context) {
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.85),
-        child: const _RequestSheet(),
+        child: _RequestSheet(youtube: youtube),
       ),
     ),
   );
@@ -146,7 +147,9 @@ Widget _kindBadge(PartyItemKind k, String seed) => SizedBox(
 enum _Tab { theirs, youtube, yours }
 
 class _RequestSheet extends StatefulWidget {
-  const _RequestSheet();
+  const _RequestSheet({this.youtube = false});
+
+  final bool youtube;
 
   @override
   State<_RequestSheet> createState() => _RequestSheetState();
@@ -155,7 +158,7 @@ class _RequestSheet extends StatefulWidget {
 class _RequestSheetState extends State<_RequestSheet> {
   PartyService get _party => PartyService.instance;
 
-  _Tab _tab = _Tab.theirs;
+  late _Tab _tab = widget.youtube ? _Tab.youtube : _Tab.theirs;
 
   // Their songs.
   final _search = TextEditingController();

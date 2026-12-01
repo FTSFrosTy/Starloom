@@ -344,11 +344,13 @@ class PartyBanner extends StatelessWidget {
                 label: 'Copy link',
                 onTap: () => Clipboard.setData(ClipboardData(text: p.shareUrl!)),
               ),
+            _Pill(icon: Icons.smart_display_rounded, label: 'YouTube', onTap: () => showPartyRequests(context, youtube: true)),
             _Pill(icon: Icons.tune_rounded, label: 'Party', onTap: () => showParty(context)),
           ];
         } else if (p.inParty) {
           text = p.guestStatus ?? '${p.selfPaused ? 'Paused · ' : ''}With ${p.joinedHost ?? '…'} · ${p.joinedListeners.length} listening';
           actions = [
+            _Pill(icon: Icons.smart_display_rounded, label: 'YouTube', onTap: () => showPartyRequests(context, youtube: true)),
             _Pill(icon: Icons.tune_rounded, label: 'Party', onTap: () => showParty(context)),
             _Pill(icon: Icons.logout_rounded, label: 'Leave', onTap: p.leave),
           ];

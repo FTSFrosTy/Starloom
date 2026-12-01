@@ -11,6 +11,7 @@ import '../services/party_types.dart' show youTubeId;
 import '../services/youtube_solo.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
+import 'party_requests.dart' show showPartyRequests;
 
 /// Floating YouTube player shown while the party is on a YouTube item
 /// (PartyService.instance.youtubeUrl != null), or for a YouTube link played
@@ -309,6 +310,12 @@ class _CornerButton extends StatelessWidget {
 /// Asks for a YouTube link and plays it in the floating panel (outside a
 /// party). In a party, use the party's request sheet instead.
 Future<void> showPlayYouTubeLink(BuildContext context) async {
+  final party = PartyService.instance;
+  if (party.hosting || party.inParty) {
+    // In a party, a link goes to the party so everyone hears it.
+    showPartyRequests(context, youtube: true);
+    return;
+  }
   final scope = AppScope.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final link = await showDialog<String>(

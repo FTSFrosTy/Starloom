@@ -106,15 +106,6 @@ class HomeScreen extends StatelessWidget {
               subtitle: '${songCount(lib.songs.length)}${liked.isNotEmpty ? '  ·  ${liked.length} liked' : ''}',
               trailing: [
                 ClayIconButton(
-                  icon: Icons.smart_display_rounded,
-                  tooltip: 'Play a YouTube link',
-                  size: 48,
-                  color: Clay.plum,
-                  seed: 37,
-                  onTap: () => showPlayYouTubeLink(context),
-                ),
-                const SizedBox(width: 8),
-                ClayIconButton(
                   icon: Icons.shuffle_rounded,
                   tooltip: 'Shuffle everything',
                   size: 48,
@@ -124,6 +115,21 @@ class HomeScreen extends StatelessWidget {
                   onTap: () => scope.player.playSongs(lib.songs, 0, shuffled: true, from: 'Your library'),
                 ),
               ],
+            ),
+            // Easy to spot: play a YouTube link in the floating player (or
+            // add it to the party when one is on).
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ClayButton(
+                  label: 'Play a YouTube link',
+                  icon: Icons.smart_display_rounded,
+                  color: Clay.plum,
+                  seed: 37,
+                  onTap: () => showPlayYouTubeLink(context),
+                ),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
