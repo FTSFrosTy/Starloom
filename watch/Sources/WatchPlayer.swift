@@ -21,6 +21,13 @@ struct EQSettings: Codable, Equatable {
   ]
 }
 
+/// Off -> whole queue on loop -> one song on loop.
+enum RepeatMode: String, Codable {
+  case off, all, one
+  var next: RepeatMode { self == .off ? .all : (self == .all ? .one : .off) }
+  var icon: String { self == .one ? "repeat.1" : "repeat" }
+}
+
 /// Plays songs stored on the watch through AirPods / Bluetooth headphones,
 /// with an EQ in between. Works with the phone left at home.
 final class WatchPlayer: ObservableObject {
@@ -30,7 +37,7 @@ final class WatchPlayer: ObservableObject {
   @Published private(set) var index = 0
   @Published private(set) var playing = false
   @Published private(set) var shuffle = false
-  @Published var repeatOne = false
+  @Published var repeatMode: RepeatMode = .off { didSet { saveSession() } }
   @Published private(set) var sourceName = ""
   @Published var message: String?
   @Published var volume: Double = 0.85 {
@@ -45,6 +52,8 @@ final class WatchPlayer: ObservableObject {
       if let data = try? JSONEncoder().encode(eq) { UserDefaults.standard.set(data, forKey: "eq") }
     }
   }
+
+  private var resumeAfterInterruption = false
 
   var current: WSong? { queue.indices.contains(index) ? queue[index] : nil }
 
@@ -62,6 +71,12 @@ final class WatchPlayer: ObservableObject {
   private var generation = 0
   private var sessionReady = false
   private var original: [WSong] = []
+  /// Where to pick up when nothing is loaded yet (after a relaunch) or the
+  /// engine was stopped while paused.
+  private var heldPosition: Double?
+  /// Songs in a row that wouldn't open, so a bad queue can't loop forever.
+  private var failStreak = 0
+  private var lastSave = Date.distantPast
 
   init() {
     if let data = UserDefaults.standard.data(forKey: "eq"), let e = try? JSONDecoder().decode(EQSettings.self, from: data) {
@@ -74,10 +89,24 @@ final class WatchPlayer: ObservableObject {
     engine.connect(node, to: engine.mainMixerNode, format: nil)
     engine.mainMixerNode.outputVolume = Float(volume)
     setUpRemote()
+    restoreSession()
+    // Keep the saved position fresh while playing, in case the app is killed.
+    Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+      if self?.playing == true { self?.saveSession(force: true) }
+    }
     NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
-      guard let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-            AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
-      self?.pause()
+      guard let self, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+      if type == .began {
+        self.resumeAfterInterruption = self.playing
+        self.pause()
+      } else if self.resumeAfterInterruption,
+                let o = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
+                AVAudioSession.InterruptionOptions(rawValue: o).contains(.shouldResume) {
+        // A call or alarm ended: carry on like other music apps.
+        self.resumeAfterInterruption = false
+        self.resume()
+      }
     }
     NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
       // AirPods taken out / disconnected: pause like every music app.
@@ -132,6 +161,7 @@ final class WatchPlayer: ObservableObject {
     guard !songs.isEmpty else { return }
     original = songs
     sourceName = name
+    failStreak = 0
     shuffle = shuffled
     if shuffled {
       var rest = songs
@@ -149,9 +179,11 @@ final class WatchPlayer: ObservableObject {
 
   func pause() {
     guard playing else { return }
+    heldPosition = position
     node.pause()
     playing = false
     updateNowPlaying()
+    saveSession(force: true)
   }
 
   func resume() {
@@ -170,6 +202,7 @@ final class WatchPlayer: ObservableObject {
 
   func next() {
     guard !queue.isEmpty else { return }
+    failStreak = 0
     load(index + 1 < queue.count ? index + 1 : 0, autoplay: playing || index + 1 < queue.count)
   }
 
@@ -180,8 +213,48 @@ final class WatchPlayer: ObservableObject {
   }
 
   func jump(to i: Int) {
+    failStreak = 0
     ensureSession { ok in if ok { self.load(i, autoplay: true) } }
   }
+
+  /// Puts a song right after the current one (behind other "play next"s).
+  func playNext(_ s: WSong) {
+    guard current != nil else { play([s], at: 0, from: s.title); return }
+    queue.insert(s, at: min(queue.count, index + 1 + upNextCount))
+    upNextCount += 1
+    if let cur = current, let o = original.firstIndex(of: cur) { original.insert(s, at: o + 1) }
+    flash("Playing next: \(s.title)")
+    saveSession(force: true)
+  }
+
+  /// Adds a song at the end of the queue.
+  func addToQueue(_ s: WSong) {
+    guard current != nil else { play([s], at: 0, from: s.title); return }
+    queue.append(s)
+    original.append(s)
+    flash("Added to queue")
+    saveSession(force: true)
+  }
+
+  func removeFromQueue(at i: Int) {
+    guard queue.indices.contains(i), i != index else { return }
+    if i > index && i <= index + upNextCount { upNextCount -= 1 }
+    let s = queue.remove(at: i)
+    if i < index { index -= 1 }
+    if let o = original.firstIndex(of: s) { original.remove(at: o) }
+    saveSession(force: true)
+  }
+
+  /// Shows a short note under the controls for a few seconds.
+  func flash(_ text: String) {
+    message = text
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      if self?.message == text { self?.message = nil }
+    }
+  }
+
+  /// Hand-queued songs waiting right after the current one.
+  private var upNextCount = 0
 
   func seek(to seconds: Double) {
     load(index, autoplay: playing, at: max(0, min(seconds, duration - 0.5)))
@@ -199,6 +272,8 @@ final class WatchPlayer: ObservableObject {
       queue = original
       index = original.firstIndex(of: cur) ?? 0
     }
+    upNextCount = 0
+    saveSession(force: true)
   }
 
   var duration: Double {
@@ -207,6 +282,7 @@ final class WatchPlayer: ObservableObject {
   }
 
   var position: Double {
+    if let h = heldPosition, !playing || file == nil { return h }
     guard let f = file else { return 0 }
     let sr = f.processingFormat.sampleRate
     if let nt = node.lastRenderTime, let pt = node.playerTime(forNodeTime: nt) {
@@ -220,7 +296,9 @@ final class WatchPlayer: ObservableObject {
     generation += 1
     let gen = generation
     node.stop()
+    if i != index, upNextCount > 0 { upNextCount = max(0, upNextCount - abs(i - index)) }
     index = i
+    heldPosition = nil
     let song = queue[i]
     do {
       let f = try AVAudioFile(forReading: WatchLibrary.shared.url(of: song))
@@ -251,11 +329,20 @@ final class WatchPlayer: ObservableObject {
         playing = false
       }
       message = nil
+      failStreak = 0
     } catch {
-      message = "Couldn't play \(song.title)"
       playing = false
+      failStreak += 1
+      // A missing or broken file: skip it instead of stopping the music.
+      if autoplay && failStreak < queue.count && queue.count > 1 {
+        load(i + 1 < queue.count ? i + 1 : 0, autoplay: true)
+        flash("Skipped \(song.title) (couldn't open it)")
+        return
+      }
+      message = "Couldn't play \(song.title)"
     }
     updateNowPlaying()
+    saveSession(force: true)
   }
 
   /// Reads, EQs and queues the next chunk. Runs on `io`.
@@ -289,13 +376,59 @@ final class WatchPlayer: ObservableObject {
   }
 
   private func finished() {
-    if repeatOne { load(index, autoplay: true); return }
+    if repeatMode == .one { load(index, autoplay: true); return }
     if index + 1 < queue.count {
       load(index + 1, autoplay: true)
+    } else if repeatMode == .all {
+      load(0, autoplay: true)
     } else {
       playing = false
       load(0, autoplay: false)
     }
+  }
+
+  // MARK: Remember where we were
+
+  private struct Session: Codable {
+    var queue: [String]
+    var original: [String]
+    var index: Int
+    var position: Double
+    var source: String
+    var shuffle: Bool
+    var repeatMode: RepeatMode
+  }
+
+  /// Saves the queue and position so reopening the app picks up where it
+  /// left off. Cheap, but throttled while playing.
+  func saveSession(force: Bool = false) {
+    if !force && Date().timeIntervalSince(lastSave) < 10 { return }
+    lastSave = Date()
+    let s = Session(queue: queue.map(\.key), original: original.map(\.key), index: index,
+                    position: position, source: sourceName, shuffle: shuffle, repeatMode: repeatMode)
+    if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: "session") }
+  }
+
+  private func restoreSession() {
+    guard let data = UserDefaults.standard.data(forKey: "session"),
+          let s = try? JSONDecoder().decode(Session.self, from: data) else { return }
+    let lib = WatchLibrary.shared.songs
+    let q = s.queue.compactMap { lib[$0] }
+    guard !q.isEmpty else { return }
+    queue = q
+    original = s.original.compactMap { lib[$0] }
+    if original.isEmpty { original = q }
+    // The song may have been removed from the watch since.
+    if s.queue.indices.contains(s.index), let at = q.firstIndex(where: { $0.key == s.queue[s.index] }) {
+      index = at
+      heldPosition = s.position
+    } else {
+      index = min(s.index, q.count - 1)
+    }
+    sourceName = s.source
+    shuffle = s.shuffle
+    repeatMode = s.repeatMode
+    updateNowPlaying()
   }
 
   // MARK: Lock screen / AirPods controls
@@ -307,6 +440,11 @@ final class WatchPlayer: ObservableObject {
     c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
     c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
     c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
+    c.changePlaybackPositionCommand.addTarget { [weak self] e in
+      guard let self, let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+      self.seek(to: e.positionTime)
+      return .success
+    }
   }
 
   private func updateNowPlaying() {

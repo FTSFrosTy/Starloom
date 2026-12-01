@@ -138,7 +138,11 @@ class _WatchScreenState extends State<WatchScreen> {
   String _statusText(WatchBridge w) {
     if (!w.supported) return 'This iPhone can\'t pair with an Apple Watch.';
     if (!w.paired) return 'No Apple Watch paired with this iPhone.';
-    if (!w.installed) return 'Install Starloom on the watch: Watch app on your iPhone › My Watch › scroll to Available Apps › Starloom › Install.';
+    if (!w.installed) {
+      return 'Starloom isn\'t on the watch yet. Sideloadly leaves the watch part out with a free Apple ID, so install with '
+          '"Starloom Watch Installer" on your PC (steps: github.com/FTSFrosTy/Starloom/blob/main/docs/apple-watch.md). '
+          'If it\'s listed in the Watch app on this iPhone under My Watch › Available Apps, tap Install there.';
+    }
     return w.reachable ? 'Watch connected' : 'Watch paired · open Starloom on it to finish copying';
   }
 }

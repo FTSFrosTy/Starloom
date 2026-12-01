@@ -1,0 +1,39 @@
+name: Check watch app
+
+# Compiles the Apple Watch app (and the iPhone app it rides inside) on
+# watch branches, so Swift errors show up before anything reaches main.
+# Builds only: nothing is published.
+on:
+  push:
+    branches: ['wip-watch*']
+    paths: ['watch/**', 'tool/watch/**', 'packages/**', 'lib/**', '.github/workflows/watch-check.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: watch-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    name: Watch app + iPhone app (unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Watch app alone
+        run: WATCH_ONLY=1 bash tool/watch/build_watch.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate iOS project
+        run: |
+          flutter create --platforms=ios --org com.ftsfrosty --project-name starloom .
+          rm -f test/widget_test.dart
+          bash tool/ios/patch_ios.sh
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Build iPhone app
+        run: flutter build ios --release --no-codesign
+      - name: Embed watch app
+        run: bash tool/watch/build_watch.sh

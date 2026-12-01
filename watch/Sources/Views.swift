@@ -73,6 +73,9 @@ struct ClayButtonStyle: ButtonStyle {
 // MARK: - Root
 
 struct RootView: View {
+  @EnvironmentObject var player: WatchPlayer
+  @Environment(\.scenePhase) private var phase
+
   var body: some View {
     TabView {
       NowPlayingView()
@@ -80,6 +83,9 @@ struct RootView: View {
       EQView()
     }
     .tabViewStyle(.verticalPage)
+    .onChange(of: phase) { _, p in
+      if p != .active { player.saveSession(force: true) }
+    }
   }
 }
 
@@ -89,6 +95,7 @@ struct NowPlayingView: View {
   @EnvironmentObject var player: WatchPlayer
   @EnvironmentObject var library: WatchLibrary
   @State private var crown: Double = 0.85
+  @State private var showQueue = false
 
   var body: some View {
     ZStack {
@@ -126,8 +133,11 @@ struct NowPlayingView: View {
             Button { player.toggleShuffle() } label: {
               Image(systemName: "shuffle").foregroundStyle(player.shuffle ? Clay.candle : Clay.ash)
             }
-            Button { player.repeatOne.toggle() } label: {
-              Image(systemName: "repeat.1").foregroundStyle(player.repeatOne ? Clay.candle : Clay.ash)
+            Button { player.repeatMode = player.repeatMode.next } label: {
+              Image(systemName: player.repeatMode.icon).foregroundStyle(player.repeatMode == .off ? Clay.ash : Clay.candle)
+            }
+            Button { showQueue = true } label: {
+              Image(systemName: "list.bullet").foregroundStyle(Clay.ash)
             }
           }
           .buttonStyle(.plain)
@@ -152,6 +162,7 @@ struct NowPlayingView: View {
         .padding()
       }
     }
+    .sheet(isPresented: $showQueue) { QueueView() }
     // Digital Crown = volume.
     .focusable(true)
     .digitalCrownRotation($crown, from: 0, through: 1, by: 0.02, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
@@ -206,6 +217,43 @@ struct ProgressBar: View {
   }
 }
 
+// MARK: - Queue
+
+struct QueueView: View {
+  @EnvironmentObject var player: WatchPlayer
+
+  var body: some View {
+    List {
+      if player.queue.isEmpty {
+        Text("Nothing queued.").foregroundStyle(Clay.ash)
+      }
+      ForEach(Array(player.queue.enumerated()).filter { $0.offset >= player.index }, id: \.offset) { i, s in
+        Button { player.jump(to: i) } label: {
+          VStack(alignment: .leading, spacing: 1) {
+            if i <= player.index + 1 {
+              Text(i == player.index ? "Now playing" : "Up next")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Clay.candle)
+            }
+            Text(s.title)
+              .font(.system(size: 14, weight: .semibold))
+              .foregroundStyle(i == player.index ? Clay.candle : Clay.bone)
+              .lineLimit(1)
+            Text(s.artist).font(.system(size: 11)).foregroundStyle(Clay.ash).lineLimit(1)
+          }
+        }
+        .swipeActions {
+          if i != player.index {
+            Button(role: .destructive) { player.removeFromQueue(at: i) } label: { Image(systemName: "minus.circle") }
+          }
+        }
+        .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(i == player.index ? Clay.plum : Clay.bruise))
+      }
+    }
+    .navigationTitle("Queue")
+  }
+}
+
 // MARK: - Library
 
 struct LibraryView: View {
@@ -214,6 +262,12 @@ struct LibraryView: View {
   var body: some View {
     NavigationStack {
       List {
+        if library.receiving {
+          Label("Songs arriving from your iPhone…", systemImage: "arrow.down.circle")
+            .font(.system(size: 12))
+            .foregroundStyle(Clay.candle)
+            .listRowBackground(Color.clear)
+        }
         if library.playlists.isEmpty {
           Text("No playlists yet. On your iPhone: Starloom › Settings › Apple Watch.")
             .font(.system(size: 13))
@@ -234,6 +288,18 @@ struct LibraryView: View {
         }
         if !library.songs.isEmpty {
           NavigationLink {
+            ArtistsView()
+          } label: {
+            Label("Artists", systemImage: "music.mic").foregroundStyle(Clay.bone)
+          }
+          .listRowBackground(RoundedRectangle(cornerRadius: 14).fill(Clay.plum))
+          NavigationLink {
+            AlbumsView()
+          } label: {
+            Label("Albums", systemImage: "square.stack").foregroundStyle(Clay.bone)
+          }
+          .listRowBackground(RoundedRectangle(cornerRadius: 14).fill(Clay.plum))
+          NavigationLink {
             SongListView(title: "All Songs", songs: library.allSongs)
           } label: {
             Label("All Songs", systemImage: "music.note.list").foregroundStyle(Clay.bone)
@@ -248,6 +314,45 @@ struct LibraryView: View {
       .navigationTitle("Library")
       .containerBackground(Clay.plum.gradient, for: .navigation)
     }
+  }
+}
+
+struct ArtistsView: View {
+  @EnvironmentObject var library: WatchLibrary
+
+  var body: some View {
+    List(library.artists, id: \.name) { a in
+      NavigationLink {
+        SongListView(title: a.name, songs: a.songs)
+      } label: {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(a.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Clay.bone).lineLimit(1)
+          Text("\(a.songs.count) songs").font(.system(size: 11)).foregroundStyle(Clay.ash)
+        }
+      }
+      .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(Clay.bruise))
+    }
+    .navigationTitle("Artists")
+  }
+}
+
+struct AlbumsView: View {
+  @EnvironmentObject var library: WatchLibrary
+
+  var body: some View {
+    List(library.albums, id: \.name) { a in
+      NavigationLink {
+        SongListView(title: a.name, songs: a.songs)
+      } label: {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(a.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Clay.bone).lineLimit(1)
+          Text(a.artist.isEmpty ? "\(a.songs.count) songs" : "\(a.artist) · \(a.songs.count)")
+            .font(.system(size: 11)).foregroundStyle(Clay.ash).lineLimit(1)
+        }
+      }
+      .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(Clay.bruise))
+    }
+    .navigationTitle("Albums")
   }
 }
 
@@ -280,6 +385,12 @@ struct SongListView: View {
               .lineLimit(1)
             Text(s.artist).font(.system(size: 11)).foregroundStyle(Clay.ash).lineLimit(1)
           }
+        }
+        .swipeActions(edge: .trailing) {
+          Button { player.playNext(s) } label: { Image(systemName: "text.insert") }
+            .tint(Clay.pumpkin)
+          Button { player.addToQueue(s) } label: { Image(systemName: "text.append") }
+            .tint(Clay.plum)
         }
         .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(Clay.bruise))
       }
