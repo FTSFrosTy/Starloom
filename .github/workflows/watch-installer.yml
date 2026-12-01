@@ -61,9 +61,11 @@ jobs:
         run: |
           gh release delete watch-installer --yes --cleanup-tag || true
           cat > notes.md <<NOTES
-          Windows tool to install Starloom on your iPhone **and Apple Watch** with a free Apple ID.
+          Windows app that installs Starloom on your iPhone **and Apple Watch** with a free Apple ID (Sideloadly leaves the watch part out).
 
-          Built from source in GitHub Actions: ${ILOADER_REPO}@${ILOADER_COMMIT::7} (unofficial iloader fork with Apple Watch support, GPL).
+          **Steps:** install iTunes, plug in and unlock the iPhone, open this .exe (Windows "protected your PC" › More info › Run anyway), sign in with your Apple ID, Import IPA › pick `Starloom.ipa` from the [newest build](https://github.com/${GH_REPO}/releases/latest). Full guide, including what the tool does with your Apple ID: [docs/apple-watch.md](https://github.com/${GH_REPO}/blob/main/docs/apple-watch.md)
+
+          **What it is:** the open-source sideloader iloader (fork with Apple Watch support), built from source by GitHub in this repo, pinned to ${ILOADER_REPO}@${ILOADER_COMMIT::7}. GPL. SHA-256 checksums are in `SHA256SUMS.txt`.
           NOTES
           gh release create watch-installer out/Starloom-Watch-Installer.exe out/BUILD.json out/SHA256SUMS.txt \
             --title "Starloom Watch Installer (Windows)" --notes-file notes.md --target main --latest=false
