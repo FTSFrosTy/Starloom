@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../models/models.dart' show Song;
 import '../services/app_scope.dart';
 import '../services/party.dart';
-import '../services/party_client.dart';
 import '../services/party_types.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
