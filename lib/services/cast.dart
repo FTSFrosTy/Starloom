@@ -246,6 +246,7 @@ class CastClient {
   int? mediaSessionId;
   bool _closed = false;
   Completer<void>? _launched;
+  DateTime _lastRx = DateTime.now();
 
   bool get connected => _socket != null && !_closed;
 
@@ -256,11 +257,22 @@ class CastClient {
     localAddress = s.address;
     s.listen(_onData, onDone: () => _lost('The speaker disconnected'), onError: (_) => _lost('Lost the connection to the speaker'));
     _send('receiver-0', _nsConnection, {'type': 'CONNECT'});
-    _heartbeat = Timer.periodic(const Duration(seconds: 5), (_) => _send('receiver-0', _nsHeartbeat, {'type': 'PING'}));
+    _lastRx = DateTime.now();
+    _heartbeat = Timer.periodic(const Duration(seconds: 5), (_) {
+      // A speaker that's unplugged or off the Wi-Fi never closes the
+      // connection, it just goes quiet. It answers PINGs, so 20 s of
+      // silence means it's gone.
+      if (DateTime.now().difference(_lastRx) > const Duration(seconds: 20)) {
+        _lost('The speaker stopped answering');
+        unawaited(close());
+        return;
+      }
+      _send('receiver-0', _nsHeartbeat, {'type': 'PING'});
+    });
 
     _launched = Completer<void>();
     _send('receiver-0', _nsReceiver, {'type': 'LAUNCH', 'appId': _defaultReceiver, 'requestId': _requestId++});
-    await _launched!.future.timeout(const Duration(seconds: 12), onTimeout: () => throw 'The speaker didn\'t answer');
+    await _launched!.future.timeout(const Duration(seconds: 12), onTimeout: () => throw 'The speaker didn\'t answer. It may be busy or asleep');
     _send(_transportId!, _nsConnection, {'type': 'CONNECT', 'origin': <String, Object?>{}});
   }
 
@@ -355,6 +367,7 @@ class CastClient {
   }
 
   void _onData(Uint8List chunk) {
+    _lastRx = DateTime.now();
     _rx.add(_pending);
     _rx.add(chunk);
     var buf = _rx.takeBytes();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -27,6 +28,12 @@ class UserData extends ChangeNotifier {
   /// Last change, for syncing between devices.
   int likesModifiedMs = 0;
 
+  /// For syncing likes song by song: when each song was liked (positive
+  /// ms since epoch) or unliked (negative). The newest event per song wins,
+  /// so a like on the phone and a different like on the PC both survive,
+  /// and an unlike on one side sticks on the other.
+  final Map<String, int> likeEvents = {};
+
   Timer? _saveTimer;
 
   Future<void> init() async {
@@ -41,6 +48,22 @@ class UserData extends ChangeNotifier {
       recent.addAll(((raw['recent'] as List?) ?? const []).cast<String>());
       recentCollections.addAll(((raw['recentCollections'] as List?) ?? const []).cast<String>());
       likesModifiedMs = (raw['likesModifiedMs'] as num?)?.toInt() ?? 0;
+      final ev = raw['likeEvents'];
+      if (ev is Map) {
+        ev.forEach((k, v) => likeEvents[k as String] = (v as num).toInt());
+      }
+    }
+    // Duplicates from older syncs.
+    final unique = liked.toSet().toList();
+    if (unique.length != liked.length) {
+      liked
+        ..clear()
+        ..addAll(unique);
+    }
+    // Lists saved before per-song events: keep their order.
+    final base = likesModifiedMs > 0 ? likesModifiedMs : 1000000;
+    for (var i = 0; i < liked.length; i++) {
+      likeEvents.putIfAbsent(liked[i], () => base - i);
     }
     notifyListeners();
   }
@@ -48,25 +71,77 @@ class UserData extends ChangeNotifier {
   bool isLiked(String id) => _likedSet.contains(id);
 
   void toggleLike(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // Always move forward, even if the clock was set back.
+    final t = max(now, (likeEvents[id]?.abs() ?? 0) + 1);
     if (_likedSet.remove(id)) {
       liked.remove(id);
+      likeEvents[id] = -t;
     } else {
       _likedSet.add(id);
       liked.insert(0, id);
+      likeEvents[id] = t;
     }
-    likesModifiedMs = DateTime.now().millisecondsSinceEpoch;
+    likesModifiedMs = now;
     _changed();
   }
 
-  /// Replace the liked list (after a sync merge).
+  /// Replace the liked list (older sync format). Keeps each id once.
   void replaceLikes(List<String> ids, int modifiedMs) {
+    final unique = ids.toSet().toList();
+    for (var i = 0; i < unique.length; i++) {
+      final cur = likeEvents[unique[i]];
+      if (cur == null || cur < 0) likeEvents[unique[i]] = modifiedMs - i;
+    }
+    for (final id in liked) {
+      if (!unique.contains(id)) likeEvents[id] = -modifiedMs;
+    }
     liked
       ..clear()
-      ..addAll(ids);
+      ..addAll(unique);
     _likedSet
       ..clear()
-      ..addAll(ids);
+      ..addAll(unique);
     likesModifiedMs = modifiedMs;
+    _changed();
+  }
+
+  /// Sync: fold in the other device's like/unlike events (newest per song
+  /// wins). Returns true if anything changed here.
+  bool mergeLikeEvents(Map<String, int> incoming) {
+    var changed = false;
+    incoming.forEach((id, t) {
+      final cur = likeEvents[id];
+      if (t != 0 && (cur == null || t.abs() > cur.abs())) {
+        likeEvents[id] = t;
+        changed = true;
+      }
+    });
+    if (changed) _rebuildLiked();
+    return changed;
+  }
+
+  /// A synced song turned up in the library under its real id.
+  void renameLikes(Map<String, String> renames) {
+    if (renames.isEmpty) return;
+    renames.forEach((from, to) {
+      final t = likeEvents.remove(from);
+      if (t == null) return;
+      final cur = likeEvents[to];
+      if (cur == null || t.abs() > cur.abs()) likeEvents[to] = t;
+    });
+    _rebuildLiked();
+  }
+
+  void _rebuildLiked() {
+    final on = likeEvents.entries.where((e) => e.value > 0).toList()..sort((a, b) => b.value.compareTo(a.value));
+    liked
+      ..clear()
+      ..addAll(on.map((e) => e.key));
+    _likedSet
+      ..clear()
+      ..addAll(liked);
+    likesModifiedMs = max(likesModifiedMs, likeEvents.values.fold<int>(0, (a, t) => max(a, t.abs())));
     _changed();
   }
 
@@ -104,5 +179,6 @@ class UserData extends ChangeNotifier {
         'recent': recent,
         'recentCollections': recentCollections,
         'likesModifiedMs': likesModifiedMs,
+        'likeEvents': likeEvents,
       });
 }

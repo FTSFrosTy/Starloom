@@ -69,12 +69,27 @@ class SyncService extends ChangeNotifier {
   double? progress;
   List<RemoteSong>? pcLibrary;
 
+  /// Set when the little web service couldn't start (port taken…).
+  String? serverError;
+  bool get serverRunning => _server != null;
+
+  /// Phone side: what we last learned about the PC.
+  String? pcName;
+  bool? pcReachable; // null = not checked yet
+  bool checkingPc = false;
+  int _pcOkMs = 0;
+
+  /// Set by the Cancel button during a copy.
+  bool _cancel = false;
+  void cancelTransfer() => _cancel = true;
+
   bool get isHostPlatform => Platform.isWindows || Platform.isMacOS || Platform.isLinux;
   bool get paired => pcAddress != null && pcCode != null;
 
   /// PC side: the paired phone, as it last said hello.
   String? phoneAddress;
   String? phoneName;
+  DateTime? phoneSeen;
 
   /// The other Starloom device, and the code both sides share.
   String? get peerAddress => isHostPlatform ? phoneAddress : pcAddress;
@@ -108,6 +123,7 @@ class SyncService extends ChangeNotifier {
       lastSyncMs = (raw['lastSyncMs'] as num?)?.toInt();
       phoneAddress = raw['phoneAddress'] as String?;
       phoneName = raw['phoneName'] as String?;
+      pcName = raw['pcName'] as String?;
     }
     if (code.isEmpty) code = _newCode();
     await _save();
@@ -120,18 +136,13 @@ class SyncService extends ChangeNotifier {
     if (_library.scanning) return;
     final byKey = {for (final s in _library.songs) keyOf(s): s.id};
     _playlists.resolvePending((k) => byKey[k]);
-    final liked = List<String>.of(_user.liked);
-    var changed = false;
-    for (var i = 0; i < liked.length; i++) {
-      if (liked[i].startsWith('key:')) {
-        final real = byKey[liked[i].substring(4)];
-        if (real != null) {
-          liked[i] = real;
-          changed = true;
-        }
-      }
+    final renames = <String, String>{};
+    for (final id in _user.likeEvents.keys) {
+      if (!id.startsWith('key:')) continue;
+      final real = byKey[id.substring(4)];
+      if (real != null) renames[id] = real;
     }
-    if (changed) _user.replaceLikes(liked, _user.likesModifiedMs);
+    _user.renameLikes(renames);
   }
 
   Future<void> _save() => _storage.write('sync.json', {
@@ -142,11 +153,17 @@ class SyncService extends ChangeNotifier {
         'lastSyncMs': lastSyncMs,
         'phoneAddress': phoneAddress,
         'phoneName': phoneName,
+        'pcName': pcName,
       });
 
   /// PC side: remember where the phone is so the PC can hand music to it.
   Future<void> rememberPhone(String address, String name) async {
-    if (phoneAddress == address && phoneName == name) return;
+    final first = phoneSeen == null;
+    phoneSeen = DateTime.now();
+    if (phoneAddress == address && phoneName == name) {
+      if (first) notifyListeners();
+      return;
+    }
     phoneAddress = address;
     phoneName = name;
     await _save();
@@ -175,6 +192,7 @@ class SyncService extends ChangeNotifier {
       'deleted': _playlists.deleted,
       'liked': [for (final id in _user.liked) toKey(id)],
       'likesModifiedMs': _user.likesModifiedMs,
+      'likeEvents': {for (final e in _user.likeEvents.entries) toKey(e.key): e.value},
     };
   }
 
@@ -221,9 +239,25 @@ class SyncService extends ChangeNotifier {
     await _playlists.replaceAll(lists, deleted);
 
     final rLikesMs = (remote['likesModifiedMs'] as num?)?.toInt() ?? 0;
-    if (rLikesMs > _user.likesModifiedMs) {
+    final events = remote['likeEvents'];
+    if (events is Map) {
+      // Song by song: newest like/unlike wins, nothing gets lost.
+      final incoming = <String, int>{};
+      events.forEach((k, v) {
+        if (k is! String || v is! num) return;
+        final id = toLocal(k);
+        final t = v.toInt();
+        final cur = incoming[id];
+        if (cur == null || t.abs() > cur.abs()) incoming[id] = t;
+      });
+      _user.mergeLikeEvents(incoming);
+    } else {
+      // The other device runs an older Starloom: add its likes, drop none.
       final liked = [for (final id in ((remote['liked'] as List?) ?? const []).cast<String>()) toLocal(id)];
-      _user.replaceLikes(liked, rLikesMs);
+      _user.mergeLikeEvents({
+        for (var i = 0; i < liked.length; i++)
+          if (!_user.likeEvents.containsKey(liked[i])) liked[i]: max(1, rLikesMs - i),
+      });
     }
   }
 
@@ -241,6 +275,7 @@ class SyncService extends ChangeNotifier {
     hostEnabled = v;
     await _save();
     v ? await startHost() : await stopHost();
+    notifyListeners();
   }
 
   Future<void> newCode() async {
@@ -253,37 +288,122 @@ class SyncService extends ChangeNotifier {
 
   Future<void> stopHost() => releaseServer('host');
 
-  Future<void> _startServer() async {
+  /// "Try again" after the service couldn't start.
+  Future<void> retryServer() async {
+    if (_serverUsers.isEmpty) return;
+    await _stopServer();
+    await _startServer();
+  }
+
+  Future<void>? _starting;
+
+  Future<void> _startServer() => _starting ??= _bind().whenComplete(() => _starting = null);
+
+  Future<void> _bind() async {
     if (_server != null) return;
-    try {
-      _server = await HttpServer.bind(InternetAddress.anyIPv4, kSyncPort, shared: true);
-      _server!.listen(_handle, onError: (_) {});
-      final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      myAddresses = [
-        for (final i in ifs)
-          for (final a in i.addresses)
-            if (!a.isLoopback && !a.address.startsWith('169.254')) a.address,
-      ];
-      status = null;
-    } catch (e) {
-      status = 'Couldn\'t start sync: $e';
+    Object? last;
+    // A copy that's just closing (an update restarting the app) can hold
+    // the port for a moment, so try a few times.
+    for (var attempt = 0; attempt < 4 && _server == null; attempt++) {
+      try {
+        final server = await HttpServer.bind(InternetAddress.anyIPv4, kSyncPort, shared: true);
+        server.idleTimeout = const Duration(seconds: 30);
+        server.listen(_handle, onError: (_) {});
+        _server = server;
+      } catch (e) {
+        last = e;
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
     }
-    notifyListeners();
+    if (_server == null) {
+      serverError = last is SocketException
+          ? 'Port $kSyncPort is busy. Is another copy of Starloom open? Close it and tap Try again.'
+          : 'Couldn\'t start sync: $last';
+    } else {
+      serverError = null;
+    }
+    await refreshAddresses();
   }
 
   Future<void> _stopServer() async {
-    await _server?.close(force: true);
+    final s = _server;
     _server = null;
+    await s?.close(force: true);
     notifyListeners();
+  }
+
+  /// Works out this device's address on the Wi-Fi again (it can change).
+  Future<void> refreshAddresses() async {
+    myAddresses = [for (final a in await lanAddresses()) a.address];
+    notifyListeners();
+  }
+
+  /// This device's addresses on the local network, best guess first:
+  /// Wi-Fi / Ethernet before VPNs and virtual adapters. Cellular is left out.
+  static Future<List<InternetAddress>> lanAddresses() async {
+    final List<NetworkInterface> ifs;
+    try {
+      ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    } catch (_) {
+      return const [];
+    }
+    final scored = <(int, InternetAddress)>[];
+    for (final i in ifs) {
+      final n = i.name.toLowerCase();
+      // iPhone: cellular, VPN tunnels, AirDrop.
+      if (n.startsWith('pdp_ip') || n.startsWith('utun') || n.startsWith('ipsec') || n.startsWith('awdl') || n.startsWith('llw')) continue;
+      const virtualHints = ['vethernet', 'virtual', 'vmware', 'vbox', 'wsl', 'hyper-v', 'tailscale', 'zerotier', 'docker', 'loopback', 'bluetooth'];
+      final virtual = virtualHints.any(n.contains);
+      for (final a in i.addresses) {
+        if (a.isLoopback || a.address.startsWith('169.254')) continue;
+        var score = virtual ? 0 : 10;
+        if (a.address.startsWith('192.168.')) {
+          score += 3;
+        } else if (a.address.startsWith('10.')) {
+          score += 2;
+        } else if (_is172Private(a.address)) {
+          score += 1;
+        }
+        if (n == 'en0' || n.contains('wi-fi') || n.contains('wlan') || n.contains('wireless')) score += 2;
+        scored.add((score, a));
+      }
+    }
+    scored.sort((a, b) => b.$1.compareTo(a.$1));
+    return [for (final e in scored) e.$2];
+  }
+
+  static bool _is172Private(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4 || parts[0] != '172') return false;
+    final b = int.tryParse(parts[1]) ?? 0;
+    return b >= 16 && b <= 31;
   }
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
     try {
+      // Lets a phone find this PC by asking around the Wi-Fi. Says nothing
+      // private: just that Starloom is here and whether sync is on.
+      if (req.uri.path == '/ping') {
+        await _json(res, {'app': 'starloom', 'name': Platform.localHostname, 'host': isHostPlatform && hostEnabled});
+        return;
+      }
       final given = req.headers.value('x-starloom-code') ?? req.uri.queryParameters['code'];
+      final from = req.connectionInfo?.remoteAddress.address ?? '?';
+      if (_lockedOut(from)) {
+        res.statusCode = HttpStatus.tooManyRequests;
+        await res.close();
+        return;
+      }
       final authed = given != null &&
           given.isNotEmpty &&
           (isHostPlatform ? (hostEnabled && given == code) : (pcCode != null && given == pcCode));
+      if (given != null && given.isNotEmpty && !authed) _badCode(from);
+      // PC: note where the phone is. Not on /file: a speaker the phone
+      // casts to fetches PC songs with the code in the link.
+      if (authed && isHostPlatform && req.uri.path != '/file' && from != '?' && from != '127.0.0.1') {
+        unawaited(rememberPhone(from, phoneName ?? 'iPhone'));
+      }
       final extra = extraHandler;
       if (extra != null && await extra(req, authed)) return;
       if (!authed) {
@@ -302,7 +422,7 @@ class SyncService extends ChangeNotifier {
           final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, Object?>;
           await _applyMerged(body);
           await _json(res, _localState());
-        case ('GET', '/file'):
+        case ('GET', '/file') || ('HEAD', '/file'):
           await _sendFile(req, res, req.uri.queryParameters['key'] ?? '');
         case ('PUT', '/file'):
           await _receiveFile(req, res);
@@ -318,6 +438,35 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  // ---- guessing the code ----
+  // The code is only 6 digits, so stop anyone trying them all: 10 wrong
+  // codes from one address locks that address out for 10 minutes, and 30
+  // wrong codes in total locks out everyone but the paired phone.
+  final Map<String, List<int>> _fails = {};
+  final Map<String, int> _blockedUntil = {};
+  int _allBlockedUntil = 0;
+
+  bool _lockedOut(String from) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if ((_blockedUntil[from] ?? 0) > now) return true;
+    return _allBlockedUntil > now && from != peerAddress;
+  }
+
+  void _badCode(String from) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const window = 10 * 60 * 1000;
+    final mine = (_fails[from] ??= [])..add(now);
+    mine.removeWhere((t) => now - t > window);
+    if (mine.length >= 10) {
+      _blockedUntil[from] = now + window;
+      mine.clear();
+    }
+    final total = _fails.values.fold<int>(0, (a, l) => a + l.where((t) => now - t <= window).length) +
+        _blockedUntil.values.where((t) => t > now).length * 10;
+    if (total >= 30) _allBlockedUntil = now + window;
+    _fails.removeWhere((_, l) => l.isEmpty);
+  }
+
   Future<void> _json(HttpResponse res, Object? data) async {
     res.headers.contentType = ContentType.json;
     res.write(jsonEncode(data));
@@ -326,7 +475,7 @@ class SyncService extends ChangeNotifier {
 
   /// Serves a song file, with byte ranges so streaming can seek.
   Future<void> _sendFile(HttpRequest req, HttpResponse res, String key) async {
-    final song = _library.songs.where((s) => keyOf(s) == key).firstOrNull;
+    final song = _library.songs.where((s) => keyOf(s) == key && !s.path.startsWith('http')).firstOrNull;
     await serveFile(req, res, song == null ? null : File(song.path));
   }
 
@@ -344,14 +493,25 @@ class SyncService extends ChangeNotifier {
     final range = req.headers.value(HttpHeaders.rangeHeader);
     var start = 0, end = len - 1;
     if (range != null && range.startsWith('bytes=')) {
-      final parts = range.substring(6).split('-');
-      start = int.tryParse(parts[0]) ?? 0;
-      if (parts.length > 1 && parts[1].isNotEmpty) end = min(int.tryParse(parts[1]) ?? end, len - 1);
+      final parts = range.substring(6).split(',').first.split('-');
+      if (parts[0].isEmpty && parts.length > 1) {
+        // "bytes=-500": the last 500 bytes.
+        start = max(0, len - (int.tryParse(parts[1]) ?? 0));
+      } else {
+        start = int.tryParse(parts[0]) ?? 0;
+        if (parts.length > 1 && parts[1].isNotEmpty) end = min(int.tryParse(parts[1]) ?? end, len - 1);
+      }
+      if (start >= len || start > end) {
+        res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        res.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$len');
+        await res.close();
+        return;
+      }
       res.statusCode = HttpStatus.partialContent;
       res.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$len');
     }
-    res.contentLength = end - start + 1;
-    if (req.method == 'HEAD') {
+    res.contentLength = len == 0 ? 0 : end - start + 1;
+    if (req.method == 'HEAD' || len == 0) {
       await res.close();
       return;
     }
@@ -359,19 +519,72 @@ class SyncService extends ChangeNotifier {
     await res.close();
   }
 
+  /// A song arriving from the phone. Written to a hidden ".part" file and
+  /// only renamed once every byte is here, so a dropped Wi-Fi never leaves
+  /// a broken half-song in the library.
   Future<void> _receiveFile(HttpRequest req, HttpResponse res) async {
     final name = p.basename(req.uri.queryParameters['name'] ?? 'song.mp3');
-    final dir = await inboxDir();
-    var target = File(p.join(dir.path, name));
-    if (await target.exists()) {
-      target = File(p.join(dir.path, '${p.basenameWithoutExtension(name)} (from phone)${p.extension(name)}'));
+    if (name.isEmpty || name.startsWith('.')) {
+      await req.drain<void>();
+      res.statusCode = HttpStatus.badRequest;
+      await res.close();
+      return;
     }
-    final sink = target.openWrite();
-    await sink.addStream(req);
-    await sink.close();
+    final expected = req.contentLength;
+    final dir = await inboxDir();
+    final same = File(p.join(dir.path, name));
+    if (expected >= 0 && await same.exists() && await same.length() == expected) {
+      // Already here from an earlier send.
+      await req.drain<void>();
+      res.statusCode = HttpStatus.ok;
+      await res.close();
+      _scheduleRescan();
+      return;
+    }
+    final part = File(p.join(dir.path, '.$name.${DateTime.now().microsecondsSinceEpoch}.part'));
+    final sink = part.openWrite();
+    var written = 0;
+    var ok = false;
+    try {
+      await for (final chunk in req.timeout(const Duration(seconds: 30))) {
+        sink.add(chunk);
+        written += chunk.length;
+      }
+      await sink.flush();
+      await sink.close();
+      ok = expected < 0 || written == expected;
+      if (ok) {
+        final target = await _freeName(dir, name);
+        await part.rename(target.path);
+      }
+    } finally {
+      if (!ok) {
+        try {
+          await sink.close();
+        } catch (_) {}
+        try {
+          if (await part.exists()) await part.delete();
+        } catch (_) {}
+      }
+    }
+    if (!ok) {
+      res.statusCode = HttpStatus.badRequest; // arrived incomplete
+      await res.close();
+      return;
+    }
     res.statusCode = HttpStatus.created;
     await res.close();
     _scheduleRescan();
+  }
+
+  /// [name] in [dir], or "name (2).mp3" etc. if that's taken.
+  static Future<File> _freeName(Directory dir, String name) async {
+    var f = File(p.join(dir.path, name));
+    final base = p.basenameWithoutExtension(name), ext = p.extension(name);
+    for (var i = 2; await f.exists(); i++) {
+      f = File(p.join(dir.path, '$base ($i)$ext'));
+    }
+    return f;
   }
 
   Timer? _rescanTimer;
@@ -401,69 +614,240 @@ class SyncService extends ChangeNotifier {
   // Phone side: talking to the PC
   // =====================================================================
 
-  Uri _uri(String path, [Map<String, String>? q]) => Uri(scheme: 'http', host: pcAddress, port: kSyncPort, path: path, queryParameters: q);
+  Uri _uri(String path, [Map<String, String>? q, String? host]) =>
+      Uri(scheme: 'http', host: host ?? pcAddress, port: kSyncPort, path: path, queryParameters: q);
 
-  Future<Object?> _get(String path) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+  /// One request to the PC. Throws a [SyncError] with a plain message.
+  Future<Object?> _call(
+    String method,
+    String path, {
+    Object? body,
+    Duration timeout = const Duration(seconds: 8),
+    String? host,
+    String? withCode,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
-      final req = await client.getUrl(_uri(path));
-      req.headers.set('x-starloom-code', pcCode!);
-      final res = await req.close();
-      if (res.statusCode == 401) throw 'Wrong pairing code';
-      if (res.statusCode != 200) throw 'PC answered ${res.statusCode}';
-      return jsonDecode(await utf8.decoder.bind(res).join());
-    } finally {
-      client.close();
-    }
-  }
-
-  Future<Object?> _post(String path, Object body) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    try {
-      final req = await client.postUrl(_uri(path));
-      req.headers.set('x-starloom-code', pcCode!);
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(body));
-      final res = await req.close();
-      if (res.statusCode != 200) throw 'PC answered ${res.statusCode}';
-      return jsonDecode(await utf8.decoder.bind(res).join());
-    } finally {
-      client.close();
-    }
-  }
-
-  /// Saves the PC's address + code after checking they work.
-  Future<String?> pair(String address, String pairCode) async {
-    final oldA = pcAddress, oldC = pcCode;
-    pcAddress = address.trim();
-    pcCode = pairCode.trim();
-    try {
-      final hello = await _get('/hello') as Map;
-      if (hello['app'] != 'starloom') throw 'That isn\'t a Starloom PC';
-      await _save();
-      notifyListeners();
-      return null;
+      final req = await client.openUrl(method, _uri(path, null, host));
+      req.headers.set('x-starloom-code', withCode ?? pcCode ?? '');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      final res = await req.close().timeout(timeout);
+      final text = await utf8.decoder.bind(res).join().timeout(timeout * 3);
+      if (res.statusCode == 401) throw SyncError.wrongCode;
+      if (res.statusCode == 429) throw SyncError.lockedOut;
+      if (res.statusCode != 200) throw SyncError('http', 'Your PC answered with an error (${res.statusCode}). Try again.');
+      return jsonDecode(text);
+    } on SyncError {
+      rethrow;
+    } on FormatException {
+      throw const SyncError('http', 'Your PC sent something unexpected. Update Starloom on both devices.');
     } catch (e) {
-      pcAddress = oldA;
-      pcCode = oldC;
-      return _friendly(e);
+      throw SyncError.network(e);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  void _markPc(bool ok, [String? problem]) {
+    pcReachable = ok;
+    pcProblem = ok ? null : problem;
+    _pcOkMs = ok ? DateTime.now().millisecondsSinceEpoch : 0;
+    notifyListeners();
+  }
+
+  /// Why the PC can't be used right now, for the status line.
+  String? pcProblem;
+
+  static Future<bool> _portOpen(String ip) async {
+    try {
+      final s = await Socket.connect(ip, kSyncPort, timeout: const Duration(milliseconds: 800));
+      s.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Looks for Starloom on every address of this Wi-Fi (a few seconds) and
+  /// returns the PC that accepts [pairCode]. Only plain connections to
+  /// Starloom's own port; nothing is sent until a Starloom answers.
+  Future<PcSearch> findPc(String pairCode) async {
+    final mine = await lanAddresses();
+    final own = {for (final a in mine) a.address};
+    final targets = <String>[?pcAddress];
+    for (final a in mine.take(3)) {
+      final prefix = a.address.split('.').take(3).join('.');
+      for (var i = 1; i < 255; i++) {
+        final ip = '$prefix.$i';
+        if (!own.contains(ip) && !targets.contains(ip)) targets.add(ip);
+      }
+    }
+    if (mine.isEmpty) return PcSearch(noWifi: true);
+    var wrongCode = false;
+    String? syncOffOn;
+    for (var i = 0; i < targets.length; i += 64) {
+      final open = <String>[];
+      await Future.wait([
+        for (final ip in targets.skip(i).take(64))
+          _portOpen(ip).then((ok) {
+            if (ok) open.add(ip);
+          }),
+      ]);
+      for (final ip in open) {
+        try {
+          final ping = await _call('GET', '/ping', host: ip, timeout: const Duration(seconds: 3));
+          if (ping is! Map || ping['app'] != 'starloom') continue;
+          if (ping['host'] != true) {
+            // A phone, or a PC with "Let my phone sync" off.
+            if ((ping['name'] as String?) != null && !(ping['name'] as String).toLowerCase().contains('iphone')) syncOffOn ??= ping['name'] as String;
+            continue;
+          }
+          final hello = await _call('GET', '/hello', host: ip, withCode: pairCode, timeout: const Duration(seconds: 4));
+          if (hello is Map && hello['app'] == 'starloom') return PcSearch(address: ip, name: hello['name'] as String?);
+        } on SyncError catch (e) {
+          if (e.kind == 'wrong-code') wrongCode = true;
+        }
+      }
+    }
+    return PcSearch(wrongCode: wrongCode, syncOffOn: syncOffOn);
+  }
+
+  /// PC side: the phone's address changed (new Wi-Fi lease). Ask around
+  /// for the Starloom that knows our code. Returns its address, or null.
+  Future<String?> findPhone() async {
+    if (!isHostPlatform || !hostEnabled) return null;
+    final mine = await lanAddresses();
+    final own = {for (final a in mine) a.address};
+    final targets = <String>[?phoneAddress];
+    for (final a in mine.take(3)) {
+      final prefix = a.address.split('.').take(3).join('.');
+      for (var i = 1; i < 255; i++) {
+        final ip = '$prefix.$i';
+        if (!own.contains(ip) && !targets.contains(ip)) targets.add(ip);
+      }
+    }
+    for (var i = 0; i < targets.length; i += 64) {
+      final open = <String>[];
+      await Future.wait([
+        for (final ip in targets.skip(i).take(64))
+          _portOpen(ip).then((ok) {
+            if (ok) open.add(ip);
+          }),
+      ]);
+      for (final ip in open) {
+        try {
+          final hello = await _call('GET', '/hello', host: ip, withCode: code, timeout: const Duration(seconds: 3));
+          if (hello is Map && hello['app'] == 'starloom') {
+            await rememberPhone(ip, phoneName ?? 'iPhone');
+            return ip;
+          }
+        } on SyncError {
+          // Not ours.
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<Map<String, Object?>> _hello(String host, String pairCode) async {
+    final hello = await _call('GET', '/hello', host: host, withCode: pairCode, timeout: const Duration(seconds: 4));
+    if (hello is! Map || hello['app'] != 'starloom') throw const SyncError('http', 'That address isn\'t Starloom on a PC.');
+    return hello.cast<String, Object?>();
+  }
+
+  /// Saves the PC's address + code after checking they work. With no
+  /// address, looks for the PC on the Wi-Fi.
+  Future<String?> pair(String address, String pairCode) async {
+    address = address.trim();
+    pairCode = pairCode.replaceAll(RegExp(r'\s'), '');
+    if (pairCode.isEmpty) return 'Type the pairing code shown on your PC.';
+    if (checkingPc) return null;
+    checkingPc = true;
+    notifyListeners();
+    try {
+      final String host;
+      String? name;
+      if (address.isEmpty) {
+        final found = await findPc(pairCode);
+        if (found.address == null) return found.problem;
+        host = found.address!;
+        name = found.name;
+      } else {
+        host = address;
+        name = (await _hello(host, pairCode))['name'] as String?;
+      }
+      pcAddress = host;
+      pcCode = pairCode;
+      pcName = name;
+      await _save();
+      _markPc(true);
+      return null;
+    } on SyncError catch (e) {
+      return e.message;
+    } finally {
+      checkingPc = false;
+      notifyListeners();
     }
   }
 
   Future<void> unpair() async {
     pcAddress = null;
     pcCode = null;
+    pcName = null;
     pcLibrary = null;
+    pcReachable = null;
+    pcProblem = null;
+    _pcOkMs = 0;
     await _save();
     notifyListeners();
   }
 
-  String _friendly(Object e) {
-    final s = e.toString();
-    if (s.contains('SocketException') || s.contains('timed out') || s.contains('Connection refused')) {
-      return 'Can\'t reach the PC. Same Wi-Fi? Is "Let my phone sync" on in Starloom on the PC?';
+  /// Makes sure the PC answers, finding it again on the Wi-Fi if its
+  /// address changed (routers hand out new ones now and then). Throws a
+  /// [SyncError] if it can't.
+  Future<void> reachPc({bool force = false}) async {
+    if (!paired) throw const SyncError('network', 'Pair with your PC first.');
+    if (!force && DateTime.now().millisecondsSinceEpoch - _pcOkMs < 20000) return;
+    final wasChecking = checkingPc;
+    checkingPc = true;
+    notifyListeners();
+    try {
+      try {
+        final hello = await _hello(pcAddress!, pcCode!);
+        pcName = (hello['name'] as String?) ?? pcName;
+        _markPc(true);
+        return;
+      } on SyncError catch (e) {
+        if (e.kind == 'wrong-code') {
+          _markPc(false, e.message);
+          rethrow;
+        }
+      }
+      final found = await findPc(pcCode!);
+      if (found.address == null) {
+        final err = found.wrongCode ? SyncError.wrongCode : SyncError('network', found.problem);
+        _markPc(false, err.message);
+        throw err;
+      }
+      pcAddress = found.address;
+      pcName = found.name ?? pcName;
+      await _save();
+      _markPc(true);
+    } finally {
+      checkingPc = wasChecking;
+      notifyListeners();
     }
-    return s;
+  }
+
+  /// For the status line: is the PC there? Never throws.
+  Future<void> checkPc() async {
+    if (!paired || checkingPc) return;
+    try {
+      await reachPc(force: true);
+    } catch (_) {}
   }
 
   void _setStatus(String? s, {double? prog}) {
@@ -472,30 +856,53 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Phone: quietly sync playlists and likes when the app opens, if it's
+  /// been a minute.
+  Future<void> autoSync() async {
+    if (isHostPlatform || !paired || busy) return;
+    final last = lastSyncMs ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - last < 60000) return;
+    await syncNow(quiet: true);
+  }
+
   /// Merge playlists + likes both ways.
-  Future<String?> syncNow() async {
+  Future<String?> syncNow({bool quiet = false}) async {
     if (!paired || busy) return null;
     busy = true;
-    _setStatus('Syncing playlists and likes…');
+    if (!quiet) _setStatus('Syncing playlists and likes…');
     try {
-      final remote = (await _get('/state') as Map).cast<String, Object?>();
+      await reachPc();
+      final remote = (await _call('GET', '/state', timeout: const Duration(seconds: 12)) as Map).cast<String, Object?>();
       await _applyMerged(remote);
-      await _post('/state', _localState()); // PC merges the same way
+      await _call('POST', '/state', body: _localState(), timeout: const Duration(seconds: 15)); // the PC merges the same way
       lastSyncMs = DateTime.now().millisecondsSinceEpoch;
       await _save();
-      _setStatus('Synced');
+      if (!quiet) _setStatus('Synced');
       return null;
+    } on SyncError catch (e) {
+      if (e.unreachable) _markPc(false, e.message);
+      if (!quiet) _setStatus(null);
+      return e.message;
     } catch (e) {
-      _setStatus(null);
-      return _friendly(e);
+      if (!quiet) _setStatus(null);
+      return 'Sync failed: $e';
     } finally {
       busy = false;
       notifyListeners();
     }
   }
 
+  /// Throws a [SyncError] if the PC can't be reached.
   Future<List<RemoteSong>> loadPcLibrary() async {
-    final list = (await _get('/library') as List).map((e) => RemoteSong.fromJson((e as Map).cast<String, Object?>())).toList();
+    await reachPc();
+    final Object? raw;
+    try {
+      raw = await _call('GET', '/library', timeout: const Duration(seconds: 20));
+    } on SyncError catch (e) {
+      if (e.unreachable) _markPc(false, e.message);
+      rethrow;
+    }
+    final list = (raw as List).map((e) => RemoteSong.fromJson((e as Map).cast<String, Object?>())).toList();
     list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     pcLibrary = list;
     notifyListeners();
@@ -518,67 +925,193 @@ class SyncService extends ChangeNotifier {
     return [for (final s in _library.songs) if (!s.path.startsWith('http') && !theirs.contains(keyOf(s))) s];
   }
 
-  /// Download songs from the PC into this phone's Starloom folder.
-  Future<String?> copyFromPc(List<RemoteSong> songs) async {
-    if (busy) return null;
+  /// Runs [one] for each song with a retry, carrying on past a song that
+  /// fails and stopping after 3 failures in a row (the PC is gone).
+  Future<String?> _transfer<T>({
+    required List<T> songs,
+    required String verb, // "Copying" / "Sending"
+    required String Function(T) title,
+    required int Function(T) size,
+    required Future<void> Function(T song, void Function(int bytes) progress) one,
+    required String Function(int done, int total) summary,
+    Future<void> Function(int done)? after,
+  }) async {
+    if (busy || songs.isEmpty) return null;
     busy = true;
-    final dir = await inboxDir();
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    var done = 0;
+    _cancel = false;
+    var done = 0, failed = 0, inARow = 0, bytesDone = 0;
+    final total = max(1, songs.fold<int>(0, (a, s) => a + max(size(s), 1)));
+    String? stopped;
+    String? error;
     try {
-      for (final s in songs) {
-        _setStatus('Copying ${done + 1} of ${songs.length}: ${s.title}', prog: done / songs.length);
-        final req = await client.getUrl(_uri('/file', {'key': s.key}));
-        req.headers.set('x-starloom-code', pcCode!);
-        final res = await req.close();
-        if (res.statusCode != 200) {
-          await res.drain<void>();
-          continue;
+      await reachPc();
+      for (var i = 0; i < songs.length; i++) {
+        if (_cancel) {
+          stopped = 'Stopped';
+          break;
         }
-        final tmp = File(p.join(dir.path, '.${s.fileName}.part'));
-        await res.pipe(tmp.openWrite());
-        await tmp.rename(p.join(dir.path, s.fileName));
-        done++;
+        final s = songs[i];
+        _setStatus('$verb ${i + 1} of ${songs.length}: ${title(s)}', prog: bytesDone / total);
+        var ok = false;
+        for (var attempt = 0; attempt < 2 && !ok && !_cancel; attempt++) {
+          try {
+            await one(s, (b) => _setStatus('$verb ${i + 1} of ${songs.length}: ${title(s)}', prog: (bytesDone + b) / total));
+            ok = true;
+          } on SyncError catch (e) {
+            if (e.kind == 'not-found' || e.kind == 'cancelled') break;
+            if (e.kind == 'wrong-code') {
+              error = e.message;
+              break;
+            }
+            if (e.unreachable && attempt == 0) {
+              try {
+                await reachPc(force: true);
+              } catch (_) {}
+            }
+          }
+        }
+        if (error != null) break;
+        bytesDone += max(size(s), 1);
+        if (ok) {
+          done++;
+          inARow = 0;
+        } else if (!_cancel) {
+          failed++;
+          if (++inARow >= 3) {
+            stopped = 'Lost the connection to your PC';
+            error = SyncError.network(null).message;
+            _markPc(false, error);
+            break;
+          }
+        }
       }
-      _setStatus('Copied $done songs from your PC');
-      await _library.rescan();
-      return null;
-    } catch (e) {
-      _setStatus('Copied $done songs, then stopped');
-      return _friendly(e);
+      final parts = [summary(done, songs.length), if (failed > 0) '$failed didn\'t make it (try again to retry them)', ?stopped];
+      _setStatus(parts.join('. '));
+      if (after != null && done > 0) await after(done);
+      return error;
+    } on SyncError catch (e) {
+      _setStatus(null);
+      return e.message;
     } finally {
-      client.close();
       busy = false;
+      _cancel = false;
       notifyListeners();
     }
   }
 
+  /// Download songs from the PC into this phone's Starloom folder.
+  Future<String?> copyFromPc(List<RemoteSong> songs) async {
+    final dir = await inboxDir();
+    return _transfer<RemoteSong>(
+      songs: songs,
+      verb: 'Copying',
+      title: (s) => s.title,
+      size: (s) => s.size,
+      one: (s, progress) => _download(s, dir, progress),
+      summary: (d, n) => 'Copied $d of $n songs from your PC',
+      after: (_) => _library.rescan(),
+    );
+  }
+
   /// Upload songs from this phone to the PC ("From iPhone" folder there).
-  Future<String?> sendToPc(List<Song> songs) async {
-    if (busy) return null;
-    busy = true;
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    var done = 0;
+  Future<String?> sendToPc(List<Song> songs) => _transfer<Song>(
+        songs: songs,
+        verb: 'Sending',
+        title: (s) => s.title,
+        size: (s) => s.size,
+        one: _upload,
+        summary: (d, n) => 'Sent $d of $n songs to your PC',
+      );
+
+  Future<void> _download(RemoteSong s, Directory dir, void Function(int) progress) async {
+    final name = p.basename(s.fileName);
+    final target = File(p.join(dir.path, name));
+    // Copied before, the library just hasn't caught up.
+    if (await target.exists() && await target.length() == s.size) return;
+    final part = File(p.join(dir.path, '.$name.part'));
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    IOSink? sink;
     try {
-      for (final s in songs) {
-        _setStatus('Sending ${done + 1} of ${songs.length}: ${s.title}', prog: done / songs.length);
-        final req = await client.putUrl(_uri('/file', {'name': p.basename(s.path)}));
-        req.headers.set('x-starloom-code', pcCode!);
-        req.contentLength = await File(s.path).length();
-        await req.addStream(File(s.path).openRead());
-        final res = await req.close();
+      final req = await client.getUrl(_uri('/file', {'key': s.key}));
+      req.headers.set('x-starloom-code', pcCode ?? '');
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
         await res.drain<void>();
-        if (res.statusCode == 201) done++;
+        if (res.statusCode == 404) throw const SyncError('not-found', 'That song isn\'t on the PC anymore.');
+        if (res.statusCode == 401) throw SyncError.wrongCode;
+        throw SyncError('http', 'Your PC answered with an error (${res.statusCode}).');
       }
-      _setStatus('Sent $done songs to your PC');
-      return null;
+      final out = sink = part.openWrite();
+      var got = 0, shown = 0;
+      // A stalled transfer (Wi-Fi dropped, PC asleep) fails after 20 s
+      // of silence instead of hanging forever.
+      await for (final chunk in res.timeout(const Duration(seconds: 20))) {
+        if (_cancel) throw const SyncError('cancelled', 'Stopped');
+        out.add(chunk);
+        got += chunk.length;
+        if (got - shown > 256 * 1024) {
+          shown = got;
+          progress(got);
+        }
+      }
+      await out.flush();
+      await out.close();
+      sink = null;
+      final want = res.contentLength >= 0 ? res.contentLength : s.size;
+      if (want > 0 && got != want) throw const SyncError('network', 'The song arrived incomplete.');
+      final dest = await target.exists() ? await _freeName(dir, name) : target;
+      await part.rename(dest.path);
+    } on SyncError {
+      rethrow;
     } catch (e) {
-      _setStatus('Sent $done songs, then stopped');
-      return _friendly(e);
+      throw SyncError.network(e);
     } finally {
-      client.close();
-      busy = false;
-      notifyListeners();
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _upload(Song s, void Function(int) progress) async {
+    final file = File(s.path);
+    if (!await file.exists()) throw const SyncError('not-found', 'That song isn\'t on this phone anymore.');
+    final len = await file.length();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final req = await client.putUrl(_uri('/file', {'name': p.basename(s.path)}));
+      req.headers.set('x-starloom-code', pcCode ?? '');
+      req.contentLength = len;
+      var sent = 0, shown = 0;
+      final body = file.openRead().map((chunk) {
+        if (_cancel) throw const SyncError('cancelled', 'Stopped');
+        sent += chunk.length;
+        if (sent - shown > 256 * 1024) {
+          shown = sent;
+          progress(sent);
+        }
+        return chunk;
+      });
+      // Allow at least ~100 KB/s before calling it stalled.
+      final allowed = Duration(seconds: 30 + len ~/ (100 * 1024));
+      await req.addStream(body).timeout(allowed);
+      final res = await req.close().timeout(const Duration(seconds: 30));
+      await res.drain<void>();
+      if (res.statusCode == 401) throw SyncError.wrongCode;
+      if (res.statusCode != 201 && res.statusCode != 200) {
+        throw SyncError('network', 'Your PC didn\'t save the song (${res.statusCode}).');
+      }
+    } on SyncError {
+      rethrow;
+    } catch (e) {
+      throw SyncError.network(e);
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -602,5 +1135,56 @@ class SyncService extends ChangeNotifier {
       _player.remote[s.id] = s;
     }
     return songs;
+  }
+}
+
+/// A sync problem, with a message that says what to do about it.
+class SyncError implements Exception {
+  const SyncError(this.kind, this.message);
+
+  /// 'network', 'wrong-code', 'http', 'not-found' or 'cancelled'.
+  final String kind;
+  final String message;
+
+  bool get unreachable => kind == 'network';
+
+  static const wrongCode = SyncError(
+    'wrong-code',
+    'Your PC didn\'t accept the pairing code. It changes if you tap "Make a new code" on the PC: unpair here and pair again with the new one.',
+  );
+
+  static const lockedOut = SyncError(
+    'wrong-code',
+    'Too many wrong codes were tried, so your PC is refusing for 10 minutes. Wait a bit, then check the code and try again.',
+  );
+
+  factory SyncError.network(Object? cause) => SyncError(
+        'network',
+        Platform.isIOS
+            ? 'Can\'t reach your PC. Check that Starloom is open there with "Let my phone sync" on, and that this iPhone is on the same Wi-Fi (not cellular).'
+            : 'Can\'t reach the other device. Check that Starloom is open there and that both are on the same Wi-Fi.',
+      );
+
+  @override
+  String toString() => message;
+}
+
+/// What [SyncService.findPc] found.
+class PcSearch {
+  PcSearch({this.address, this.name, this.wrongCode = false, this.syncOffOn, this.noWifi = false});
+
+  final String? address;
+  final String? name;
+  final bool wrongCode;
+  final String? syncOffOn;
+  final bool noWifi;
+
+  /// Why nothing was found, in plain words.
+  String get problem {
+    if (noWifi) return 'This phone isn\'t on Wi-Fi. Join the same Wi-Fi as your PC and try again.';
+    if (wrongCode) return 'Found Starloom on your PC, but the code doesn\'t match. Check the code on the PC\'s Sync screen.';
+    if (syncOffOn != null) return 'Found Starloom on $syncOffOn, but "Let my phone sync" is off there. Turn it on in Settings › Sync on the PC.';
+    return 'Couldn\'t find your PC on this Wi-Fi. Check that Starloom is open on the PC with "Let my phone sync" on, that both are on the same Wi-Fi, '
+        'and that Windows Firewall allows Starloom (Private networks). You can also type the PC\'s address instead.';
   }
 }

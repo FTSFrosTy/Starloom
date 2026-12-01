@@ -15,10 +15,13 @@ import 'sync.dart';
 
 /// What the other Starloom device (PC <-> phone) is up to.
 class PeerStatus {
-  PeerStatus({required this.name, required this.reachable, this.playing = false, this.title, this.artist});
+  PeerStatus({required this.name, required this.reachable, this.playing = false, this.title, this.artist, this.problem});
 
   final String name;
   final bool reachable;
+
+  /// Why it isn't reachable, in plain words.
+  final String? problem;
   final bool playing;
   final String? title;
   final String? artist;
@@ -68,6 +71,8 @@ class ConnectService extends ChangeNotifier {
   final String _token = List.generate(20, (_) => Random.secure().nextInt(36).toRadixString(36)).join();
 
   AppLifecycleListener? _life;
+  Timer? _announceTimer;
+  bool _wasPaired = false;
 
   String get deviceName => Platform.isIOS ? 'iPhone' : (Platform.isWindows ? 'PC (${Platform.localHostname})' : Platform.localHostname);
 
@@ -80,14 +85,43 @@ class ConnectService extends ChangeNotifier {
     }
     devices = List.of(_manual);
     _sync.extraHandler = _handle;
-    _life = AppLifecycleListener(onResume: _announce);
-    unawaited(_announce());
+    _life = AppLifecycleListener(onResume: _onResume, onPause: _stopAnnouncing);
+    _wasPaired = _sync.paired;
+    _sync.addListener(_onSyncChanged);
+    _onResume();
   }
 
   @override
   void dispose() {
     _life?.dispose();
+    _announceTimer?.cancel();
+    _sync.removeListener(_onSyncChanged);
     super.dispose();
+  }
+
+  /// Phone: say hello to the PC (so it can hand music over) and sync
+  /// playlists and likes, every time Starloom comes back to the front.
+  void _onResume() {
+    if (_sync.isHostPlatform) return;
+    unawaited(_announce().then((_) => _sync.autoSync()));
+    _announceTimer?.cancel();
+    // Keep the PC up to date while open (Wi-Fi addresses change).
+    _announceTimer = Timer.periodic(const Duration(seconds: 45), (_) => unawaited(_announce()));
+  }
+
+  void _stopAnnouncing() {
+    _announceTimer?.cancel();
+    _announceTimer = null;
+  }
+
+  void _onSyncChanged() {
+    final paired = _sync.paired;
+    if (paired && !_wasPaired) _onResume(); // just paired
+    if (!paired && _wasPaired) {
+      _stopAnnouncing();
+      unawaited(_sync.releaseServer('peer'));
+    }
+    _wasPaired = paired;
   }
 
   void _say(String msg) => _player.errors.value = msg;
@@ -135,19 +169,33 @@ class ConnectService extends ChangeNotifier {
   /// Starts playing through [dev]. Returns an error message, or null.
   Future<String?> startCast(CastDevice dev) async {
     if (casting?.id == dev.id) return null;
+    if (connecting) return 'Still connecting to ${casting?.name ?? 'a speaker'}…';
     if (casting != null) await stopCast(keepPlaying: true);
     connecting = true;
     casting = dev;
     notifyListeners();
+    // The speaker fetches each song from this device, so the little web
+    // service has to be up first.
+    await _sync.holdServer('cast');
+    if (!_sync.serverRunning) {
+      await _sync.releaseServer('cast');
+      connecting = false;
+      casting = null;
+      notifyListeners();
+      return _sync.serverError ?? 'Couldn\'t get ready to cast. Try again.';
+    }
     final client = CastClient(dev);
     try {
       await client.connect();
     } catch (e) {
       await client.close();
+      await _sync.releaseServer('cast');
       connecting = false;
       casting = null;
       notifyListeners();
-      return 'Couldn\'t connect to ${dev.name}. Is it on the same Wi-Fi?';
+      final why = e is String ? '$e. ' : '';
+      return 'Couldn\'t connect to ${dev.name}. ${why}Check that it\'s on and on the same Wi-Fi'
+          '${Platform.isWindows ? ', and that Windows Firewall lets Starloom use private networks' : ''}.';
     }
     _client = client;
     final out = _output = _CastOutput(dev.name, this);
@@ -157,7 +205,6 @@ class ConnectService extends ChangeNotifier {
     };
     client.onMediaStatus = _onStatus;
     client.onClosed = (why) => _lost(why);
-    await _sync.holdServer('cast');
     await _player.routeTo(out);
     _lastPlaying = _player.playing;
     _player.currentId.addListener(_onSong);
@@ -194,9 +241,14 @@ class ConnectService extends ChangeNotifier {
     _output = null;
   }
 
+  /// Set while trying to get a dropped speaker back.
+  bool reconnecting = false;
+
   void _lost(String why) {
-    if (casting == null) return;
-    final name = casting!.name;
+    final dev = casting;
+    if (dev == null) return;
+    final wasPlaying = _player.playing;
+    final at = _player.position;
     _detach();
     unawaited(() async {
       await _player.player.pause();
@@ -205,7 +257,25 @@ class ConnectService extends ChangeNotifier {
       casting = null;
       castState = null;
       notifyListeners();
-      _say('Disconnected from $name. $why');
+      // Wi-Fi blips happen: try once to get the speaker back, unless
+      // someone else took it over on purpose.
+      final onPurpose = why.contains('Something else') || why.contains('closed the session');
+      if (!onPurpose) {
+        reconnecting = true;
+        notifyListeners();
+        _say('Lost ${dev.name}. Reconnecting…');
+        await Future<void>.delayed(const Duration(seconds: 2));
+        final err = casting == null ? await startCast(dev) : 'busy';
+        reconnecting = false;
+        notifyListeners();
+        if (err == null) {
+          if ((_player.position - at).abs() > const Duration(seconds: 2)) await _player.seek(at);
+          if (wasPlaying) await _player.player.play();
+          _say('Back on ${dev.name}');
+          return;
+        }
+      }
+      _say('Disconnected from ${dev.name}. $why. Playback paused; it\'s back on this device.');
     }());
   }
 
@@ -325,17 +395,37 @@ class ConnectService extends ChangeNotifier {
   String get peerLabel => _sync.isHostPlatform ? (_sync.phoneName ?? 'iPhone') : 'your PC';
 
   /// Phone: tell the PC where we are so it can hand music over.
+  bool _announcing = false;
+
   Future<void> _announce() async {
-    if (_sync.isHostPlatform || !_sync.paired) return;
-    await _sync.holdServer('peer');
+    if (_sync.isHostPlatform || !_sync.paired || _announcing) return;
+    _announcing = true;
     try {
+      await _sync.holdServer('peer');
       await _peer('POST', '/connect/announce', {'name': deviceName}, 3);
-    } catch (_) {}
+    } catch (_) {
+      // The PC is closed or away; the status line says so when asked.
+    } finally {
+      _announcing = false;
+    }
   }
 
+  /// One request to the other Starloom. If it doesn't answer, look for it
+  /// on the Wi-Fi (its address may have changed) and try once more.
   Future<Object?> _peer(String method, String path, [Object? body, double timeout = 4]) async {
+    try {
+      return await _peerOnce(method, path, body, timeout);
+    } on SyncError catch (e) {
+      if (!e.unreachable) rethrow;
+      final moved = _sync.isHostPlatform ? await _sync.findPhone() != null : await _sync.reachPc(force: true).then((_) => true, onError: (_) => false);
+      if (!moved) rethrow;
+      return _peerOnce(method, path, body, timeout);
+    }
+  }
+
+  Future<Object?> _peerOnce(String method, String path, Object? body, double timeout) async {
     final addr = _sync.peerAddress, code = _sync.sharedCode;
-    if (addr == null || code == null) throw 'Not paired';
+    if (addr == null || code == null) throw const SyncError('network', 'Not paired yet. Pair your phone and PC in Settings › Sync.');
     final client = HttpClient()..connectionTimeout = Duration(milliseconds: (timeout * 1000).round());
     try {
       final req = await client.openUrl(method, Uri(scheme: 'http', host: addr, port: kSyncPort, path: path));
@@ -345,13 +435,24 @@ class ConnectService extends ChangeNotifier {
         req.write(jsonEncode(body));
       }
       final res = await req.close().timeout(Duration(milliseconds: (timeout * 2000).round()));
-      if (res.statusCode == 401) throw 'The pairing code doesn\'t match anymore';
-      if (res.statusCode != 200) throw 'Answered ${res.statusCode}';
-      return jsonDecode(await utf8.decoder.bind(res).join());
+      final text = await utf8.decoder.bind(res).join().timeout(Duration(milliseconds: (timeout * 3000).round()));
+      if (res.statusCode == 401) throw SyncError.wrongCode;
+      if (res.statusCode != 200) throw SyncError('http', '$peerLabel answered with an error (${res.statusCode}).');
+      return jsonDecode(text);
+    } on SyncError {
+      rethrow;
+    } on FormatException {
+      throw SyncError('http', '$peerLabel sent something unexpected. Update Starloom on both devices.');
+    } catch (_) {
+      throw SyncError('network', _unreachable);
     } finally {
       client.close(force: true);
     }
   }
+
+  String get _unreachable => _sync.isHostPlatform
+      ? 'Can\'t reach your iPhone. Open Starloom on it (same Wi-Fi) and try again.'
+      : 'Can\'t reach your PC. Check that Starloom is open there with "Let my phone sync" on, and that this iPhone is on the same Wi-Fi.';
 
   Future<PeerStatus?> checkPeer() async {
     if (!hasPeer) return null;
@@ -364,8 +465,10 @@ class ConnectService extends ChangeNotifier {
         title: j['title'] as String?,
         artist: j['artist'] as String?,
       );
+    } on SyncError catch (e) {
+      return PeerStatus(name: peerLabel, reachable: false, problem: e.message);
     } catch (_) {
-      return PeerStatus(name: peerLabel, reachable: false);
+      return PeerStatus(name: peerLabel, reachable: false, problem: _unreachable);
     }
   }
 
@@ -394,15 +497,7 @@ class ConnectService extends ChangeNotifier {
     }
   }
 
-  String _friendly(Object e) {
-    final s = e.toString();
-    if (s.contains('SocketException') || s.contains('TimeoutException') || s.contains('timed out') || s.contains('refused')) {
-      return _sync.isHostPlatform
-          ? 'Can\'t reach your iPhone. Open Starloom on it (same Wi-Fi) and try again.'
-          : 'Can\'t reach your PC. Is Starloom open there with "Let my phone sync" on?';
-    }
-    return s;
-  }
+  String _friendly(Object e) => e is SyncError ? e.message : 'Something went wrong: $e';
 
   Map<String, Object?> _describe(Song s) {
     final sep = s.id.indexOf('::');
@@ -451,7 +546,7 @@ class ConnectService extends ChangeNotifier {
     final index = ((j['index'] as num?)?.toInt() ?? 0).clamp(0, list.length - 1);
     final pos = Duration(milliseconds: (j['positionMs'] as num?)?.toInt() ?? 0);
     await _player.playSongs(list, index, from: j['from'] as String?);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 80; i++) {
       if (_player.currentId.value == list[index].id && _player.duration > Duration.zero) break;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }

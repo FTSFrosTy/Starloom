@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,22 @@ class _SyncScreenState extends State<SyncScreen> {
   List<RemoteSong>? _missingHere;
   List<Song>? _missingThere;
   String? _error;
+  bool _manual = false;
+  bool _comparing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final sync = AppScope.of(context).sync;
+      if (sync.isHostPlatform) {
+        sync.refreshAddresses();
+      } else if (sync.paired) {
+        sync.checkPc();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -34,7 +51,10 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _check(SyncService sync) async {
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _comparing = true;
+    });
     try {
       await sync.loadPcLibrary();
       final here = await sync.missingHere();
@@ -47,6 +67,8 @@ class _SyncScreenState extends State<SyncScreen> {
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _comparing = false);
     }
   }
 
@@ -76,7 +98,32 @@ class _SyncScreenState extends State<SyncScreen> {
         ),
       );
 
+  /// A coloured dot and a line of status.
+  Widget _statusLine(Color dot, String text, {Widget? trailing, bool spinning = false}) => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: spinning
+                ? SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 2, color: dot))
+                : Container(width: 11, height: 11, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w600, height: 1.35))),
+          ?trailing,
+        ]),
+      );
+
+  static String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inSeconds < 60) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+    if (d.inHours < 24) return '${d.inHours} h ago';
+    return '${d.inDays} days ago';
+  }
+
   Widget _host(SyncService sync) {
+    final seen = sync.phoneSeen;
     return Column(children: [
       _card([
         SwitchListTile(
@@ -88,26 +135,44 @@ class _SyncScreenState extends State<SyncScreen> {
           onChanged: sync.setHostEnabled,
         ),
         if (sync.hostEnabled) ...[
+          const SizedBox(height: 6),
+          if (sync.serverError != null)
+            _statusLine(Clay.rose, sync.serverError!,
+                trailing: TextButton(onPressed: sync.retryServer, child: Text('Try again', style: TextStyle(color: Clay.candle))))
+          else if (!sync.serverRunning)
+            _statusLine(Clay.candle, 'Starting…', spinning: true)
+          else if (seen != null)
+            _statusLine(Clay.moss, '${sync.phoneName ?? 'Your phone'} checked in ${_ago(seen)}${sync.phoneAddress != null ? ' (${sync.phoneAddress})' : ''}')
+          else
+            _statusLine(Clay.candle, 'Ready. Waiting for your phone.'),
           const SizedBox(height: 10),
-          Text('On your iPhone: Starloom › Settings › Sync, then enter:', style: Clay.book(15)),
+          Text('On your iPhone: Starloom › Settings › Open sync, type this code and tap Find my PC:', style: Clay.book(15)),
           const SizedBox(height: 10),
-          _bigValue('PC address', sync.myAddresses.isEmpty ? 'Looking…' : sync.myAddresses.join('  or  ')),
-          const SizedBox(height: 8),
           _bigValue('Pairing code', sync.code),
           const SizedBox(height: 8),
-          TextButton(onPressed: sync.newCode, child: Text('Make a new code', style: TextStyle(color: Clay.candle))),
+          _smallValue(
+            'PC address (only if the phone can\'t find it)',
+            sync.myAddresses.isEmpty
+                ? 'Not on a network'
+                : sync.myAddresses.first + (sync.myAddresses.length > 1 ? '   (also ${sync.myAddresses.skip(1).join(', ')})' : ''),
+          ),
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: sync.newCode,
+            child: Text('Make a new code (your phone will need to pair again)', style: TextStyle(color: Clay.candle)),
+          ),
           Text(
-            'If Windows asks whether to allow Starloom on networks, allow it on Private networks.',
+            'If Windows asks whether to allow Starloom on networks, allow it on Private networks. '
+            'If your Wi-Fi is set to Public in Windows, switch it to Private (Settings › Network › Wi-Fi › your network).',
             style: TextStyle(color: Clay.ash, fontSize: 12.5),
           ),
         ],
-        if (sync.status != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(sync.status!, style: TextStyle(color: Clay.rose))),
       ], 1201),
       _card([
         Text('What syncs', style: Clay.title(22)),
         const SizedBox(height: 6),
         Text(
-          '• Playlists and liked songs, both ways (the newest change wins)\n'
+          '• Playlists and liked songs, both ways, each time the phone opens Starloom\n'
           '• Songs the phone is missing can be copied from this PC\n'
           '• Songs only on the phone land in a "From iPhone" folder here\n'
           '• The phone can stream this PC\'s whole library over Wi-Fi',
@@ -119,59 +184,123 @@ class _SyncScreenState extends State<SyncScreen> {
 
   Widget _bigValue(String label, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label.toUpperCase(), style: TextStyle(color: Clay.ash, fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.w700)),
-        SelectableText(value, style: Clay.title(30, color: Clay.candle)),
+        SelectableText(value, style: Clay.title(34, color: Clay.candle)),
+      ]);
+
+  Widget _smallValue(String label, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label.toUpperCase(), style: TextStyle(color: Clay.ash, fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.w700)),
+        SelectableText(value, style: TextStyle(color: Clay.bone, fontSize: 16, fontWeight: FontWeight.w700)),
       ]);
 
   Widget _phone(SyncService sync) {
     if (!sync.paired) {
+      final finding = sync.checkingPc;
       return _card([
         Text('Pair with your PC', style: Clay.title(24)),
         const SizedBox(height: 6),
-        Text('On the PC: Starloom › Settings › Sync › turn on "Let my phone sync". It shows an address and a code.', style: Clay.book(15)),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _addr,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          style: TextStyle(color: Clay.bone),
-          decoration: const InputDecoration(hintText: 'PC address, like 192.168.1.23'),
+        Text(
+          'On the PC: Starloom › Settings › Open sync › turn on "Let my phone sync". Type the code it shows. '
+          'Keep this iPhone on the same Wi-Fi as the PC.',
+          style: Clay.book(15),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         TextField(
           controller: _code,
           keyboardType: TextInputType.number,
-          style: TextStyle(color: Clay.bone),
+          style: TextStyle(color: Clay.bone, fontSize: 20, letterSpacing: 4),
           decoration: const InputDecoration(hintText: 'Pairing code'),
         ),
+        if (_manual) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: _addr,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: TextStyle(color: Clay.bone),
+            decoration: const InputDecoration(hintText: 'PC address, like 192.168.1.23'),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
         const SizedBox(height: 12),
-        ClayButton(
-          label: 'Connect',
-          icon: Icons.link_rounded,
-          color: Clay.pumpkin,
-          onTap: () async {
-            final err = await sync.pair(_addr.text, _code.text);
-            if (mounted) setState(() => _error = err);
-            if (err == null && mounted) _check(sync);
-          },
-        ),
+        Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          ClayButton(
+            label: finding ? 'Looking on this Wi-Fi…' : (_manual && _addr.text.trim().isNotEmpty ? 'Connect' : 'Find my PC'),
+            icon: Icons.wifi_find_rounded,
+            color: Clay.pumpkin,
+            onTap: finding
+                ? null
+                : () async {
+                    setState(() => _error = null);
+                    final err = await sync.pair(_manual ? _addr.text : '', _code.text);
+                    if (!mounted) return;
+                    setState(() => _error = err);
+                    if (err == null) {
+                      _check(sync);
+                      unawaited(sync.syncNow());
+                    }
+                  },
+          ),
+          TextButton(
+            onPressed: finding ? null : () => setState(() => _manual = !_manual),
+            child: Text(_manual ? 'Find it for me instead' : 'Type the PC\'s address instead', style: TextStyle(color: Clay.candle)),
+          ),
+        ]),
+        if (finding)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('Asking around the Wi-Fi for Starloom. This takes a few seconds. '
+                'If iPhone asks to find devices on your local network, tap Allow.',
+                style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+          ),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: Clay.rose))),
       ], 1301);
     }
 
     final busy = sync.busy;
+    final name = sync.pcName ?? 'your PC';
+    final Widget status;
+    if (sync.checkingPc) {
+      status = _statusLine(Clay.candle, 'Looking for $name…', spinning: true);
+    } else if (sync.pcReachable == true) {
+      status = _statusLine(Clay.moss, 'Connected to $name (${sync.pcAddress})');
+    } else if (sync.pcReachable == false) {
+      status = _statusLine(Clay.rose, sync.pcProblem ?? 'Can\'t reach $name.',
+          trailing: TextButton(onPressed: sync.checkPc, child: Text('Look again', style: TextStyle(color: Clay.candle))));
+    } else {
+      status = _statusLine(Clay.ash, 'Paired with $name (${sync.pcAddress})');
+    }
     return Column(children: [
       _card([
         Row(children: [
           Icon(Icons.computer_rounded, color: Clay.candle),
           const SizedBox(width: 10),
-          Expanded(child: Text('Paired with ${sync.pcAddress}', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700))),
-          TextButton(onPressed: sync.unpair, child: Text('Unpair', style: TextStyle(color: Clay.ash))),
+          Expanded(child: Text(name, style: Clay.title(22))),
+          TextButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    await sync.unpair();
+                    if (mounted) {
+                      setState(() {
+                        _missingHere = null;
+                        _missingThere = null;
+                        _error = null;
+                      });
+                    }
+                  },
+            child: Text('Unpair', style: TextStyle(color: Clay.ash)),
+          ),
         ]),
-        if (sync.lastSyncMs != null)
-          Text('Last synced ${TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(sync.lastSyncMs!)).format(context)}', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+        status,
+        Text(
+          sync.lastSyncMs == null
+              ? 'Playlists and likes sync by themselves each time you open Starloom.'
+              : 'Playlists and likes last synced ${_ago(DateTime.fromMillisecondsSinceEpoch(sync.lastSyncMs!))}. They sync by themselves each time you open Starloom.',
+          style: TextStyle(color: Clay.ash, fontSize: 12.5),
+        ),
         const SizedBox(height: 12),
         Wrap(spacing: 10, runSpacing: 10, children: [
           ClayButton(
-            label: 'Sync playlists & likes',
+            label: 'Sync now',
             icon: Icons.sync_rounded,
             color: Clay.pumpkin,
             onTap: busy
@@ -191,9 +320,14 @@ class _SyncScreenState extends State<SyncScreen> {
         if (sync.status != null) ...[
           const SizedBox(height: 10),
           Text(sync.status!, style: TextStyle(color: Clay.bone)),
-          if (sync.progress != null) ...[
+          if (busy && sync.progress != null) ...[
             const SizedBox(height: 6),
-            LinearProgressIndicator(value: sync.progress, color: Clay.candle, backgroundColor: Clay.bruise),
+            LinearProgressIndicator(value: sync.progress!.clamp(0.0, 1.0), color: Clay.candle, backgroundColor: Clay.bruise),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: sync.cancelTransfer, child: Text('Stop', style: TextStyle(color: Clay.rose))),
+            ),
+            Text('Keep Starloom open until it finishes.', style: TextStyle(color: Clay.ash, fontSize: 12)),
           ],
         ],
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: Clay.rose))),
@@ -202,7 +336,12 @@ class _SyncScreenState extends State<SyncScreen> {
         Text('Songs', style: Clay.title(24)),
         const SizedBox(height: 8),
         if (_missingHere == null)
-          ClayButton(label: 'Compare with PC', icon: Icons.compare_arrows_rounded, seed: 23, onTap: busy ? null : () => _check(sync))
+          ClayButton(
+            label: _comparing ? 'Comparing…' : 'Compare with PC',
+            icon: Icons.compare_arrows_rounded,
+            seed: 23,
+            onTap: busy || _comparing ? null : () => _check(sync),
+          )
         else ...[
           _songAction(
             '${_missingHere!.length} songs are on the PC but not here',
@@ -212,8 +351,9 @@ class _SyncScreenState extends State<SyncScreen> {
                 ? null
                 : () async {
                     final err = await sync.copyFromPc(_missingHere!);
-                    if (mounted) setState(() => _error = err);
-                    _check(sync);
+                    if (!mounted) return;
+                    setState(() => _error = err);
+                    await _check(sync);
                   },
           ),
           const SizedBox(height: 10),
@@ -225,15 +365,18 @@ class _SyncScreenState extends State<SyncScreen> {
                 ? null
                 : () async {
                     final err = await sync.sendToPc(_missingThere!);
-                    if (mounted) setState(() => _error = err);
-                    _check(sync);
+                    if (!mounted) return;
+                    setState(() => _error = err);
+                    await _check(sync);
                   },
           ),
           const SizedBox(height: 8),
-          Text(
-            Platform.isIOS ? 'Copied songs go to Files › On My iPhone › Starloom › From PC.' : '',
-            style: TextStyle(color: Clay.ash, fontSize: 12.5),
+          TextButton(
+            onPressed: busy || _comparing ? null : () => _check(sync),
+            child: Text(_comparing ? 'Comparing…' : 'Compare again', style: TextStyle(color: Clay.candle)),
           ),
+          if (Platform.isIOS)
+            Text('Copied songs go to Files › On My iPhone › Starloom › From PC.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
         ],
       ], 1303),
     ]);
@@ -273,13 +416,21 @@ class _PcLibraryScreenState extends State<PcLibraryScreen> {
         if (snap.hasError) {
           return Column(children: [
             const ScreenHeader(title: 'PC library'),
-            Padding(padding: const EdgeInsets.all(24), child: Text('Couldn\'t reach your PC: ${snap.error}', style: TextStyle(color: Clay.rose))),
+            Padding(padding: const EdgeInsets.fromLTRB(24, 24, 24, 12), child: Text('${snap.error}', style: TextStyle(color: Clay.rose))),
+            ClayButton(
+              label: 'Try again',
+              icon: Icons.refresh_rounded,
+              onTap: () => setState(() => _load = scope.sync.loadPcLibrary()),
+            ),
           ]);
         }
         if (!snap.hasData) {
           return Column(children: [
             const ScreenHeader(title: 'PC library'),
-            Padding(padding: const EdgeInsets.all(24), child: Text('Asking your PC…', style: Clay.book(17))),
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(scope.sync.checkingPc ? 'Looking for your PC on this Wi-Fi…' : 'Asking your PC…', style: Clay.book(17)),
+            ),
           ]);
         }
         final all = snap.data!;

@@ -8,6 +8,8 @@ import '../services/cast.dart';
 import '../services/connect.dart';
 import '../theme/palette.dart';
 import 'party.dart' show showParty;
+import '../screens/sync_screen.dart';
+import 'nav.dart';
 import 'song_tile.dart' show promptText;
 
 /// The "Connect to a device" button. Lights up while casting.
@@ -107,7 +109,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
   }
 
   Future<void> _refreshPeer() async {
-    if (!_connect.hasPeer) return;
+    if (!_connect.hasPeer || _checkingPeer) return;
     setState(() => _checkingPeer = true);
     final p = await _connect.checkPeer();
     if (mounted) {
@@ -163,18 +165,31 @@ class _DevicesSheetState extends State<_DevicesSheet> {
               ),
 
               // ---- the other Starloom ----
-              if (connect.hasPeer) ...[
-                _header('Starloom on your devices'),
-                _peerTile(connect),
-              ] else
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-                  child: Text(
-                    Platform.isIOS
-                        ? 'Pair with your PC in Settings › Open sync to switch music between them.'
-                        : 'Turn on "Let my phone sync" in Settings › Open sync and pair your iPhone to switch music between them.',
-                    style: TextStyle(color: Clay.ash, fontSize: 12.5),
-                  ),
+              _header('Starloom on your devices',
+                  trailing: connect.hasPeer && !_checkingPeer
+                      ? IconButton(
+                          tooltip: 'Check again',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.refresh_rounded, color: Clay.ash, size: 20),
+                          onPressed: _refreshPeer,
+                        )
+                      : null),
+              if (connect.hasPeer)
+                _peerTile(connect)
+              else
+                _tile(
+                  icon: Platform.isIOS ? Icons.computer_rounded : Icons.phone_iphone_rounded,
+                  title: Platform.isIOS ? 'Pair with your PC' : 'Pair your iPhone',
+                  subtitle: Platform.isIOS
+                      ? 'Switch music between this iPhone and your PC, and sync playlists and likes.'
+                      : scope.sync.hostEnabled
+                          ? 'Waiting for your iPhone. Tap for the pairing code.'
+                          : 'Turn on phone sync to switch music between this PC and your iPhone.',
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    Nav.push(const SyncScreen());
+                  },
+                  trailing: Icon(Icons.chevron_right_rounded, color: Clay.ash),
                 ),
 
               // ---- listening party ----
@@ -289,20 +304,20 @@ class _DevicesSheetState extends State<_DevicesSheet> {
     final scope = AppScope.of(context);
     final name = p?.name ?? connect.peerLabel;
     final String subtitle;
-    if (_checkingPeer && p == null) {
-      subtitle = 'Checking…';
+    if (_checkingPeer) {
+      subtitle = Platform.isIOS ? 'Looking for your PC…' : 'Looking for your iPhone…';
     } else if (p == null || !p.reachable) {
-      subtitle = Platform.isIOS ? 'Not reachable. Is Starloom open on your PC?' : 'Not reachable. Open Starloom on your iPhone.';
+      subtitle = '${p?.problem ?? (Platform.isIOS ? 'Not reachable. Is Starloom open on your PC?' : 'Not reachable. Open Starloom on your iPhone.')} Tap to check again.';
     } else if (p.playing) {
       subtitle = 'Playing ${p.title ?? 'something'}${p.artist?.isNotEmpty == true ? ' · ${p.artist}' : ''}';
     } else {
-      subtitle = scope.player.current == null ? 'Ready' : 'Tap to move what\'s playing there';
+      subtitle = scope.player.current == null ? 'Connected. Nothing playing.' : 'Connected. Tap to move what\'s playing there';
     }
     return _tile(
       icon: Platform.isIOS ? Icons.computer_rounded : Icons.phone_iphone_rounded,
       title: name,
       subtitle: subtitle,
-      busy: _busy == 'peer',
+      busy: _busy == 'peer' || _checkingPeer,
       onTap: scope.player.current == null || p == null || !p.reachable ? _refreshPeer : () => _run('peer', connect.handOff),
       trailing: p != null && p.reachable && p.playing
           ? TextButton(
@@ -322,8 +337,14 @@ class _DevicesSheetState extends State<_DevicesSheet> {
         icon: d.isSpeaker ? Icons.speaker_rounded : Icons.tv_rounded,
         title: d.name,
         subtitle: on
-            ? (connect.castState == 'BUFFERING' ? 'Loading…' : 'Playing here · tap to disconnect')
-            : (d.model.isEmpty ? d.host : d.model),
+            ? (connect.connecting
+                ? 'Connecting…'
+                : connect.castState == 'BUFFERING'
+                    ? 'Loading…'
+                    : 'Playing here · tap to disconnect')
+            : connect.reconnecting
+                ? 'Reconnecting…'
+                : (d.model.isEmpty ? d.host : d.model),
         selected: on,
         busy: working,
         onTap: on
