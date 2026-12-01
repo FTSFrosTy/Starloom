@@ -114,12 +114,20 @@ const gid='web-'+Math.random().toString(36).slice(2,10);let off=0,cur=null,on=fa
 $_ytCore
 \$('n').value=localStorage.getItem('slname')||'';
 \$('n').onchange=()=>localStorage.setItem('slname',\$('n').value);
-function who(){return (\$('n').value.trim()||'Guest').slice(0,32)}
+function who(){return (\$('n').value.trim()||('Guest '+gid.slice(4,8))).slice(0,32)}
 async function clock(){try{const a=Date.now();const j=await (await fetch(base+'/time',{cache:'no-store'})).json();const b=Date.now();off=j.now-(a+b)/2}catch(e){}}
 function showYt(y){\$('ytbox').style.display=y?'block':'none';\$('art').style.display=y?'none':'block'}
 function ytHint(){const st=last;if(!st||!st.song||!st.song.yt)return;if(ytErr===st.song.yt){\$('s').textContent='This video can’t be played outside YouTube. The host will skip it.';return}}
 window.ytOnChange=ytHint;
-async function tick(){let st;try{const n=encodeURIComponent(who());st=await (await fetch(base+'/state?g='+gid+'&n='+n,{cache:'no-store'})).json()}catch(e){\$('s').textContent='Reconnecting…';return}
+let fails=0,gone=0,ended=false,lastT=-1,stuck=0,ticker=0,qTicker=0;
+function endParty(t){if(ended)return;ended=true;on=false;clearInterval(ticker);clearInterval(qTicker);au.pause();au.removeAttribute('src');try{ytStop()}catch(e){}showYt(false);
+\$('t').textContent=t;\$('a').textContent='Thanks for listening.';\$('by').textContent='';\$('s').textContent='';\$('app').style.display='none';\$('go').style.display='none';\$('n').style.display='none';document.querySelectorAll('.card')[1].style.display='none';document.querySelectorAll('.card')[2].style.display='none'}
+function audioUrl(id){return base+'/audio?id='+encodeURIComponent(id)}
+function reloadAudio(){if(!on||!cur)return;au.src=audioUrl(cur)+'&r='+Date.now();lastSeek=0;stuck=0;au.play().catch(()=>{})}
+au.onerror=()=>{if(on&&cur&&last&&last.song&&!last.song.yt)setTimeout(reloadAudio,1500)};
+async function tick(){if(ended)return;let st,r;try{const n=encodeURIComponent(who());r=await fetch(base+'/state?g='+gid+'&n='+n+(on?'&l=1':''),{cache:'no-store'});st=await r.json()}catch(e){fails++;gone=(r&&(r.status===404||r.status===410))?gone+1:0;
+if(gone>=3){endParty('The party has ended');return}\$('s').textContent=fails>2?'Reconnecting…':\$('s').textContent;return}
+fails=0;gone=0;if(st.ended){endParty((st.host||'The host')+' ended the party');return}
 last=st;const s=st.song;\$('s').textContent=(st.listeners||[]).length+' listening'+(s&&!st.playing?' · paused':'');
 if(!s){\$('t').textContent=st.host+' isn’t playing anything';\$('a').textContent='';\$('by').textContent='';showYt(false);ytStop();if(on)au.pause();return}
 \$('t').textContent=s.title;\$('a').textContent=s.artist;\$('by').textContent=s.by?'asked for by '+s.by:'';
@@ -131,17 +139,24 @@ ytSync(st,on);ytHint();
 if(on&&st.playing&&ytErr!==s.yt&&ytPlayed!==s.yt){let ps=-1;try{ps=ytP.getPlayerState()}catch(e){}if(ps===-1||ps===5)\$('s').textContent='Tap the video if it doesn’t start'}
 return}
 showYt(false);ytStop();
-if(s.id!==cur){cur=s.id;if(s.art)\$('art').src=base+'/art?id='+encodeURIComponent(s.id);else \$('art').removeAttribute('src');if(on){au.src=base+'/audio?id='+encodeURIComponent(s.id);lastSeek=0}}
+if(s.id!==cur){cur=s.id;stuck=0;lastT=-1;if(s.art)\$('art').src=base+'/art?id='+encodeURIComponent(s.id);else \$('art').removeAttribute('src');if(on){au.src=audioUrl(s.id);lastSeek=0}}
 if(!on)return;
 const target=(st.posMs+(st.playing?(Date.now()+off-st.at):0))/1000;
+// Should be playing but stuck (a network blip): load the song again.
+const dur=(s.durationMs||0)/1000;if(st.playing&&!(dur>0&&target>dur-3)){if(au.currentTime===lastT||au.paused)stuck++;else stuck=0}else stuck=0;lastT=au.currentTime;
+if(stuck>=8){reloadAudio();return}
 if(au.readyState>0&&Math.abs(au.currentTime-target)>1.5&&Date.now()-lastSeek>4000){au.currentTime=target+(st.playing?0.4:0);lastSeek=Date.now()}
 if(st.playing&&au.paused)au.play().catch(()=>{});if(!st.playing&&!au.paused)au.pause();}
 const applink='starloom://join?u='+encodeURIComponent(location.origin+base);
-\$('app').onclick=()=>{localStorage.setItem('slapp','1');location.href=applink};
-if(localStorage.getItem('slapp')==='1'){setTimeout(()=>{location.href=applink},300)}
+// Remember "has the app" only once the app really opened (this page went
+// to the background), so a phone without Starloom isn't sent there again.
+function openApp(){const t=Date.now();const h=()=>{if(document.hidden&&Date.now()-t<4000){try{localStorage.setItem('slapp','1')}catch(e){}}};document.addEventListener('visibilitychange',h,{once:true});location.href=applink}
+\$('app').onclick=openApp;
+let auto=null;try{auto=localStorage.getItem('slapp')}catch(e){}
+if(auto==='1'&&!/[?&]web=1/.test(location.search)){setTimeout(()=>{location.href=applink},300);\$('go').textContent='Listen in this browser instead'}
 \$('go').onclick=async()=>{localStorage.setItem('slname',\$('n').value);on=!on;\$('go').textContent=on?'Stop listening':'Listen in this browser';
 if(on){if(last&&last.song&&last.song.yt&&last.playing)ytPlayNow();au.play().catch(()=>{});await clock();cur=null;await tick()}else{au.pause();if(ytReady&&ytCur){try{ytP.pauseVideo()}catch(e){}}}};
-clock();tick();setInterval(tick,1000);setInterval(clock,30000);
+clock();tick();ticker=setInterval(tick,1000);setInterval(clock,30000);
 
 function msg(t,bad){const m=\$('rmsg');m.textContent=t||'';m.className=bad?'msg bad':'msg'}
 function done(j){if(j&&j.ok){msg(j.pending?'Sent! Waiting for the host to OK it.':'Added to the queue.');loadQueue();return true}msg((j&&j.error)||'That didn’t work.',true);return false}
@@ -190,7 +205,7 @@ const kind=i.kind==='youtube'?'YouTube':(i.kind==='upload'?'their own song':'');
 m.append(el('div','n',i.title),el('div','w',[i.artist,kind,'asked by '+i.by].filter(Boolean).join(' · ')));it.append(m);
 if(i.status==='playing')it.append(el('span','tag now','Playing'));else if(i.status==='pending')it.append(el('span','tag wait','waiting for the host'));
 return it}))}
-loadQueue();setInterval(loadQueue,3000);
+loadQueue();qTicker=setInterval(()=>{if(!document.hidden)loadQueue()},3000);
 </script></body></html>''';
 }
 
@@ -229,3 +244,13 @@ ytSync(st,true);paint()}
 clock().then(tick);setInterval(tick,1000);setInterval(clock,30000);
 </script></body></html>''';
 }
+
+/// What the party link shows for a few seconds after the host ends it.
+/// [host] is already HTML-escaped.
+String partyEndedHtml(String host) => '''<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$host's party has ended</title>
+<meta property="og:title" content="$host's Starloom party has ended">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0e0c1c;color:#efe6d2;font:17px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;padding:24px;box-sizing:border-box}</style>
+</head><body><div><h1 style="font-size:22px">$host's party has ended</h1><p style="opacity:.7">Thanks for listening.</p></div></body></html>''';

@@ -83,7 +83,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
       onResume: _checkClipboard,
       onDetach: _stopTunnel,
       onExitRequested: () async {
-        await endHost();
+        await endHost(quick: true);
         return AppExitResponse.exit;
       },
     );
@@ -122,6 +122,15 @@ class PartyService extends ChangeNotifier implements PartyGuest {
   String? _token;
   Process? _tunnel;
 
+  /// For a few seconds after the party ends, the old server stays up just
+  /// to tell guests "the party ended" (instead of them reconnecting for a
+  /// minute and a half).
+  String? _endedToken;
+  HttpServer? _lingering;
+
+  /// Times the internet link was remade after it dropped (this party).
+  int _tunnelRetries = 0;
+
   /// The link for Discord (Cloudflare), once it's up.
   String? publicUrl;
 
@@ -156,8 +165,9 @@ class PartyService extends ChangeNotifier implements PartyGuest {
 
   Future<String?> startHost() async {
     if (hosting) return null;
-    if (inParty) leave();
+    if (inParty) leave(quiet: true);
     _token = _id(14);
+    _tunnelRetries = 0;
     try {
       try {
         _server = await HttpServer.bind(InternetAddress.anyIPv4, 47820);
@@ -205,24 +215,45 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     }
   }
 
-  Future<void> endHost() async {
+  /// Ends the party. Guests are told it ended (the server answers "ended"
+  /// for a few seconds before it closes); [quick] shortens that wait when
+  /// the app is closing.
+  Future<void> endHost({bool quick = false}) async {
     _hostTimer?.cancel();
     _hostTimer = null;
+    final server = _server;
+    final token = _token;
+    final tunnel = _tunnel;
+    _tunnel = null; // so its exit isn't taken for a dropped link
+    _server = null;
+    _token = null;
     final q = queue;
     queue = null;
     q?.removeListener(notifyListeners);
-    await q?.close();
     youtubeUrl = null;
-    await _stopTunnel();
-    await _server?.close(force: true);
-    _server = null;
-    _token = null;
     publicUrl = null;
     lanUrl = null;
     hostStatus = null;
     publicReady = false;
     _listeners.clear();
     notifyListeners();
+    await q?.close();
+    if (server != null) {
+      _endedToken = token;
+      _lingering = server;
+      await Future<void>.delayed(Duration(milliseconds: quick ? 1500 : 3500));
+      if (identical(_lingering, server)) {
+        _lingering = null;
+        _endedToken = null;
+      }
+      try {
+        await server.close(force: true);
+      } catch (_) {}
+    }
+    tunnel?.kill();
+    try {
+      if (_tunnel == null && await _pidFile.exists()) await _pidFile.delete();
+    } catch (_) {}
   }
 
   Future<String?> _lanAddress() async {
@@ -268,6 +299,17 @@ class PartyService extends ChangeNotifier implements PartyGuest {
           _tunnel = null;
           publicUrl = null;
           publicReady = false;
+          final server = _server;
+          if (hosting && server != null && _tunnelRetries < 3) {
+            // Make a new link by itself (the old one can't come back).
+            _tunnelRetries++;
+            hostStatus = 'The internet link dropped. Getting a new one…';
+            notifyListeners();
+            unawaited(Future<void>.delayed(const Duration(seconds: 3), () {
+              if (identical(_server, server) && _tunnel == null) unawaited(_goPublic(server.port));
+            }));
+            return;
+          }
           if (hosting) hostStatus = 'The internet link stopped. Same-Wi-Fi link still works; end and start the party again for a new one.';
           notifyListeners();
         }
@@ -275,6 +317,8 @@ class PartyService extends ChangeNotifier implements PartyGuest {
       final url = await found.future.timeout(const Duration(seconds: 45), onTimeout: () => null);
       if (!hosting || !identical(_tunnel, proc)) return;
       if (url == null) {
+        _tunnel = null;
+        proc.kill();
         hostStatus = 'Couldn\'t get an internet link (Cloudflare didn\'t answer). Same-Wi-Fi link still works.';
         notifyListeners();
         return;
@@ -286,7 +330,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
       for (var i = 0; i < 20 && hosting && publicUrl != null; i++) {
         if (await _getJson('$publicUrl/time', timeout: 6) != null) {
           publicReady = true;
-          hostStatus = null;
+          hostStatus = _tunnelRetries > 0 ? 'New internet link made. Share it again: the old one stopped working.' : null;
           notifyListeners();
           return;
         }
@@ -439,6 +483,10 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     final res = req.response;
     try {
       final parts = req.uri.pathSegments;
+      if (parts.length >= 2 && parts[0] == 'p' && _endedToken != null && parts[1] == _endedToken) {
+        await _endedReply(res, parts.length > 2 ? parts[2] : '');
+        return;
+      }
       if (parts.length < 2 || parts[0] != 'p' || parts[1] != _token) {
         res.statusCode = HttpStatus.notFound;
         await res.close();
@@ -462,7 +510,9 @@ class PartyService extends ChangeNotifier implements PartyGuest {
           await _json(res, {'now': _now});
         case 'state':
           final g = req.uri.queryParameters['g'];
-          if (g != null && g.length <= 40) {
+          // Browser pages only count once they press "Listen" (l=1).
+          final listening = g != null && (g.startsWith('app-') || req.uri.queryParameters['l'] == '1');
+          if (g != null && g.length <= 40 && listening) {
             final n = (req.uri.queryParameters['n'] ?? 'Someone').trim();
             _listeners[g] = (name: n.isEmpty ? 'Someone' : (n.length > 32 ? n.substring(0, 32) : n), seen: _now);
           }
@@ -487,6 +537,25 @@ class PartyService extends ChangeNotifier implements PartyGuest {
         res.statusCode = HttpStatus.internalServerError;
         await res.close();
       } catch (_) {}
+    }
+  }
+
+  /// What the old party link answers for a few seconds after it ended.
+  Future<void> _endedReply(HttpResponse res, String what) async {
+    res.headers.set('Cache-Control', 'no-store');
+    res.headers.set('Access-Control-Allow-Origin', '*');
+    switch (what) {
+      case 'state':
+        await _json(res, {'v': 1, 'ended': true, 'host': name});
+      case 'time':
+        await _json(res, {'now': _now});
+      case '':
+        res.headers.contentType = ContentType.html;
+        res.write(partyEndedHtml(partyEsc(name)));
+        await res.close();
+      default:
+        res.statusCode = HttpStatus.gone;
+        await res.close();
     }
   }
 
@@ -569,6 +638,12 @@ class PartyService extends ChangeNotifier implements PartyGuest {
   bool _ticking = false;
   int _offset = 0; // host clock − our clock, ms
   int _fails = 0;
+  int _lastOk = 0; // when the host last answered
+  int _gone = 0; // answers in a row saying "no such party"
+  int _streamFailedAt = 0; // the player last reported a stream error
+  int _stallSince = 0; // the song should be playing but isn't moving
+  int _lastLocalPos = -1;
+  StreamSubscription<Object?>? _errSub;
   String? _songId;
   bool _pendingStart = false;
   int _openedAt = 0;
@@ -588,6 +663,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     final base = normalizeLink(link);
     if (base == null) return 'That doesn\'t look like a party link.';
     if (hosting && _token != null && base.endsWith('/p/$_token')) return 'That\'s your own party.';
+    if (hosting) return 'You\'re hosting a party. End it first to join someone else\'s.';
     if (inParty) leave(quiet: true);
     guestStatus = 'Joining…';
     offeredLink = null;
@@ -622,6 +698,15 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     selfPaused = false;
     _songId = null;
     _fails = 0;
+    _gone = 0;
+    _lastOk = _now;
+    _streamFailedAt = 0;
+    _stallSince = 0;
+    _lastLocalPos = -1;
+    await _errSub?.cancel();
+    _errSub = _player.player.stream.error.listen((_) {
+      if (inParty) _streamFailedAt = _now;
+    }, onError: (_) {});
     _commanded = null;
     _lead = 400;
     await _player.enterParty(this);
@@ -642,6 +727,10 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     joinedListeners = const [];
     guestStatus = null;
     _songId = null;
+    _pendingStart = false;
+    final errSub = _errSub;
+    _errSub = null;
+    unawaited(errSub?.cancel());
     final proxy = _proxy;
     _proxy = null;
     proxy?.close(force: true);
@@ -668,16 +757,32 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     if (base == null || _ticking) return;
     _ticking = true;
     try {
-      final st = await _getJson('$base/state?g=$_guestId&n=${Uri.encodeQueryComponent(name)}', timeout: 5);
+      final r = await _fetchJson('$base/state?g=$_guestId&n=${Uri.encodeQueryComponent(name)}', timeout: 5);
       if (joinedBase != base) return;
+      final st = r.json;
       if (st == null) {
         _fails++;
-        if (_fails >= 3) guestStatus = 'Reconnecting…';
-        if (_fails >= 40) leave(reason: 'Lost the party (the host may have ended it).');
+        // 404/410: the host is there but this party isn't any more.
+        _gone = r.status == HttpStatus.notFound || r.status == HttpStatus.gone ? _gone + 1 : 0;
+        if (_gone >= 3) {
+          leave(reason: 'The party has ended.');
+          return;
+        }
+        if (_fails >= 3) guestStatus = 'Reconnecting to ${joinedHost ?? 'the party'}…';
+        if (_now - _lastOk > 90000) {
+          leave(reason: 'Lost the party (the host may have ended it or lost internet).');
+          return;
+        }
         notifyListeners();
         return;
       }
-      if (_fails > 0 || guestStatus == 'Joining…' || guestStatus == 'Reconnecting…') guestStatus = null;
+      _gone = 0;
+      _lastOk = _now;
+      if (st['ended'] == true) {
+        leave(reason: '${st['host'] ?? 'The host'} ended the party.');
+        return;
+      }
+      if (_fails > 0 || guestStatus == 'Joining…' || (guestStatus?.startsWith('Reconnecting') ?? false)) guestStatus = null;
       _fails = 0;
       joinedHost = st['host'] as String? ?? 'Host';
       joinedListeners = [for (final n in (st['listeners'] as List? ?? const [])) '$n'];
@@ -730,20 +835,59 @@ class PartyService extends ChangeNotifier implements PartyGuest {
           _lastSeek = now;
           _measureAt = now + 2500;
           await _cmd(hostPlaying && !selfPaused);
-        } else if (now - _openedAt > 15000) {
+        } else if (now - _openedAt > 25000 || (_brokeSinceOpen && now - _openedAt > 4000)) {
+          // Never loaded (the link hiccuped): try again.
+          guestStatus = 'Trying the song again…';
+          await _open(base, song);
+        } else if (now - _openedAt > 10000) {
           guestStatus = 'This song is slow to load from the host…';
         }
         notifyListeners();
         return;
       }
 
-      // You paused/played with media keys: count it as your own pause.
+      if (guestStatus == 'Trying the song again…' || guestStatus == 'This song is slow to load from the host…' ||
+          guestStatus == 'Catching back up…') {
+        guestStatus = null;
+      }
+
+      // The stream broke (a network blip, the host's link hiccuped) or the
+      // player dropped the song: open it again where the party is.
+      final endAt = dur > 0 ? dur : ((song['durationMs'] as num?)?.toInt() ?? 0);
+      final hostNearEnd = endAt > 0 && target > endAt - 3000;
+      final failed = _brokeSinceOpen || _player.current?.id != 'party::$id';
+      if (failed && !selfPaused && !hostNearEnd && now - _openedAt > 4000) {
+        guestStatus = 'Catching back up…';
+        await _open(base, song);
+        notifyListeners();
+        return;
+      }
+
+      // You paused/played with media keys: count it as your own pause
+      // (but not when the player stopped because the stream failed).
       final nearEnd = dur > 0 && localPos > dur - 1500;
-      if (_commanded != null && _player.playing != _commanded && !nearEnd) {
+      if (_commanded != null && _player.playing != _commanded && !nearEnd && now - _streamFailedAt > 10000) {
         selfPaused = !_player.playing;
         _commanded = _player.playing;
       }
       if (selfPaused) {
+        _stallSince = 0;
+        notifyListeners();
+        return;
+      }
+
+      // Should be playing but the position hasn't moved for a while
+      // (stuck buffering): open the song again.
+      final moving = _player.playing && localPos != _lastLocalPos;
+      _lastLocalPos = localPos;
+      if (!hostPlaying || moving) {
+        _stallSince = 0;
+      } else if (_stallSince == 0) {
+        _stallSince = now;
+      } else if (now - _stallSince > 9000 && now - _openedAt > 9000 && !hostNearEnd) {
+        _stallSince = 0;
+        guestStatus = 'Catching back up…';
+        await _open(base, song);
         notifyListeners();
         return;
       }
@@ -776,6 +920,10 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     }
   }
 
+  /// The player reported a stream error since the song was opened (errors
+  /// in the first moments can belong to the song it replaced).
+  bool get _brokeSinceOpen => _streamFailedAt > _openedAt + 1500;
+
   Future<void> _cmd(bool play) async {
     _commanded = play;
     play ? await _player.player.play() : await _player.player.pause();
@@ -798,6 +946,8 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     _pendingStart = true;
     _openedAt = _now;
     _commanded = false;
+    _stallSince = 0;
+    _lastLocalPos = -1;
     await _player.playPartySong(s, play: false, from: 'Party · ${joinedHost ?? 'Host'}');
     if (song['art'] == true) unawaited(_fetchArt(base, hostId, s));
   }
@@ -861,25 +1011,33 @@ class PartyService extends ChangeNotifier implements PartyGuest {
         await res.close();
       } catch (_) {}
     } finally {
-      client.close();
+      // Force: when the player gives up on a stream (a seek, a new song),
+      // stop pulling the rest of the file from the host too.
+      client.close(force: true);
     }
   }
 
-  Future<Map<String, Object?>?> _getJson(String url, {int timeout = 8}) async {
+  Future<Map<String, Object?>?> _getJson(String url, {int timeout = 8}) async =>
+      (await _fetchJson(url, timeout: timeout)).json;
+
+  /// JSON from [url], with the HTTP status (0 when nothing answered).
+  Future<({Map<String, Object?>? json, int status})> _fetchJson(String url, {int timeout = 8}) async {
     final client = HttpClient()..connectionTimeout = Duration(seconds: timeout);
+    var status = 0;
     try {
-      final req = await client.getUrl(Uri.parse(url));
+      final req = await client.getUrl(Uri.parse(url)).timeout(Duration(seconds: timeout));
       req.headers.set('User-Agent', 'Starloom');
       final res = await req.close().timeout(Duration(seconds: timeout));
+      status = res.statusCode;
       if (res.statusCode != 200) {
-        await res.drain<void>();
-        return null;
+        await res.drain<void>().timeout(Duration(seconds: timeout));
+        return (json: null, status: status);
       }
       final body = await res.transform(utf8.decoder).join().timeout(Duration(seconds: timeout));
       final j = jsonDecode(body);
-      return j is Map ? j.cast<String, Object?>() : null;
+      return (json: j is Map ? j.cast<String, Object?>() : null, status: status);
     } catch (_) {
-      return null;
+      return (json: null, status: status);
     } finally {
       client.close(force: true);
     }
@@ -913,7 +1071,8 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     _life?.dispose();
     _links?.cancel();
     _timer?.cancel();
-    unawaited(endHost());
+    unawaited(_errSub?.cancel());
+    unawaited(endHost(quick: true));
     super.dispose();
   }
 }

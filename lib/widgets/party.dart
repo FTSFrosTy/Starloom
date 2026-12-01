@@ -238,11 +238,35 @@ class _PartySheetState extends State<_PartySheet> {
           icon: Icons.queue_music_rounded,
           onTap: () => showPartyRequests(context),
         ),
-        ClayButton(label: 'End party', icon: Icons.stop_circle_outlined, onTap: p.endHost),
+        ClayButton(label: 'End party', icon: Icons.stop_circle_outlined, onTap: () => _confirmEnd(p)),
       ]),
       const SizedBox(height: 10),
       const PartyHostRequests(),
     ];
+  }
+
+  /// Ending kicks everyone out, so ask first when people are listening.
+  Future<void> _confirmEnd(PartyService p) async {
+    final n = p.listenerNames.length;
+    if (n > 0) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          backgroundColor: Clay.plum,
+          title: Text('End the party?', style: Clay.title(20)),
+          content: Text(
+            n == 1 ? '1 person is listening. They\'ll be told the party ended.' : '$n people are listening. They\'ll be told the party ended.',
+            style: Clay.book(15),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Keep it going')),
+            TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('End party')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    await p.endHost();
   }
 
   Widget _linkRow(String url, {required bool ready}) => ClayBox(
