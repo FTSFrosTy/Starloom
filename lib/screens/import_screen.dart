@@ -93,9 +93,12 @@ class _ImportScreenState extends State<ImportScreen> {
       });
     }
     if (!mounted) return;
+    setState(() => _busy = 'Matching songs to your files…');
+    final report = await importSpotifyListInBackground(text, lib.songs, trackTitles: titles);
+    if (!mounted) return;
     setState(() {
       _busy = null;
-      _report = importSpotifyList(text, lib.songs, trackTitles: titles);
+      _report = report;
     });
   }
 
@@ -123,7 +126,8 @@ class _ImportScreenState extends State<ImportScreen> {
             'Two ways:\n'
             '• Phone or PC: in Spotify, playlist ⋯ › Share › Copy link, then tap "From a link" here.\n'
             '• PC (includes local files): open the playlist in Spotify, click a song, Ctrl+A then Ctrl+C, and paste it here.\n'
-            'Songs are matched to your files by title, artist, album and length. Importing a playlist with the same name updates it.',
+            'Songs are matched to your files by title, artist, album and length, even when names differ a bit ("Song - Remastered", "Artist - Song.mp3"). '
+            'Importing a playlist with the same name updates it. Songs not found can be fixed by hand on the playlist page, and slot in by themselves once you add them to your folders.',
             style: Clay.book(16, color: Clay.bone),
           ),
           const SizedBox(height: 14),

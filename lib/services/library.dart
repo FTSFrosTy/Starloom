@@ -1,21 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
-import 'package:audio_metadata_reader/audio_metadata_reader.dart' show readMetadata;
 import 'package:file_selector/file_selector.dart' as fs;
-import 'package:flutter/foundation.dart';
-import 'package:image/image.dart' as img;
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:starloom_folders/starloom_folders.dart';
 
 import '../models/models.dart';
+import 'scanner.dart';
 import 'storage.dart';
 
-const Set<String> kAudioExtensions = {
-  '.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus', '.mp4', '.alac', '.aiff', '.aif', '.wma',
-};
+export 'scanner.dart' show kAudioExtensions, guessFromFileName;
 
 enum SortMode { title, artist, added }
 
@@ -58,53 +56,78 @@ class Library extends ChangeNotifier {
     }
     final list = [
       for (final e in map.entries)
-        Album(e.key, e.value.first.album, e.value.first.artist, e.value..sort(_byTrack)),
+        Album(e.key, e.value.first.album, e.value.first.albumOwner, e.value..sort(_byTrack)),
     ];
-    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    list.sort((a, b) => sortKey(a.name).compareTo(sortKey(b.name)));
     return list;
   }
 
+  /// Album order: disc, then track, then title.
   static int _byTrack(Song a, Song b) {
-    final c = a.trackNo.compareTo(b.trackNo);
-    return c != 0 ? c : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    var c = a.discNo.compareTo(b.discNo);
+    if (c != 0) return c;
+    c = a.trackNo.compareTo(b.trackNo);
+    return c != 0 ? c : sortKey(a.title).compareTo(sortKey(b.title));
   }
 
+  /// Sorting ignores case, accents, leading "The " and punctuation, so
+  /// "'Till I Collapse" and "The Weeknd" land where you'd look for them.
+  static String sortKey(String s) {
+    final f = foldText(s);
+    return f.startsWith('the ') ? f.substring(4) : f;
+  }
+
+  /// Songs go under their main artist ("X feat. Y" is X's song), and
+  /// albums under their album artist.
   List<Artist> _buildArtists() {
     final map = <String, List<Song>>{};
+    final names = <String, String>{};
     for (final s in _songs) {
-      if (s.artist.isEmpty) continue;
-      map.putIfAbsent(s.artist.toLowerCase(), () => []).add(s);
+      final a = s.mainArtist;
+      if (a.isEmpty) continue;
+      final k = a.toLowerCase();
+      names.putIfAbsent(k, () => a);
+      map.putIfAbsent(k, () => []).add(s);
     }
     final albumsByArtist = <String, List<Album>>{};
     for (final a in albums) {
-      albumsByArtist.putIfAbsent(a.artist.toLowerCase(), () => []).add(a);
+      final k = a.artist.toLowerCase();
+      albumsByArtist.putIfAbsent(k, () => []).add(a);
+      names.putIfAbsent(k, () => a.artist);
     }
     final list = [
-      for (final e in map.entries)
+      for (final k in {...map.keys, ...albumsByArtist.keys})
         Artist(
-          e.value.first.artist,
-          e.value..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase())),
-          albumsByArtist[e.key] ?? const [],
+          names[k]!,
+          (map[k] ?? [for (final al in albumsByArtist[k]!) ...al.songs])..sort((a, b) => sortKey(a.title).compareTo(sortKey(b.title))),
+          albumsByArtist[k] ?? const [],
         ),
     ];
-    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    list.sort((a, b) => sortKey(a.name).compareTo(sortKey(b.name)));
     return list;
   }
 
-  Album? albumByKey(String key) => albums.where((a) => a.key == key).firstOrNull;
-  Artist? artistByName(String name) => artists.where((a) => a.name.toLowerCase() == name.toLowerCase()).firstOrNull;
+  Map<String, Album>? _albumIndex;
+  Map<String, Artist>? _artistIndex;
+
+  Album? albumByKey(String key) => (_albumIndex ??= {for (final a in albums) a.key: a})[key];
+
+  /// Finds an artist by name; "X feat. Y" finds X.
+  Artist? artistByName(String name) {
+    final idx = _artistIndex ??= {for (final a in artists) a.name.toLowerCase(): a};
+    return idx[name.toLowerCase()] ?? idx[primaryArtist(name).toLowerCase()];
+  }
 
   List<Song> sorted(SortMode mode) {
     return _sorted.putIfAbsent(mode, () {
       final list = List<Song>.of(_songs);
       switch (mode) {
         case SortMode.title:
-          list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+          final keys = {for (final s in list) s.id: sortKey(s.title)};
+          list.sort((a, b) => keys[a.id]!.compareTo(keys[b.id]!));
         case SortMode.artist:
-          list.sort((a, b) {
-            final c = a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
-            return c != 0 ? c : a.title.toLowerCase().compareTo(b.title.toLowerCase());
-          });
+          final keys = {for (final s in list) s.id: '${sortKey(s.mainArtist)}\u0001${s.album.toLowerCase()}\u0001${s.discNo.toString().padLeft(2, '0')}${s.trackNo.toString().padLeft(3, '0')}${sortKey(s.title)}'};
+          list.sort((a, b) => keys[a.id]!.compareTo(keys[b.id]!));
         case SortMode.added:
           list.sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
       }
@@ -153,7 +176,7 @@ class Library extends ChangeNotifier {
     _relinkPaths();
     await _saveSources();
     notifyListeners();
-    // Pick up new/changed files in the background.
+    // Pick up new/changed files in the background, then keep watching.
     rescan();
   }
 
@@ -176,6 +199,8 @@ class Library extends ChangeNotifier {
     _sorted.clear();
     _albums = null;
     _artists = null;
+    _albumIndex = null;
+    _artistIndex = null;
     version++;
   }
 
@@ -195,27 +220,52 @@ class Library extends ChangeNotifier {
         if (path == null) return null;
         src = LibrarySource(id: id, kind: SourceKind.picked, label: p.basename(path), path: path);
       }
-      if (sources.any((s) => s.path == src.path)) return 'That folder is already in your library.';
+      final clash = _overlap(src.path);
+      if (clash != null) return clash;
       sources.add(src);
       await _saveSources();
       notifyListeners();
       await rescan();
+      _startWatching();
       return null;
     } catch (e) {
       return 'Couldn\'t add that folder: $e';
     }
   }
 
+  /// Adding a folder that's already covered (or that covers one you have)
+  /// would list every song twice.
+  String? _overlap(String path) {
+    String norm(String x) {
+      final n = p.normalize(x);
+      return Platform.isWindows ? n.toLowerCase() : n;
+    }
+
+    final want = norm(path);
+    for (final s in sources) {
+      final have = norm(s.path);
+      if (have == want) return 'That folder is already in your library.';
+      if (p.isWithin(have, want)) return 'That folder is already inside "${s.label}", which is in your library.';
+      if (p.isWithin(want, have)) {
+        return 'That folder holds "${s.label}", which is already in your library. Remove "${s.label}" in Settings first, then add this one.';
+      }
+    }
+    return null;
+  }
+
   /// Save the song list (after cover art was found, for example).
   Future<void> saveSongs() async {
     _albums = null;
     _artists = null;
+    _albumIndex = null;
+    _artistIndex = null;
     version++;
     notifyListeners();
     await _storage.write('library.json', _songs.map((s) => s.toJson()).toList());
   }
 
   Future<void> removeSource(String id) async {
+    _watches.remove(id)?.cancel();
     sources.removeWhere((s) => s.id == id);
     _setSongs(_songs.where((s) => !s.id.startsWith('$id::')).toList());
     await _saveSources();
@@ -223,30 +273,115 @@ class Library extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> rescan() async {
-    if (scanning) return;
+  // -------------------------------------------------------------------
+  // Scanning
+  // -------------------------------------------------------------------
+
+  Future<void>? _scan;
+  bool _again = false;
+
+  /// Called after a scan with the songs that moved or were renamed
+  /// (old id -> new id), so playlists and likes can follow them.
+  void Function(Map<String, String> moved)? onSongsMoved;
+
+  /// Called after every finished scan (playlists re-check missing songs).
+  final List<VoidCallback> _afterScan = [];
+  void addScanListener(VoidCallback f) => _afterScan.add(f);
+
+  /// Reads new and changed files. Asking while a scan runs queues one more
+  /// pass after it (so a file that lands mid-scan isn't missed), and the
+  /// returned future finishes when the library is up to date.
+  Future<void> rescan() {
+    if (_scan != null) {
+      _again = true;
+      return _scan!;
+    }
+    return _scan = _scanLoop().whenComplete(() => _scan = null);
+  }
+
+  Future<void> _scanLoop() async {
+    do {
+      _again = false;
+      await _scanOnce();
+    } while (_again);
+    _startWatching();
+    for (final f in List.of(_afterScan)) {
+      try {
+        f();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _scanOnce() async {
     scanning = true;
     status = 'Digging through your folders…';
     notifyListeners();
+    final before = {for (final s in _songs) s.id: s};
+    final bySource = <String, List<Song>>{};
+    var failed = 0;
     try {
-      final result = <Song>[];
-      for (final src in sources) {
-        if (src.error != null) {
+      for (final src in List.of(sources)) {
+        final old = [for (final s in _songs) if (s.id.startsWith('${src.id}::')) s];
+        if (src.error != null && src.kind == SourceKind.picked && Platform.isIOS) {
           // Keep the old songs so playlists don't lose them; they just won't play.
-          result.addAll(_songs.where((s) => s.id.startsWith('${src.id}::')));
+          bySource[src.id] = old;
           continue;
         }
-        final cache = <String, Map<String, Object?>>{
-          for (final s in _songs.where((s) => s.id.startsWith('${src.id}::'))) s.id: s.toJson(),
-        };
-        status = 'Reading ${src.label}… (first scan also grabs cover art)';
-        notifyListeners();
-        final scanned = await _scanInBackground(src.path, src.id, cache, artDir);
-        result.addAll(scanned.map(Song.fromJson));
+        try {
+          final found = await _walkInBackground(src.path);
+          if (found == null) {
+            src.error = old.isEmpty
+                ? 'Can\'t open this folder. Is the drive plugged in?'
+                : 'Can\'t open this folder right now, so its ${old.length} songs are kept as they were. Is the drive plugged in?';
+            bySource[src.id] = old;
+            continue;
+          }
+          src.error = null;
+          final cache = {for (final s in old) s.id: s};
+          final kept = <Song>[];
+          final toRead = <FoundFile>[];
+          for (final f in found) {
+            final c = cache['${src.id}::${f.rel}'];
+            if (c != null && c.size == f.size && c.modifiedMs == f.modifiedMs && c.schema == kSongSchema) {
+              c.path = f.path;
+              kept.add(c);
+            } else {
+              toRead.add(f);
+            }
+          }
+          final oldArt = {for (final s in old) if (s.artKey != null) s.id: s.artKey!};
+          final read = <Song>[];
+          const chunk = 150;
+          for (var i = 0; i < toRead.length; i += chunk) {
+            status = toRead.length > 20
+                ? 'Reading ${src.label}… ${i + 1}–${min(i + chunk, toRead.length)} of ${toRead.length} new songs'
+                : 'Reading ${src.label}…';
+            notifyListeners();
+            final part = toRead.sublist(i, min(i + chunk, toRead.length));
+            final maps = await _readInBackground(part, src.id, artDir, oldArt);
+            read.addAll(maps.map(Song.fromJson));
+            // First scan of a big folder: show songs as they come in.
+            if (toRead.length > chunk) {
+              final readIds = {for (final s in read) s.id};
+              final keptIds = {for (final s in kept) s.id};
+              final stillOld = [for (final s in old) if (!readIds.contains(s.id) && !keptIds.contains(s.id)) s];
+              bySource[src.id] = [...kept, ...read, ...stillOld];
+              _publish(bySource);
+            }
+          }
+          bySource[src.id] = [...kept, ...read];
+        } catch (e) {
+          failed++;
+          bySource[src.id] = old;
+          src.error = 'Couldn\'t read this folder: $e';
+        }
       }
-      _setSongs(result);
+      final result = [for (final src in sources) ...?bySource[src.id]];
+      _publish(bySource, result: result);
       await _storage.write('library.json', result.map((s) => s.toJson()).toList());
-      status = null;
+      await _saveSources();
+      _followMoves(before);
+      status = failed > 0 ? 'Some folders couldn\'t be read. See Settings › Music folders.' : null;
     } catch (e) {
       status = 'Scan failed: $e';
     } finally {
@@ -255,149 +390,107 @@ class Library extends ChangeNotifier {
     }
   }
 
+  void _publish(Map<String, List<Song>> bySource, {List<Song>? result}) {
+    _setSongs(result ?? [for (final src in sources) ...?bySource[src.id]]);
+    notifyListeners();
+  }
+
+  /// A song that vanished from one spot and showed up in another with the
+  /// same size, tags and length was moved or renamed: tell playlists/likes.
+  void _followMoves(Map<String, Song> before) {
+    final gone = <String, List<Song>>{};
+    for (final s in before.values) {
+      if (!_byId.containsKey(s.id)) gone.putIfAbsent(_fingerprint(s), () => []).add(s);
+    }
+    if (gone.isEmpty) return;
+    final moved = <String, String>{};
+    for (final s in _songs) {
+      if (before.containsKey(s.id)) continue;
+      final list = gone[_fingerprint(s)];
+      if (list == null || list.isEmpty) continue;
+      moved[list.removeAt(0).id] = s.id;
+    }
+    if (moved.isNotEmpty) onSongsMoved?.call(moved);
+  }
+
+  static String _fingerprint(Song s) => '${s.size}|${s.title.toLowerCase()}|${s.artist.toLowerCase()}|${s.durationMs ~/ 1000}';
+
+  /// The player found the real length of a song whose tags didn't say.
+  void noteDuration(String id, int ms) {
+    final s = _byId[id];
+    if (s == null || ms <= 0 || (s.durationMs - ms).abs() < 1500) return;
+    s.durationMs = ms;
+    _durationsDirty = true;
+    _durationSave?.cancel();
+    _durationSave = Timer(const Duration(seconds: 10), () {
+      if (!_durationsDirty) return;
+      _durationsDirty = false;
+      _storage.write('library.json', _songs.map((s) => s.toJson()).toList());
+    });
+  }
+
+  bool _durationsDirty = false;
+  Timer? _durationSave;
+
+  // -------------------------------------------------------------------
+  // Watching folders for changes
+  // -------------------------------------------------------------------
+
+  final Map<String, StreamSubscription<FileSystemEvent>> _watches = {};
+  Timer? _watchDebounce;
+  AppLifecycleListener? _life;
+  DateTime _lastResumeScan = DateTime.now();
+
+  /// PC: notice songs being added, renamed or deleted in your folders and
+  /// update by itself. iPhone (no folder watching there): look again each
+  /// time the app comes back to the front.
+  void _startWatching() {
+    _life ??= AppLifecycleListener(onResume: () {
+      final now = DateTime.now();
+      if (now.difference(_lastResumeScan) < const Duration(seconds: 20)) return;
+      _lastResumeScan = now;
+      rescan();
+    });
+    if (Platform.isIOS || Platform.isAndroid) return;
+    final want = {for (final s in sources) if (s.error == null) s.id: s.path};
+    for (final id in _watches.keys.toList()) {
+      if (!want.containsKey(id)) _watches.remove(id)?.cancel();
+    }
+    for (final e in want.entries) {
+      if (_watches.containsKey(e.key)) continue;
+      try {
+        _watches[e.key] = Directory(e.value).watch(recursive: true).listen(_onFsEvent, onError: (_) {
+          // Too many changes at once, or the drive went away: look again.
+          _watches.remove(e.key)?.cancel();
+          _watchDebounce?.cancel();
+          _watchDebounce = Timer(const Duration(seconds: 3), rescan);
+        });
+      } catch (_) {
+        // Some drives (network shares) can't be watched; Rescan still works.
+      }
+    }
+  }
+
+  void _onFsEvent(FileSystemEvent e) {
+    final ext = p.extension(e.path).toLowerCase();
+    // Audio files, or folders (no extension) being moved/deleted.
+    final relevant = kAudioExtensions.contains(ext) || (ext.isEmpty && !p.basename(e.path).startsWith('.')) || e is FileSystemMoveEvent;
+    if (!relevant) return;
+    // Wait for things to settle (a big copy sends many events).
+    _watchDebounce?.cancel();
+    _watchDebounce = Timer(const Duration(seconds: 3), rescan);
+  }
+
   static String _newId() {
     final r = Random();
     return List.generate(8, (_) => r.nextInt(36).toRadixString(36)).join();
   }
 }
 
-/// Tag reading is synchronous file IO, so it runs off the UI thread. This is a
-/// top-level function so the isolate closure captures only these arguments.
-Future<List<Map<String, Object?>>> _scanInBackground(
-        String root, String sourceId, Map<String, Map<String, Object?>> cache, String artDir) =>
-    Isolate.run(() => scanFolder(root, sourceId, cache, artDir));
+/// File IO runs off the UI thread. These are top level so each isolate
+/// copies only its arguments, never the Library and its listeners.
+Future<List<FoundFile>?> _walkInBackground(String root) => Isolate.run(() => walkFolder(root));
 
-/// Runs in a background isolate. Lists [root] recursively and reads tags for
-/// new or changed files; unchanged files reuse [cache] (keyed by song id).
-List<Map<String, Object?>> scanFolder(String root, String sourceId, Map<String, Map<String, Object?>> cache, String artDir) {
-  final out = <Map<String, Object?>>[];
-  final artTried = <String, bool>{}; // art key -> thumbnail exists
-  final dir = Directory(root);
-  if (!dir.existsSync()) return out;
-
-  Iterable<FileSystemEntity> entries;
-  try {
-    entries = dir.listSync(recursive: true, followLinks: false);
-  } catch (_) {
-    return out;
-  }
-
-  for (final e in entries) {
-    if (e is! File) continue;
-    final name = p.basename(e.path);
-    if (name.startsWith('.')) continue;
-    final ext = p.extension(name).toLowerCase();
-    if (!kAudioExtensions.contains(ext)) continue;
-
-    final rel = p.split(p.relative(e.path, from: root)).join('/');
-    final id = '$sourceId::$rel';
-    FileStat st;
-    try {
-      st = e.statSync();
-    } catch (_) {
-      continue;
-    }
-    final mtime = st.modified.millisecondsSinceEpoch;
-
-    final cached = cache[id];
-    if (cached != null && cached['size'] == st.size && cached['modifiedMs'] == mtime && cached['v'] == kSongSchema) {
-      out.add({...cached, 'path': e.path});
-      continue;
-    }
-
-    final stem = p.basenameWithoutExtension(name);
-    String title = stem;
-    String artist = '';
-    String? guessedArtist;
-    String album = '';
-    int durationMs = 0;
-    int trackNo = 0;
-    String? artKey;
-    bool hasTags = false;
-    try {
-      final m = readMetadata(e, getImage: true);
-      final t = m.title?.trim();
-      if (t != null && t.isNotEmpty) {
-        title = t;
-        hasTags = true;
-      }
-      artist = m.artist?.trim() ?? '';
-      album = m.album?.trim() ?? '';
-      durationMs = m.duration?.inMilliseconds ?? 0;
-      trackNo = m.trackNumber ?? 0;
-      if (!hasTags) {
-        final g = guessFromFileName(stem);
-        title = g.$1;
-        guessedArtist = g.$2;
-      }
-      if (m.pictures.isNotEmpty) {
-        // One thumbnail per album (or per song when there's no album tag).
-        final key = _fnv(album.isNotEmpty ? 'a|${album.toLowerCase()}|${artist.toLowerCase()}' : 's|$id');
-        final ok = artTried[key] ??= _writeThumb(m.pictures.first.bytes, p.join(artDir, '$key.jpg'));
-        if (ok) artKey = key;
-      }
-    } catch (_) {
-      // Unreadable tags: make the best of the file name.
-      final g = guessFromFileName(stem);
-      title = g.$1;
-      guessedArtist = g.$2;
-    }
-    if (artist.isEmpty && guessedArtist != null) artist = guessedArtist;
-    out.add({
-      'id': id,
-      'path': e.path,
-      'title': title,
-      'artist': artist,
-      'album': album,
-      'durationMs': durationMs,
-      'size': st.size,
-      'modifiedMs': mtime,
-      'hasTags': hasTags,
-      'trackNo': trackNo,
-      'artKey': artKey,
-      'stem': stem,
-      'v': kSongSchema,
-    });
-  }
-  return out;
-}
-
-/// "Juice_WRLD_-_Back_Home (2)" -> ("Back Home", "Juice WRLD").
-/// Returns (title, artist or null).
-(String, String?) guessFromFileName(String stem) {
-  var s = stem.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-  s = s.replaceAll(RegExp(r'\s*\(\d+\)$'), '');
-  s = s.replaceAll(RegExp(r'\s*[\(\[](official|lyric|audio|video|visuali[sz]er|hq|hd|explicit)[^\)\]]*[\)\]]', caseSensitive: false), '');
-  final dash = s.indexOf(' - ');
-  if (dash > 0 && dash < s.length - 3) {
-    return (s.substring(dash + 3).trim(), s.substring(0, dash).trim());
-  }
-  return (s.isEmpty ? stem : s, null);
-}
-
-/// Shrinks embedded cover art to a 200 px JPEG. Returns false if it can't.
-bool _writeThumb(Uint8List bytes, String path) {
-  final f = File(path);
-  if (f.existsSync()) return true;
-  try {
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) return false;
-    final small = decoded.width > decoded.height
-        ? img.copyResize(decoded, height: 200, interpolation: img.Interpolation.average)
-        : img.copyResize(decoded, width: 200, interpolation: img.Interpolation.average);
-    f.writeAsBytesSync(img.encodeJpg(small, quality: 82));
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-/// Stable 64-bit FNV-1a hash as hex (String.hashCode isn't stable across runs).
-String _fnv(String s) {
-  var h = 0xcbf29ce484222325;
-  for (final c in s.codeUnits) {
-    h ^= c;
-    h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
-  }
-  return h.toUnsigned(64).toRadixString(16);
-}
+Future<List<Map<String, Object?>>> _readInBackground(
+        List<FoundFile> files, String sourceId, String artDir, Map<String, String> oldArt) =>
+    Isolate.run(() => readSongs(files, sourceId, artDir, oldArt));

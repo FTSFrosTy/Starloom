@@ -8,6 +8,7 @@ import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 import '../models/models.dart' show Song;
 import 'beat.dart';
 import 'library.dart';
+import 'queue_plan.dart';
 
 /// Wraps the mpv player: queue, transport, shuffle/repeat, lock screen.
 /// Position is NOT pushed through notifyListeners (it changes many times a
@@ -112,6 +113,10 @@ class PlayerService extends ChangeNotifier {
     }));
     _subs.add(player.stream.duration.listen((v) {
       duration = v;
+      // Tags without a length (or a wrong one): remember the real one, so
+      // the library and imports can use it.
+      final s = current;
+      if (s != null && v > Duration.zero && !s.path.startsWith('http')) _library.noteDuration(s.id, v.inMilliseconds);
       notifyListeners();
     }));
     _subs.add(player.stream.coverArt.listen((v) {
@@ -173,19 +178,19 @@ class PlayerService extends ChangeNotifier {
     }
     final newIndex = pl.index;
     final before = currentId.value;
+    final oldIds = [for (final s in queue) s.id];
     final oldIndex = index;
     queue = songs;
-    if (newIndex != oldIndex) {
-      // Moving forward one step uses up a hand-queued song; jumping
-      // anywhere else leaves the hand-queued block behind.
-      if (newIndex == oldIndex + 1 && queuedAhead > 0) {
-        queuedAhead--;
-      } else if (newIndex != oldIndex + 1) {
-        queuedAhead = 0;
-      }
-    }
     index = newIndex;
-    queuedAhead = queuedAhead.clamp(0, (songs.length - newIndex - 1).clamp(0, 1 << 20));
+    queuedAhead = queuedAfterChange(
+      beforeId: before,
+      nowId: current?.id,
+      oldIndex: oldIndex,
+      newIndex: newIndex,
+      oldIds: oldIds,
+      queuedAhead: queuedAhead,
+      newLength: songs.length,
+    );
     final now = current?.id;
     if (now != null && now != before) {
       if (sleepAfterSong && before != null) {
@@ -240,16 +245,10 @@ class PlayerService extends ChangeNotifier {
     }
     _context = List.of(songs);
     final at = shuffled ? Random().nextInt(songs.length) : start.clamp(0, songs.length - 1);
-    final list = shuffle ? _shuffledFrom(songs, at) : songs;
+    final list = shuffle ? shuffledFrom(songs, at) : songs;
     queuedAhead = 0;
     await player.openAll(list.map(_media).toList(), index: shuffle ? 0 : at, play: true);
     notifyListeners();
-  }
-
-  /// [songs] with the one at [at] first and the rest in random order.
-  static List<Song> _shuffledFrom(List<Song> songs, int at) {
-    final rest = [for (var i = 0; i < songs.length; i++) if (i != at) songs[i]]..shuffle(Random());
-    return [songs[at], ...rest];
   }
 
   /// Puts back the last session's queue, paused at the same spot.
@@ -302,8 +301,15 @@ class PlayerService extends ChangeNotifier {
   /// Like most players: restart the song if we're past 3 s, else go back.
   Future<void> previous() async {
     if (inParty) return _hostDecides();
-    if (position > const Duration(seconds: 3) || index <= 0) {
+    if (position > const Duration(seconds: 3)) {
       await seek(Duration.zero);
+    } else if (index <= 0) {
+      // Repeat all: from the first song, go round to the last.
+      if (loop == Loop.playlist && queue.length > 1) {
+        await player.jump(queue.length - 1);
+      } else {
+        await seek(Duration.zero);
+      }
     } else {
       await player.previous();
     }
@@ -328,21 +334,9 @@ class PlayerService extends ChangeNotifier {
     shuffle = !shuffle;
     notifyListeners();
     onModesChanged?.call(shuffle, loop);
-    final cur = current;
-    if (cur == null || queue.isEmpty) return;
-    // Songs you queued by hand stay next either way.
-    final end = (index + 1 + queuedAhead).clamp(index + 1, queue.length);
-    final queued = queue.sublist(index + 1, end);
-    final context = _context.isEmpty ? List.of(queue) : _context;
-    final pos = context.indexWhere((s) => s.id == cur.id);
-    final others = [for (var i = 0; i < context.length; i++) if (i != pos) context[i]];
-    if (shuffle) {
-      await _rebuildAround(const [], [...queued, ...(others..shuffle(Random()))], queued: queued.length);
-    } else {
-      final before = pos < 0 ? const <Song>[] : context.sublist(0, pos);
-      final after = pos < 0 ? context : context.sublist(pos + 1);
-      await _rebuildAround(before, [...queued, ...after], queued: queued.length);
-    }
+    if (current == null || queue.isEmpty) return;
+    final plan = planShuffle(queue: queue, index: index, queuedAhead: queuedAhead, context: _context, shuffle: shuffle);
+    await _rebuildAround(plan.before, plan.after, queued: plan.queued);
   }
 
   Future<void> cycleLoop() async {
@@ -399,8 +393,10 @@ class PlayerService extends ChangeNotifier {
   /// Queue editing. Indexes are positions in [queue], which matches mpv's
   /// playlist as long as every entry is a library song.
   Future<void> moveInQueue(int from, int to) async {
-    if (from == to) return;
-    await player.move(from, to);
+    if (from == to || from == to - 1) return; // dropped where it was
+    queuedAhead = queuedAfterMove(length: queue.length, index: index, queuedAhead: queuedAhead, from: from, to: to);
+    await player.move(from, to.clamp(0, queue.length));
+    notifyListeners();
   }
 
   Future<void> removeFromQueue(int i) {

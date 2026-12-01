@@ -145,6 +145,29 @@ class UserData extends ChangeNotifier {
     _changed();
   }
 
+  /// Songs that were moved or renamed on disk (old id -> new id): keep
+  /// their likes and play counts.
+  void remapIds(Map<String, String> moved) {
+    var changed = false;
+    for (final e in moved.entries) {
+      final n = plays.remove(e.key);
+      if (n != null) {
+        plays[e.value] = (plays[e.value] ?? 0) + n;
+        changed = true;
+      }
+      final r = recent.indexOf(e.key);
+      if (r >= 0) {
+        recent[r] = e.value;
+        changed = true;
+      }
+    }
+    if (moved.keys.any(likeEvents.containsKey)) {
+      renameLikes(moved); // saves too
+    } else if (changed) {
+      _changed();
+    }
+  }
+
   void recordPlay(String id) {
     plays[id] = (plays[id] ?? 0) + 1;
     recent.remove(id);

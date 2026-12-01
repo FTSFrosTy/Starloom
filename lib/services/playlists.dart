@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
+import 'matcher.dart';
 import 'storage.dart';
+
+export 'matcher.dart' show normalizeTitle, SongMatcher, Suggestion, Wanted;
 
 class PlaylistStore extends ChangeNotifier {
   PlaylistStore(this._storage);
@@ -150,6 +154,92 @@ class PlaylistStore extends ChangeNotifier {
     await _save(pl);
   }
 
+  /// Songs that were moved or renamed on disk (old id -> new id): keep
+  /// them in every playlist.
+  Future<void> remapIds(Map<String, String> moved) async {
+    var changed = false;
+    for (final pl in playlists) {
+      for (var i = 0; i < pl.songIds.length; i++) {
+        final to = moved[pl.songIds[i]];
+        if (to != null) {
+          pl.songIds[i] = to;
+          changed = true;
+        }
+      }
+    }
+    if (changed) await _save();
+  }
+
+  // -------------------------------------------------------------------
+  // Songs an import couldn't find
+  // -------------------------------------------------------------------
+
+  /// "Fix": [songId] is the file for [entry]. It goes into the playlist
+  /// where the import had it, and leaves the not-found list.
+  Future<void> resolveMissing(Playlist pl, MissingEntry entry, String songId) async {
+    final i = pl.missing.indexOf(entry);
+    if (i < 0) return;
+    _placeFound(pl, i, songId);
+    await _save(pl);
+  }
+
+  /// Drop an entry from the not-found list (you don't want it).
+  Future<void> dismissMissing(Playlist pl, MissingEntry entry) async {
+    pl.missing.remove(entry);
+    await _save(pl);
+  }
+
+  void _placeFound(Playlist pl, int missingIndex, String songId) {
+    final entry = pl.missing.removeAt(missingIndex);
+    if (pl.songIds.contains(songId)) return; // already in it: just clear the entry
+    final at = entry.at < 0 ? pl.songIds.length : entry.at.clamp(0, pl.songIds.length);
+    pl.songIds.insert(at, songId);
+    // Entries that came later in the import shift down one place.
+    for (var k = 0; k < pl.missing.length; k++) {
+      final m = pl.missing[k];
+      if (m.at >= at && m.at >= 0) pl.missing[k] = m.withAt(m.at + 1);
+    }
+  }
+
+  /// After a scan: songs that were missing from imported playlists and are
+  /// now in your folders slot themselves back in. Only sure matches; the
+  /// rest wait for "Fix". Spotify-only songs only know their title, which
+  /// is too thin to match on by itself, so they're left alone.
+  /// Returns how many were found.
+  Future<int> healMissing(List<Song> library) async {
+    final jobs = <(String, int, Wanted)>[];
+    final entries = <(String, int), MissingEntry>{};
+    for (final pl in playlists) {
+      for (var i = 0; i < pl.missing.length; i++) {
+        final m = pl.missing[i];
+        if (m.streaming || m.title.trim().isEmpty) continue;
+        jobs.add((pl.id, i, Wanted.of(m)));
+        entries[(pl.id, i)] = m;
+      }
+    }
+    if (jobs.isEmpty || library.isEmpty) return 0;
+    final songs = [for (final s in library) if (!s.path.startsWith('http')) s];
+    final hits = await _matchInBackground(jobs, songs);
+    if (hits.isEmpty) return 0;
+    // Back to front, so earlier indexes stay valid.
+    hits.sort((a, b) => a.$1 == b.$1 ? b.$2.compareTo(a.$2) : a.$1.compareTo(b.$1));
+    final changed = <Playlist>{};
+    var found = 0;
+    for (final (id, i, songId) in hits) {
+      final pl = byId(id);
+      // Skip if the playlist changed while we were looking.
+      if (pl == null || i >= pl.missing.length || !identical(pl.missing[i], entries[(id, i)])) continue;
+      _placeFound(pl, i, songId);
+      changed.add(pl);
+      found++;
+    }
+    for (final pl in changed) {
+      pl.touch();
+    }
+    if (changed.isNotEmpty) await _save();
+    return found;
+  }
+
   Future<void> move(Playlist pl, int from, int to) async {
     final id = pl.songIds.removeAt(from);
     pl.songIds.insert(to > from ? to - 1 : to, id);
@@ -190,13 +280,6 @@ String _decode(String s) {
   }
 }
 
-/// Lowercase, underscores to spaces, punctuation dropped, spaces collapsed.
-String normalizeTitle(String s) {
-  final lower = s.toLowerCase().replaceAll('_', ' ');
-  final cleaned = lower.replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ');
-  return cleaned.trim().replaceAll(RegExp(r'\s+'), ' ');
-}
-
 _LocalEntry? _parseLocal(String line) {
   const marker = '/local/';
   final i = line.indexOf(marker);
@@ -210,16 +293,34 @@ _LocalEntry? _parseLocal(String line) {
   return _LocalEntry(_decode(parts[0]), _decode(parts[1]), _decode(title), seconds);
 }
 
+/// Top level, so the isolate copies only these arguments (a closure inside
+/// a method could drag the whole store along).
+Future<List<(String, int, String)>> _matchInBackground(List<(String, int, Wanted)> jobs, List<Song> songs) =>
+    Isolate.run(() {
+      final matcher = SongMatcher(songs);
+      return [
+        for (final (pl, i, w) in jobs)
+          if (matcher.match(w) case final song?) (pl, i, song.id),
+      ];
+    });
+
+/// open.spotify.com/track/ID, also with a language part (/intl-de/track/ID).
+final _trackLink = RegExp(r'open\.spotify\.com/(?:intl-[A-Za-z-]+/)?track/([A-Za-z0-9]+)');
+
+/// [importSpotifyList] in a background isolate (fuzzy matching a big list
+/// against a big library takes a moment).
+Future<ImportReport> importSpotifyListInBackground(String text, List<Song> library, {Map<String, String> trackTitles = const {}}) {
+  final songs = [for (final s in library) if (!s.path.startsWith('http')) s];
+  return Isolate.run(() => importSpotifyList(text, songs, trackTitles: trackTitles));
+}
+
 /// Matches each line of a pasted Spotify playlist (Ctrl+A, Ctrl+C in Spotify
 /// desktop) to songs in the library by title, artist, album and length.
+/// Titles are compared loosely ("Song - Remastered 2011" finds "Song",
+/// "Juice_WRLD_-_Lucid_Dreams.mp3" finds "Lucid Dreams") but a remix, live
+/// or sped-up version doesn't stand in for the original.
 ImportReport importSpotifyList(String text, List<Song> library, {Map<String, String> trackTitles = const {}}) {
-  final byTitle = <String, List<Song>>{};
-  for (final s in library) {
-    byTitle.putIfAbsent(normalizeTitle(s.title), () => []).add(s);
-    // Untagged files: Spotify uses the raw file name as the title.
-    final st = normalizeTitle(s.stem);
-    if (st != normalizeTitle(s.title)) byTitle.putIfAbsent(st, () => []).add(s);
-  }
+  final matcher = SongMatcher(library);
 
   final matched = <String>[];
   final seen = <String>{};
@@ -239,14 +340,15 @@ ImportReport importSpotifyList(String text, List<Song> library, {Map<String, Str
   for (final raw in text.split(RegExp(r'\r?\n'))) {
     final line = raw.trim();
     if (line.isEmpty) continue;
-    if (line.contains('open.spotify.com/track/')) {
-      final id = line.split('/track/').last.split('?').first.trim();
+    final track = _trackLink.firstMatch(line);
+    if (track != null) {
+      final id = track.group(1)!;
       final title = trackTitles[id];
-      final song = title == null ? null : _bestMatch(_LocalEntry('', '', title, 0), byTitle);
+      final song = title == null ? null : matcher.match(Wanted(title));
       if (song != null) {
         add(song);
       } else {
-        streaming.add(MissingEntry(title: title ?? 'Spotify track $id', artist: '', album: '', seconds: 0, streaming: true));
+        streaming.add(MissingEntry(title: title ?? 'Spotify track $id', artist: '', album: '', seconds: 0, streaming: true, at: matched.length));
       }
       continue;
     }
@@ -255,53 +357,19 @@ ImportReport importSpotifyList(String text, List<Song> library, {Map<String, Str
       skipped++;
       continue;
     }
-    final song = _bestMatch(e, byTitle);
+    final song = matcher.match(Wanted(e.title, artist: e.artist, album: e.album, seconds: e.seconds));
     if (song != null) {
       add(song);
     } else {
-      missing.add(MissingEntry(title: e.title, artist: e.artist, album: e.album, seconds: e.seconds, streaming: false));
+      missing.add(MissingEntry(title: e.title, artist: e.artist, album: e.album, seconds: e.seconds, streaming: false, at: matched.length));
     }
   }
   return ImportReport(matched: matched, missing: missing, streaming: streaming, skippedLines: skipped, duplicates: duplicates);
 }
 
-Song? _bestMatch(_LocalEntry e, Map<String, List<Song>> byTitle) {
-  final key = normalizeTitle(e.title);
-  if (key.isEmpty) return null;
-  final candidates = byTitle[key];
-  if (candidates == null || candidates.isEmpty) return null;
-
-  Song? best;
-  var bestScore = -1 << 30;
-  for (final s in candidates) {
-    var score = 0;
-    final secs = (s.durationMs / 1000).round();
-    final diff = (secs - e.seconds).abs();
-    if (e.seconds > 0 && s.durationMs > 0) {
-      if (diff <= 2) {
-        score += 10;
-      } else if (diff > 10) {
-        score -= 20; // probably a different version of the song
-      }
-      score -= diff;
-    }
-    if (e.artist.isNotEmpty && normalizeTitle(e.artist) == normalizeTitle(s.artist)) score += 5;
-    if (e.album.isNotEmpty && normalizeTitle(e.album) == normalizeTitle(s.album)) score += 3;
-    if (e.artist.isEmpty && e.album.isEmpty && !s.hasTags) score += 2;
-    if (normalizeTitle(s.stem) == key && !s.hasTags) score += 2;
-    if (score > bestScore) {
-      bestScore = score;
-      best = s;
-    }
-  }
-  // Same title but clearly a different length: treat as missing.
-  if (bestScore <= -20) return null;
-  return best;
-}
-
 /// Spotify track ids in a pasted list.
 List<String> spotifyTrackIds(String text) =>
-    RegExp(r'open\.spotify\.com/track/([A-Za-z0-9]+)').allMatches(text).map((m) => m.group(1)!).toSet().toList();
+    _trackLink.allMatches(text).map((m) => m.group(1)!).toSet().toList();
 
 /// Looks up the titles of Spotify tracks (public oEmbed, no login), so
 /// pasted Spotify songs can be matched to files you have.

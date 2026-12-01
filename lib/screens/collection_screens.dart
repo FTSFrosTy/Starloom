@@ -5,6 +5,7 @@ import '../services/app_scope.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/cover.dart';
+import '../widgets/fix_missing.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/nav.dart';
 import '../widgets/song_tile.dart';
@@ -61,7 +62,7 @@ class _CollectionViewState extends State<CollectionView> {
     final footer = widget.footer, extraHeader = widget.extraHeader, emptyText = widget.emptyText;
     // Search inside this playlist / album: rows keep their real position,
     // so playing a found song still plays the whole list from there.
-    final words = _query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final words = searchWords(_query);
     final shown = words.isEmpty
         ? List<int>.generate(songs.length, (i) => i)
         : [for (var i = 0; i < songs.length; i++) if (words.every(songs[i].searchKey.contains)) i];
@@ -438,11 +439,35 @@ class _PlaylistScreenState extends State<PlaylistScreen> with _RecordsVisit<Play
                         style: Clay.book(16),
                       ),
                       children: [
-                        for (final m in missing)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                          child: Row(children: [
+                            Expanded(
+                              child: Text(
+                                'Tap one to pick its file. Songs you add to your folders later slot in by themselves.',
+                                style: TextStyle(color: Clay.ash, fontSize: 12.5),
+                              ),
+                            ),
+                            TextButton.icon(
+                              icon: Icon(Icons.manage_search_rounded, color: Clay.candle, size: 18),
+                              label: Text('Look again', style: TextStyle(color: Clay.candle)),
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.maybeOf(context);
+                                final n = await scope.playlists.healMissing(scope.library.songs);
+                                messenger?.showSnackBar(SnackBar(
+                                  content: Text(n == 0 ? 'No new matches. Tap a song to pick its file by hand.' : 'Found $n more ${n == 1 ? 'song' : 'songs'}'),
+                                ));
+                              },
+                            ),
+                          ]),
+                        ),
+                        for (final m in pl.missing)
                           ListTile(
                             dense: true,
-                            leading: Icon(Icons.help_outline, color: Clay.rose, size: 20),
+                            onTap: () => showFixMissing(context, pl, m),
+                            leading: Icon(m.streaming ? Icons.cloud_outlined : Icons.help_outline, color: m.streaming ? Clay.ghost : Clay.rose, size: 20),
                             title: Text(m.label, style: TextStyle(color: Clay.bone)),
+                            subtitle: Text(m.streaming ? 'Spotify-only song · tap to pick a file' : 'Tap to fix', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
                             trailing: m.seconds > 0 ? Text(formatDuration(Duration(seconds: m.seconds)), style: TextStyle(color: Clay.ash)) : null,
                           ),
                       ],
@@ -518,7 +543,7 @@ Future<void> showSongPicker(BuildContext context, Playlist pl) {
     builder: (sheet) => StatefulBuilder(
       builder: (context, setState) {
         final all = scope.library.sorted(scope.prefs.sort);
-        final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+        final words = searchWords(query);
         final songs = words.isEmpty ? all : all.where((s) => words.every(s.searchKey.contains)).toList();
         return SizedBox(
           height: MediaQuery.sizeOf(sheet).height * 0.85,

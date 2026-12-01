@@ -81,8 +81,20 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (lib.status != null && !lib.scanning)
-                  Padding(padding: const EdgeInsets.only(top: 8), child: Text(lib.status!, style: TextStyle(color: Clay.rose))),
+                if (lib.status != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(lib.status!, style: TextStyle(color: lib.scanning ? Clay.ash : Clay.rose)),
+                  ),
+                if (!Platform.isIOS)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Songs you add, rename or delete in these folders show up by themselves. Covers come from the files, '
+                      'a cover.jpg or folder.jpg next to them, or are looked up online.',
+                      style: TextStyle(color: Clay.ash, fontSize: 12.5),
+                    ),
+                  ),
                 if (Platform.isIOS)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),

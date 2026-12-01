@@ -108,6 +108,13 @@ Future<void> _start() async {
   player.onModesChanged = (shuffle, loop) => prefs.rememberModes(shuffle, loop.name);
   prefs.attachPanels();
   player.onSongStarted = user.recordPlay;
+  // Moved or renamed files keep their playlists and likes; songs an import
+  // couldn't find slot in once they turn up in your folders.
+  library.onSongsMoved = (moved) {
+    playlists.remapIds(moved);
+    user.remapIds(moved);
+  };
+  library.addScanListener(() => playlists.healMissing(library.songs));
   Beat.instance.attach(player.player);
   final sync = SyncService(storage, library, playlists, user, player);
   final connect = ConnectService(storage, library, player, sync);

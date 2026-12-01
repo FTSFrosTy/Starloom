@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../services/app_scope.dart';
+import '../models/models.dart' show searchText, searchWords;
 import '../services/library.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
@@ -33,7 +34,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
-  List<String> get _words => _query.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  List<String> get _words => searchWords(_query);
 
   @override
   Widget build(BuildContext context) {
@@ -134,7 +135,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _albums(Library lib, List<String> words) {
     final albums = words.isEmpty
         ? lib.albums
-        : lib.albums.where((a) => words.every('${a.name} ${a.artist}'.toLowerCase().contains)).toList();
+        : lib.albums.where((a) => words.every(searchText('${a.name} ${a.artist}').contains)).toList();
     if (albums.isEmpty) return _noMatch();
     return LayoutBuilder(builder: (context, c) {
       final cols = (c.maxWidth / 170).floor().clamp(2, 8);
@@ -149,7 +150,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _artists(Library lib, List<String> words) {
-    final artists = words.isEmpty ? lib.artists : lib.artists.where((a) => words.every(a.name.toLowerCase().contains)).toList();
+    final artists = words.isEmpty ? lib.artists : lib.artists.where((a) => words.every(searchText(a.name).contains)).toList();
     if (artists.isEmpty) return _noMatch();
     return ListView.builder(
       itemExtent: 70,

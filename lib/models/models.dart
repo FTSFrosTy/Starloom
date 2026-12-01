@@ -2,7 +2,7 @@
 library;
 
 /// Bump when the scan reads new fields, so old cache entries get re-read.
-const int kSongSchema = 3;
+const int kSongSchema = 4;
 
 class Song {
   Song({
@@ -18,8 +18,13 @@ class Song {
     this.trackNo = 0,
     this.artKey,
     String? stem,
+    this.albumArtist = '',
+    this.discNo = 0,
+    this.year = 0,
+    this.genre = '',
+    this.schema = kSongSchema,
   })  : stem = stem ?? title,
-        searchKey = '$title $artist $album ${stem ?? ''}'.toLowerCase();
+        searchKey = searchText('$title $artist $album $albumArtist ${stem ?? ''}');
 
   /// Stable id: `sourceId::path/relative/to/the/source/folder`.
   /// Survives the app's container path changing between installs.
@@ -28,7 +33,8 @@ class Song {
   final String title;
   final String artist;
   final String album;
-  final int durationMs;
+  /// Length in ms. 0 when the tags didn't say; filled in once it plays.
+  int durationMs;
   final int size;
   final int modifiedMs;
 
@@ -46,8 +52,30 @@ class Song {
   /// File name without extension (what Spotify calls untagged songs).
   final String stem;
 
-  /// Groups songs into albums: same album name + artist.
-  String get albumKey => album.isEmpty ? '' : '${album.toLowerCase()}|${artist.toLowerCase()}';
+  /// The album's own artist tag (for compilations and features), or ''.
+  final String albumArtist;
+
+  /// Disc number inside a multi-disc album (0 if unknown).
+  final int discNo;
+
+  /// Release year (0 if unknown).
+  final int year;
+
+  /// First genre tag, or ''.
+  final String genre;
+
+  /// Which scan version read this song (older ones get re-read).
+  final int schema;
+
+  /// The main artist: "Drake feat. Future" -> "Drake".
+  String get mainArtist => primaryArtist(artist);
+
+  /// Who the album belongs to: the album artist tag, else the main artist,
+  /// so "X feat. Y" tracks stay on X's album instead of splitting it.
+  String get albumOwner => albumArtist.isNotEmpty ? albumArtist : mainArtist;
+
+  /// Groups songs into albums: same album name + album owner.
+  String get albumKey => album.isEmpty ? '' : '${album.toLowerCase()}|${albumOwner.toLowerCase()}';
 
   String get subtitle {
     if (artist.isEmpty && album.isEmpty) return 'Unknown artist';
@@ -69,7 +97,11 @@ class Song {
         'trackNo': trackNo,
         'artKey': artKey,
         'stem': stem,
-        'v': kSongSchema,
+        if (albumArtist.isNotEmpty) 'albumArtist': albumArtist,
+        if (discNo > 0) 'discNo': discNo,
+        if (year > 0) 'year': year,
+        if (genre.isNotEmpty) 'genre': genre,
+        'v': schema,
       };
 
   static Song fromJson(Map<String, Object?> j) => Song(
@@ -85,8 +117,62 @@ class Song {
         trackNo: (j['trackNo'] as num?)?.toInt() ?? 0,
         artKey: j['artKey'] as String?,
         stem: j['stem'] as String?,
+        albumArtist: (j['albumArtist'] as String?) ?? '',
+        discNo: (j['discNo'] as num?)?.toInt() ?? 0,
+        year: (j['year'] as num?)?.toInt() ?? 0,
+        genre: (j['genre'] as String?) ?? '',
+        schema: (j['v'] as num?)?.toInt() ?? 0,
       );
 }
+
+/// "Drake feat. Future", "Drake ft. Future", "Drake; Future", "Drake / Future"
+/// -> "Drake". Commas, "&" and a bare "/" are left alone ("Tyler, The
+/// Creator", "Simon & Garfunkel", "AC/DC").
+String primaryArtist(String artist) {
+  final s = artist.trim();
+  if (s.isEmpty) return s;
+  final m = RegExp(r'\s*(?:[\(\[]\s*)?\b(?:feat\.?|ft\.?|featuring)\s', caseSensitive: false).firstMatch(s);
+  var out = m != null && m.start > 0 ? s.substring(0, m.start) : s;
+  for (final sep in const [';', ' / ', '\u0000']) {
+    final i = out.indexOf(sep);
+    if (i > 0) out = out.substring(0, i);
+  }
+  return out.trim().isEmpty ? s : out.trim();
+}
+
+const _fold = {
+  'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'æ': 'ae', 'ç': 'c',
+  'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i',
+  'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o', 'œ': 'oe',
+  'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y', 'ß': 'ss', 'ł': 'l',
+};
+
+/// Lowercase, accents dropped, apostrophes removed, other punctuation
+/// turned into spaces: "Beyoncé – Don't" -> "beyonce dont".
+String foldText(String s) {
+  final b = StringBuffer();
+  for (final r in s.toLowerCase().runes) {
+    final c = String.fromCharCode(r);
+    b.write(_fold[c] ?? c);
+  }
+  return b
+      .toString()
+      .replaceAll(RegExp(r"['’`´]"), '')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}$]+', unicode: true), ' ')
+      .trim();
+}
+
+/// What a song's search matches against: the raw lowercase text (so old
+/// callers that only lowercase still work) plus its folded form.
+String searchText(String s) {
+  final lower = s.toLowerCase();
+  return '$lower ${foldText(s)}';
+}
+
+/// Splits a search box into words the same way [searchText] folds songs,
+/// so "beyonce", "Beyoncé" and "dont" all find what you mean.
+List<String> searchWords(String query) =>
+    foldText(query).split(' ').where((w) => w.isNotEmpty).toList();
 
 enum SourceKind { appFolder, picked }
 
@@ -133,12 +219,20 @@ class LibrarySource {
 
 /// An entry from an imported Spotify list that has no file.
 class MissingEntry {
-  const MissingEntry({required this.title, required this.artist, required this.album, required this.seconds, required this.streaming});
+  const MissingEntry({required this.title, required this.artist, required this.album, required this.seconds, required this.streaming, this.at = -1});
 
   final String title;
   final String artist;
   final String album;
   final int seconds;
+
+  /// Where in the playlist it belongs: how many found songs came before it
+  /// in the imported list (-1: unknown, goes at the end). Fixing it puts
+  /// the song back in that spot.
+  final int at;
+
+  MissingEntry withAt(int at) =>
+      MissingEntry(title: title, artist: artist, album: album, seconds: seconds, streaming: streaming, at: at);
 
   /// True for open.spotify.com/track links (streaming songs, not files).
   final bool streaming;
@@ -150,7 +244,8 @@ class MissingEntry {
     return who.isEmpty ? t : '$t — $who';
   }
 
-  Map<String, Object?> toJson() => {'title': title, 'artist': artist, 'album': album, 'seconds': seconds, 'streaming': streaming};
+  Map<String, Object?> toJson() =>
+      {'title': title, 'artist': artist, 'album': album, 'seconds': seconds, 'streaming': streaming, if (at >= 0) 'at': at};
 
   static MissingEntry fromJson(Map<String, Object?> j) => MissingEntry(
         title: (j['title'] as String?) ?? '',
@@ -158,6 +253,7 @@ class MissingEntry {
         album: (j['album'] as String?) ?? '',
         seconds: (j['seconds'] as num?)?.toInt() ?? 0,
         streaming: (j['streaming'] as bool?) ?? false,
+        at: (j['at'] as num?)?.toInt() ?? -1,
       );
 }
 
