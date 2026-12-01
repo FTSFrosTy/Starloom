@@ -473,7 +473,9 @@ class PartyService extends ChangeNotifier implements PartyGuest {
           final type = s == null ? null : castContentType(p.basename(s.path)).split('/');
           await _serveFile(req, res, file, type: type == null ? null : ContentType(type[0], type[1]));
         case 'art':
-          final s = _hostSong(req.uri.queryParameters['id'] ?? '');
+          // Covers for the playing songs, and for library search results.
+          final id = req.uri.queryParameters['id'] ?? '';
+          final s = _hostSong(id) ?? _library.byId(id);
           final art = _library.artPath(s?.artKey);
           await _serveFile(req, res, art == null ? null : File(art), type: ContentType('image', 'jpeg'));
         default:
