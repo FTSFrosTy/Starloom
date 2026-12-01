@@ -121,7 +121,7 @@ class PartyQueue extends ChangeNotifier {
         case 'ytinfo':
           await _onYtInfo(req);
       }
-    } catch (e) {
+    } catch (_) {
       try {
         await _error(res, 'Something went wrong on the host.', status: HttpStatus.internalServerError);
       } catch (_) {}
@@ -440,7 +440,7 @@ class PartyQueue extends ChangeNotifier {
     if (!_audioExts.contains(ext)) {
       return refuse('Only audio files can be sent (mp3, m4a, aac, flac, wav, ogg, opus, alac, aiff).');
     }
-    if (len < 0) return refuse('The upload needs a Content-Length.', HttpStatus.lengthRequired);
+    if (len < 0) return refuse('The upload needs a Content-Length.', HttpStatus.badRequest);
     if (len == 0) return refuse('That file is empty.');
     if (len > _maxUpload) return refuse('That file is too big (80 MB at most).', HttpStatus.requestEntityTooLarge);
     if (_reservedBytes + len > _maxUploadsTotal) {
@@ -477,9 +477,18 @@ class PartyQueue extends ChangeNotifier {
       } finally {
         await sink.close();
       }
-      if (tooBig) return refuse('That file is too big (80 MB at most).', HttpStatus.requestEntityTooLarge);
-      if (got != len) return refuse('The upload didn\'t finish. Try again.');
-      if (_closed) return refuse('The party has ended.', HttpStatus.serviceUnavailable);
+      if (tooBig) {
+        await refuse('That file is too big (80 MB at most).', HttpStatus.requestEntityTooLarge);
+        return;
+      }
+      if (got != len) {
+        await refuse('The upload didn\'t finish. Try again.');
+        return;
+      }
+      if (_closed) {
+        await refuse('The party has ended.', HttpStatus.serviceUnavailable);
+        return;
+      }
 
       final song = Song(
         id: 'up::$key',
