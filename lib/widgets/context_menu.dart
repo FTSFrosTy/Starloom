@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../screens/collection_screens.dart';
 import '../services/app_scope.dart';
+import '../theme/clay_shapes.dart';
 import '../theme/palette.dart';
 import 'nav.dart';
 import 'song_tile.dart';
@@ -19,7 +20,8 @@ Future<void> _menu(BuildContext context, Offset at, List<(IconData, String, Void
     useRootNavigator: true,
     position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
     color: Clay.dusk,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 67, wobble: 0.8),
+    elevation: 10,
     items: [
       for (var i = 0; i < items.length; i++)
         PopupMenuItem<int>(

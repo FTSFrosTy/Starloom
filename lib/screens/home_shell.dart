@@ -6,6 +6,7 @@ import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
 import '../models/models.dart' show Song, formatDuration;
 import '../services/app_scope.dart';
 import '../services/player_service.dart';
+import '../theme/clay_shapes.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/context_menu.dart';
@@ -327,15 +328,7 @@ class _ProgressLine extends StatelessWidget {
       builder: (context, snap) {
         final total = player.duration.inMilliseconds;
         final v = total > 0 ? ((snap.data ?? Duration.zero).inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(2),
-          child: LinearProgressIndicator(
-            value: v,
-            minHeight: 2.5,
-            backgroundColor: Colors.black.withValues(alpha: 0.25),
-            valueColor: AlwaysStoppedAnimation(Clay.candle),
-          ),
-        );
+        return ClayProgressLine(value: v, height: 4);
       },
     );
   }
@@ -600,7 +593,7 @@ void openNowPlaying(BuildContext context) {
     reverseTransitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (context, a, b) => const NowPlayingScreen(),
     transitionsBuilder: (context, anim, _, child) => SlideTransition(
-      position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+      position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(CurvedAnimation(parent: anim, curve: onFilm(Curves.easeOutCubic, const Duration(milliseconds: 300)))),
       child: child,
     ),
   ));

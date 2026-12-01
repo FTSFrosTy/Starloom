@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 
+import '../theme/clay_shapes.dart';
 import 'scenery.dart';
 
 /// Navigation inside the app shell. Each tab has its own page stack, so
@@ -25,22 +26,13 @@ class Nav {
   static void popToRoot() => _current?.popUntil((r) => r.isFirst);
 }
 
-/// On iPhone: the native slide with swipe-back. Elsewhere: a short fade with
-/// a small slide. Snappy, not flashy.
+/// On iPhone: the native slide with swipe-back. Elsewhere: the page is set
+/// down on the stage, shot at film speed (see [ClayPageTransition]).
 Route<T> quickRoute<T>(Widget page) => Platform.isIOS
     ? CupertinoPageRoute<T>(builder: (_) => page)
     : PageRouteBuilder<T>(
-      transitionDuration: const Duration(milliseconds: 190),
-      reverseTransitionDuration: const Duration(milliseconds: 150),
-      pageBuilder: (context, a, b) => page,
-      transitionsBuilder: (context, anim, sec, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(curved),
-            child: child,
-          ),
-        );
-      },
-    );
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 170),
+        pageBuilder: (context, a, b) => page,
+        transitionsBuilder: (context, anim, sec, child) => ClayPageTransition(animation: anim, child: child),
+      );

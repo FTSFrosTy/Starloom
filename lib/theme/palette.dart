@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'clay_shapes.dart';
+
 /// How a theme draws its background.
 enum BackdropKind {
   /// The painted moonlit set (moon, stars, hills, moths). The original look.
@@ -216,41 +218,240 @@ class Clay {
   static ThemeData theme() {
     final t = current;
     final brightness = t.dark ? Brightness.dark : Brightness.light;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: t.surfaceHi,
+      brightness: brightness,
+      primary: t.accent,
+      secondary: t.cool,
+      surface: t.bg2,
+    ).copyWith(
+      onPrimary: t.onAccent,
+      tertiary: t.accent2,
+      error: t.danger,
+      onSurface: t.text,
+      onSurfaceVariant: t.subtext,
+      surfaceTint: Colors.transparent,
+      // M3 builds menus, sheets and dialogs from these; keep them in the
+      // theme's own clay instead of seed-generated greys.
+      surfaceContainerLowest: t.bg,
+      surfaceContainerLow: t.bg2,
+      surfaceContainer: t.panel,
+      surfaceContainerHigh: t.surface,
+      surfaceContainerHighest: t.surfaceHi,
+      outline: t.subtext.withValues(alpha: 0.5),
+      outlineVariant: t.text.withValues(alpha: 0.1),
+    );
     final base = ThemeData(
       brightness: brightness,
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: t.surfaceHi,
-        brightness: brightness,
-        primary: t.accent,
-        secondary: t.cool,
-        surface: t.bg2,
-      ),
+      colorScheme: scheme,
       scaffoldBackgroundColor: t.bg,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
       hoverColor: t.text.withValues(alpha: 0.05),
+      // Pages are set down on the stage, shot at film speed. iPhone keeps
+      // its native slide so swipe-back still works.
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.windows: ClayPageTransitionsBuilder(),
+        TargetPlatform.linux: ClayPageTransitionsBuilder(),
+        TargetPlatform.android: ClayPageTransitionsBuilder(),
+      }),
     );
+    final text = base.textTheme.apply(bodyColor: t.text, displayColor: t.text);
+    // Lifted pieces cast a soft shadow onto the set.
+    const lift = Colors.black;
+    // Hover/press on bare icons and text buttons: a lump of clay
+    // appears under them instead of a perfect Material circle.
+    final press = WidgetStateProperty.resolveWith<Color?>((s) {
+      if (s.contains(WidgetState.pressed)) return t.text.withValues(alpha: 0.14);
+      if (s.contains(WidgetState.hovered)) return t.text.withValues(alpha: 0.08);
+      if (s.contains(WidgetState.focused)) return t.accent.withValues(alpha: 0.14);
+      return null;
+    });
     return base.copyWith(
-      textTheme: base.textTheme.apply(bodyColor: t.text, displayColor: t.text),
+      textTheme: text.copyWith(
+        displayLarge: text.displayLarge?.copyWith(fontFamily: display),
+        displayMedium: text.displayMedium?.copyWith(fontFamily: display),
+        displaySmall: text.displaySmall?.copyWith(fontFamily: display),
+        headlineLarge: text.headlineLarge?.copyWith(fontFamily: display),
+        headlineMedium: text.headlineMedium?.copyWith(fontFamily: display),
+        headlineSmall: text.headlineSmall?.copyWith(fontFamily: display),
+      ),
       iconTheme: IconThemeData(color: t.text),
-      listTileTheme: ListTileThemeData(iconColor: t.text, textColor: t.text),
+      listTileTheme: ListTileThemeData(
+        iconColor: t.text,
+        textColor: t.text,
+        selectedColor: t.accent,
+        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 31, wobble: 0.6, rim: false),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(ClayBorder.round(seed: 41, wobble: 1.4, rim: false)),
+          overlayColor: press,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(t.accent),
+          overlayColor: press,
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
+          shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 43, wobble: 0.9, rim: false)),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStatePropertyAll(t.accent2),
+          foregroundColor: WidgetStatePropertyAll(t.onAccent),
+          overlayColor: press,
+          elevation: const WidgetStatePropertyAll(3),
+          shadowColor: const WidgetStatePropertyAll(lift),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700)),
+          shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 45)),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStatePropertyAll(t.surfaceHi),
+          foregroundColor: WidgetStatePropertyAll(t.text),
+          overlayColor: press,
+          shadowColor: const WidgetStatePropertyAll(lift),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700)),
+          shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 47)),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(t.text),
+          overlayColor: press,
+          side: WidgetStatePropertyAll(BorderSide(color: t.subtext.withValues(alpha: 0.5), width: 1.4)),
+          shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 49, rim: false)),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : t.subtext),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? t.accent2.withValues(alpha: 0.55) : Colors.black.withValues(alpha: t.dark ? 0.35 : 0.12),
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        overlayColor: press,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : Colors.transparent),
+        checkColor: WidgetStatePropertyAll(t.onAccent),
+        side: BorderSide(color: t.subtext, width: 1.6),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(6))),
+      ),
+      radioTheme: RadioThemeData(fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : t.subtext)),
+      sliderTheme: SliderThemeData(
+        trackHeight: 7,
+        activeTrackColor: t.accent,
+        inactiveTrackColor: Colors.black.withValues(alpha: t.dark ? 0.4 : 0.14),
+        thumbColor: t.accent,
+        overlayShape: SliderComponentShape.noOverlay,
+        thumbShape: const ClayThumbShape(),
+        valueIndicatorColor: t.surfaceHi,
+        valueIndicatorTextStyle: TextStyle(color: t.text, fontWeight: FontWeight.w600),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: t.accent,
+        linearTrackColor: Colors.black.withValues(alpha: t.dark ? 0.3 : 0.12),
+        circularTrackColor: Colors.black.withValues(alpha: t.dark ? 0.25 : 0.1),
+        linearMinHeight: 5,
+      ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: t.surface,
-        contentTextStyle: TextStyle(color: t.text),
+        backgroundColor: t.surfaceHi,
+        contentTextStyle: TextStyle(color: t.text, fontWeight: FontWeight.w600),
+        actionTextColor: t.accent,
         behavior: SnackBarBehavior.floating,
         width: 420,
+        elevation: 8,
+        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(20)), seed: 61),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: t.bg2.withValues(alpha: 0.85),
+        // A well pressed into the clay: darker than the slab around it.
+        fillColor: Color.lerp(t.bg2, Colors.black, t.dark ? 0.18 : 0.04)!.withValues(alpha: 0.9),
         hintStyle: TextStyle(color: t.subtext),
+        prefixIconColor: t.subtext,
+        suffixIconColor: t.subtext,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(color: Colors.black.withValues(alpha: t.dark ? 0.35 : 0.08), width: 1.2),
+        ),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: t.accent.withValues(alpha: 0.8), width: 1.6)),
       ),
-      bottomSheetTheme: BottomSheetThemeData(backgroundColor: t.bg2, showDragHandle: true),
-      dialogTheme: DialogThemeData(backgroundColor: t.bg2),
-      popupMenuTheme: PopupMenuThemeData(color: t.bg2, textStyle: TextStyle(color: t.text)),
-      scrollbarTheme: ScrollbarThemeData(thumbColor: WidgetStatePropertyAll(t.subtext.withValues(alpha: 0.4))),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: t.accent,
+        selectionColor: t.accent.withValues(alpha: 0.3),
+        selectionHandleColor: t.accent,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: t.bg2,
+        surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
+        dragHandleColor: t.subtext.withValues(alpha: 0.6),
+        elevation: 12,
+        shadowColor: lift,
+        shape: const ClayBorder(radius: BorderRadius.vertical(top: Radius.circular(28)), seed: 63, wobble: 0.8),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: t.bg2,
+        surfaceTintColor: Colors.transparent,
+        elevation: 14,
+        shadowColor: lift,
+        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(26)), seed: 65),
+        titleTextStyle: title(24),
+        contentTextStyle: TextStyle(color: t.text, fontSize: 15, height: 1.35),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: t.bg2,
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
+        shadowColor: lift,
+        textStyle: TextStyle(color: t.text),
+        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 67, wobble: 0.8),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(t.bg2),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 69, wobble: 0.8)),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: t.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 4,
+        shadowColor: lift,
+        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(20)), seed: 71),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: t.surface,
+        selectedColor: t.accent2,
+        labelStyle: TextStyle(color: t.text, fontWeight: FontWeight.w600),
+        side: BorderSide.none,
+        shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 73, wobble: 0.9),
+      ),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 450),
+        textStyle: TextStyle(color: t.text, fontSize: 12.5, fontWeight: FontWeight.w600),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: ShapeDecoration(
+          color: t.surfaceHi,
+          shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(12)), seed: 75, wobble: 0.8),
+          shadows: const [BoxShadow(color: Color(0x66000000), blurRadius: 6, offset: Offset(0, 3))],
+        ),
+      ),
+      dividerTheme: DividerThemeData(color: t.text.withValues(alpha: 0.08), thickness: 1.2, space: 20),
+      scrollbarTheme: ScrollbarThemeData(
+        thumbColor: WidgetStatePropertyAll(t.subtext.withValues(alpha: 0.4)),
+        radius: const Radius.circular(8),
+        thickness: const WidgetStatePropertyAll(7),
+      ),
     );
   }
 

@@ -865,3 +865,65 @@ class _ClayTitleState extends State<ClayTitle> with SingleTickerProviderStateMix
 
 /// Light or dark text, whichever reads on [c].
 Color _onColor(Color c) => c.computeLuminance() > 0.45 ? const Color(0xFF1A1410) : const Color(0xFFFFF6E8);
+
+/// A thin progress line pressed into the clay: a groove with a rolled snake
+/// of colored clay filling it. Cheap enough to repaint with every position
+/// tick.
+class ClayProgressLine extends StatelessWidget {
+  const ClayProgressLine({super.key, required this.value, this.height = 5, this.color});
+
+  /// 0..1.
+  final double value;
+  final double height;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: CustomPaint(
+          size: Size(double.infinity, height + 2),
+          painter: _ProgressLinePainter(value.clamp(0.0, 1.0), height, color ?? Clay.candle),
+        ),
+      );
+}
+
+class _ProgressLinePainter extends CustomPainter {
+  _ProgressLinePainter(this.value, this.height, this.color);
+
+  final double value;
+  final double height;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final r = height / 2;
+    final a = Offset(r, y);
+    final b = Offset(size.width - r, y);
+    // The groove, with a faint lit lower lip.
+    canvas.drawLine(a, b, Paint()..color = Colors.black.withValues(alpha: 0.32)..strokeWidth = height..strokeCap = StrokeCap.round);
+    canvas.drawLine(
+      a + Offset(0, r * 0.7),
+      b + Offset(0, r * 0.7),
+      Paint()..color = Colors.white.withValues(alpha: 0.05)..strokeWidth = 1..strokeCap = StrokeCap.round,
+    );
+    if (value <= 0) return;
+    final end = Offset(a.dx + (b.dx - a.dx) * value, y);
+    // The rolled snake: shaded top to bottom like a round coil.
+    canvas.drawLine(
+      a,
+      end,
+      Paint()
+        ..shader = ui.Gradient.linear(Offset(0, y - r), Offset(0, y + r), [shade(color, 0.12), color, shade(color, -0.16)], const [0, 0.45, 1])
+        ..strokeWidth = height * 0.82
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawLine(
+      a + Offset(0, -r * 0.3),
+      end + Offset(0, -r * 0.3),
+      Paint()..color = Colors.white.withValues(alpha: 0.22)..strokeWidth = math.max(0.8, height * 0.16)..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ProgressLinePainter old) => old.value != value || old.color != color || old.height != height;
+}
