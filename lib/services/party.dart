@@ -12,6 +12,9 @@ import 'package:path/path.dart' as p;
 import '../models/models.dart' show Song;
 import 'cast.dart' show castContentType;
 import 'library.dart';
+import 'party_client.dart';
+import 'party_page.dart';
+import 'party_queue.dart';
 import 'player_service.dart';
 import 'storage.dart';
 
@@ -98,6 +101,8 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     v = v.trim();
     if (v.isEmpty) return;
     name = v.length > 32 ? v.substring(0, 32) : v;
+    queue?.hostName = name;
+    client?.name = name;
     await _storage.write('party.json', {'name': name});
     notifyListeners();
   }
@@ -126,6 +131,14 @@ class PartyService extends ChangeNotifier implements PartyGuest {
   /// What the hosting is doing ("Getting the internet link…").
   String? hostStatus;
   bool publicReady = false;
+
+  /// Requests, uploads and YouTube items (while hosting).
+  PartyQueue? queue;
+  Timer? _hostTimer;
+
+  /// Set while the party is on a YouTube item: the page the YouTube panel
+  /// shows (it plays the video itself, in step with the party).
+  String? youtubeUrl;
 
   /// Who's listening: guest id → (name, last seen).
   final Map<String, ({String name, int seen})> _listeners = {};
@@ -157,6 +170,16 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     }
     _server!.listen(_handle, onError: (_) {});
     final port = _server!.port;
+    queue = PartyQueue(
+      library: _library,
+      player: _player,
+      workDir: p.join(p.dirname(_library.artDir), 'party'),
+      hostName: name,
+    )..addListener(notifyListeners);
+    _hostTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      queue?.tick();
+      _followYouTube();
+    });
     final ip = await _lanAddress();
     lanUrl = ip == null ? null : 'http://$ip:$port/p/$_token';
     publicReady = false;
@@ -171,7 +194,25 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     return null;
   }
 
+  /// Host: show the YouTube panel while a YouTube item is playing.
+  void _followYouTube() {
+    final server = _server;
+    final v = queue?.youTubeIdOf(_player.current);
+    final url = v == null || server == null ? null : 'http://127.0.0.1:${server.port}/p/$_token/yt?v=$v&role=host';
+    if (url != youtubeUrl) {
+      youtubeUrl = url;
+      notifyListeners();
+    }
+  }
+
   Future<void> endHost() async {
+    _hostTimer?.cancel();
+    _hostTimer = null;
+    final q = queue;
+    queue = null;
+    q?.removeListener(notifyListeners);
+    await q?.close();
+    youtubeUrl = null;
     await _stopTunnel();
     await _server?.close(force: true);
     _server = null;
@@ -365,6 +406,8 @@ class PartyService extends ChangeNotifier implements PartyGuest {
 
   Map<String, Object?> _state() {
     final s = _player.current;
+    final yt = queue?.youTubeIdOf(s);
+    final item = queue?.itemOf(s);
     final q = _player.queue;
     final i = _player.index;
     final next = i + 1 < q.length ? q[i + 1] : null;
@@ -380,6 +423,9 @@ class PartyService extends ChangeNotifier implements PartyGuest {
               'album': s.album,
               'durationMs': s.durationMs > 0 ? s.durationMs : _player.duration.inMilliseconds,
               'art': s.artKey != null,
+              'kind': yt != null ? 'youtube' : (item?.kind.name ?? 'song'),
+              'yt': yt,
+              'by': item?.by,
             },
       'playing': _player.playing,
       'posMs': _player.position.inMilliseconds,
@@ -401,7 +447,13 @@ class PartyService extends ChangeNotifier implements PartyGuest {
       final what = parts.length > 2 ? parts[2] : '';
       res.headers.set('Cache-Control', 'no-store');
       res.headers.set('Access-Control-Allow-Origin', '*');
+      final q = queue;
+      if (q != null && await q.handle(req, what)) return;
       switch (what) {
+        case 'yt':
+          res.headers.contentType = ContentType.html;
+          res.write(partyYouTubeHtml(host: req.uri.queryParameters['role'] == 'host'));
+          await res.close();
         case '':
           res.headers.contentType = ContentType.html;
           res.write(_page());
@@ -417,7 +469,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
           await _json(res, _state());
         case 'audio':
           final s = _hostSong(req.uri.queryParameters['id'] ?? '');
-          final file = s == null || s.path.startsWith('http') ? null : File(s.path);
+          final file = s == null || s.path.startsWith('http') || queue?.youTubeIdOf(s) != null ? null : File(s.path);
           final type = s == null ? null : castContentType(p.basename(s.path)).split('/');
           await _serveFile(req, res, file, type: type == null ? null : ContentType(type[0], type[1]));
         case 'art':
@@ -480,65 +532,14 @@ class PartyService extends ChangeNotifier implements PartyGuest {
     await res.close();
   }
 
-  static String _esc(String s) =>
-      s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-
   /// What a browser (and Discord's link preview) sees.
   String _page() {
     final s = _player.current;
-    final title = '${_esc(name)}\'s Starloom listening party';
+    final title = '${partyEsc(name)}\'s Starloom listening party';
     final desc = s == null
-        ? 'Join from Starloom (Devices › Join a party) or listen right in your browser.'
-        : _esc('Now playing: ${s.title}${s.artist.isEmpty ? '' : ' — ${s.artist}'}. Join from Starloom or listen in your browser.');
-    return '''<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>$title</title>
-<meta property="og:title" content="$title">
-<meta property="og:description" content="$desc">
-<meta property="og:type" content="website">
-<meta name="theme-color" content="#c9a227">
-<style>
-:root{color-scheme:dark}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 0%,#2a2350,#0e0c1c 70%);color:#efe6d2;font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-.card{width:min(420px,92vw);padding:28px;border-radius:28px;background:#1c1833;box-shadow:0 18px 50px #0009,inset 0 2px 0 #fff1;text-align:center}
-h1{font-size:20px;margin:0 0 18px;font-weight:700}
-img{width:220px;height:220px;border-radius:22px;object-fit:cover;background:#2b2548;display:block;margin:0 auto 16px}
-.t{font-size:22px;font-weight:800}.a{opacity:.7;margin-bottom:6px}.s{opacity:.6;font-size:13px;min-height:1.4em}
-button.alt{background:#2b2548;color:#efe6d2;display:block;margin:10px auto 0}
-button{margin-top:18px;border:0;border-radius:18px;padding:14px 26px;font:700 17px system-ui;background:#e8b93c;color:#231b05;cursor:pointer}
-input{width:100%;box-sizing:border-box;border:0;border-radius:14px;padding:11px 14px;background:#2b2548;color:inherit;font:15px system-ui;margin-top:16px}
-.how{margin-top:22px;font-size:13px;opacity:.65}
-</style></head><body><div class="card">
-<h1>$title</h1>
-<img id="art" alt="">
-<div class="t" id="t">…</div><div class="a" id="a"></div><div class="s" id="s"></div>
-<input id="n" placeholder="Your name (so the host sees who's here)" maxlength="32">
-<button id="app">Open in Starloom</button>
-<button id="go" class="alt">Listen in this browser</button>
-<div class="how">Starloom opens and joins by itself. Without it, listen right here in the browser.</div>
-<audio id="au" preload="auto"></audio>
-</div><script>
-const base=location.pathname.replace(/\\/\$/,''),au=document.getElementById('au'),\$=i=>document.getElementById(i);
-const gid='web-'+Math.random().toString(36).slice(2,10);let off=0,cur=null,on=false,lastSeek=0;
-\$('n').value=localStorage.getItem('slname')||'';
-async function clock(){try{const a=Date.now();const j=await (await fetch(base+'/time',{cache:'no-store'})).json();const b=Date.now();off=j.now-(a+b)/2}catch(e){}}
-async function tick(){let st;try{const n=encodeURIComponent((\$('n').value||'Browser').slice(0,32));st=await (await fetch(base+'/state?g='+gid+'&n='+n,{cache:'no-store'})).json()}catch(e){\$('s').textContent='Reconnecting…';return}
-const s=st.song;\$('s').textContent=(st.listeners||[]).length+' listening'+(s&&!st.playing?' · paused':'');
-if(!s){\$('t').textContent=st.host+' isn\\'t playing anything';\$('a').textContent='';if(on)au.pause();return}
-\$('t').textContent=s.title;\$('a').textContent=s.artist;
-if(s.id!==cur){cur=s.id;\$('art').src=s.art?base+'/art?id='+encodeURIComponent(s.id):'';if(on){au.src=base+'/audio?id='+encodeURIComponent(s.id);lastSeek=0}}
-if(!on)return;
-const target=(st.posMs+(st.playing?(Date.now()+off-st.at):0))/1000;
-if(au.readyState>0&&Math.abs(au.currentTime-target)>1.5&&Date.now()-lastSeek>4000){au.currentTime=target+(st.playing?0.4:0);lastSeek=Date.now()}
-if(st.playing&&au.paused)au.play().catch(()=>{});if(!st.playing&&!au.paused)au.pause();}
-const applink='starloom://join?u='+encodeURIComponent(location.origin+base);
-\$('app').onclick=()=>{localStorage.setItem('slapp','1');location.href=applink};
-if(localStorage.getItem('slapp')==='1'){setTimeout(()=>{location.href=applink},300)}
-\$('go').onclick=async()=>{localStorage.setItem('slname',\$('n').value);on=!on;\$('go').textContent=on?'Stop listening':'Listen in this browser';
-if(on){await clock();cur=null;await tick()}else{au.pause()}};
-clock();tick();setInterval(tick,1000);setInterval(clock,30000);
-</script></body></html>''';
+        ? 'Join from Starloom or listen right in your browser.'
+        : partyEsc('Now playing: ${s.title}${s.artist.isEmpty ? '' : ' — ${s.artist}'}. Join from Starloom or listen in your browser.');
+    return partyPageHtml(title: title, desc: desc);
   }
 
   // =====================================================================
@@ -547,6 +548,9 @@ clock();tick();setInterval(tick,1000);setInterval(clock,30000);
 
   /// The party you're in: `https://…/p/<token>`.
   String? joinedBase;
+
+  /// Guest: search the host's songs, request, send your own (while in a party).
+  PartyClient? client;
   String? joinedHost;
   String? guestStatus;
   List<String> joinedListeners = const [];
@@ -612,6 +616,7 @@ clock();tick();setInterval(tick,1000);setInterval(clock,30000);
       return 'Couldn\'t start listening: $e';
     }
     joinedBase = base;
+    client = PartyClient(base, name);
     selfPaused = false;
     _songId = null;
     _fails = 0;
@@ -629,6 +634,8 @@ clock();tick();setInterval(tick,1000);setInterval(clock,30000);
     _timer?.cancel();
     _timer = null;
     joinedBase = null;
+    client = null;
+    youtubeUrl = null;
     joinedHost = null;
     joinedListeners = const [];
     guestStatus = null;
@@ -686,6 +693,21 @@ clock();tick();setInterval(tick,1000);setInterval(clock,30000);
         return;
       }
       if (guestStatus != null && guestStatus!.endsWith('right now')) guestStatus = null;
+
+      // A YouTube item: the YouTube panel plays it (in step by itself).
+      final yt = song['yt'];
+      if (yt is String && yt.isNotEmpty) {
+        final url = '$base/yt?v=$yt';
+        if (youtubeUrl != url) {
+          youtubeUrl = url;
+          _songId = song['id'] as String?;
+          _pendingStart = false;
+          if (_player.playing) await _cmd(false);
+        }
+        notifyListeners();
+        return;
+      }
+      if (youtubeUrl != null) youtubeUrl = null;
 
       final id = song['id'] as String;
       if (id != _songId) {

@@ -1,0 +1,25 @@
+name: Analyze branch
+
+# Quick compile check for work-in-progress branches (no app build).
+on:
+  push:
+    branches: ['party-*', 'wip-*']
+  workflow_dispatch:
+
+concurrency:
+  group: analyze-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Analyze (fails on errors only)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings

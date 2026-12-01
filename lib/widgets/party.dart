@@ -7,6 +7,7 @@ import '../services/party.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 import 'nav.dart';
+import 'party_requests.dart';
 
 void showParty(BuildContext context) {
   // The corner pill sits above the app's navigator; use the root one.
@@ -232,8 +233,15 @@ class _PartySheetState extends State<_PartySheet> {
               _toast(context, 'Party link copied');
             },
           ),
+        ClayButton(
+          label: 'Add a song or YouTube link',
+          icon: Icons.queue_music_rounded,
+          onTap: () => showPartyRequests(context),
+        ),
         ClayButton(label: 'End party', icon: Icons.stop_circle_outlined, onTap: p.endHost),
       ]),
+      const SizedBox(height: 10),
+      const PartyHostRequests(),
     ];
   }
 
@@ -276,6 +284,11 @@ class _PartySheetState extends State<_PartySheet> {
             icon: p.selfPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
             color: Clay.candle,
             onTap: p.togglePause,
+          ),
+          ClayButton(
+            label: 'Request a song',
+            icon: Icons.queue_music_rounded,
+            onTap: () => showPartyRequests(context),
           ),
           ClayButton(label: 'Leave party', icon: Icons.logout_rounded, onTap: p.leave),
         ]),

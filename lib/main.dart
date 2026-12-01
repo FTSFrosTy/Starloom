@@ -27,6 +27,7 @@ import 'theme/palette.dart';
 import 'widgets/clay.dart';
 import 'widgets/nav.dart';
 import 'widgets/party.dart';
+import 'widgets/youtube_panel.dart';
 import 'widgets/tap_fx.dart';
 import 'widgets/ui_fx.dart';
 
@@ -221,7 +222,7 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
             child: TapFx(
               child: UiFx(
                 player: AppScope.of(context).player,
-                child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner(), const PartyBanner()]),
+                child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
               ),
             ),
           );
