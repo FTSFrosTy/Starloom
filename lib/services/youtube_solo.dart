@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'party.dart';
 import 'party_types.dart' show youTubeId;
 import 'player_service.dart';
+import 'youtube_search.dart';
 
 /// "Play a YouTube link" outside a party: the floating YouTube panel shows
 /// YouTube's own embedded player for one video.
@@ -34,6 +35,8 @@ class YouTubeSolo extends ChangeNotifier {
     if (party.hosting || party.inParty) {
       return 'You\'re in a listening party. Add the link to the party instead, so everyone hears it.';
     }
+    final check = await checkYouTubeVideo(v);
+    if (check.problem != null) return check.problem;
     try {
       await _start();
     } catch (e) {
@@ -94,18 +97,27 @@ class YouTubeSolo extends ChangeNotifier {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Starloom · YouTube</title>
 <style>
-html,body{margin:0;height:100%;background:#000;overflow:hidden}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#efe6d2;font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
 #wrap{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,177.778vh);height:min(100vh,56.25vw)}
 iframe{width:100%;height:100%;border:0;display:block}
+#msg{display:none;position:fixed;inset:0;align-items:center;justify-content:center;text-align:center;padding:14px;background:#000}
 </style></head><body>
 <div id="wrap"></div>
+<div id="msg"></div>
 <script>
 const q=new URLSearchParams({autoplay:'1',playsinline:'1',rel:'0',modestbranding:'1',fs:'0',iv_load_policy:'3',enablejsapi:'1',origin:location.origin,widget_referrer:location.origin});
 const f=document.createElement('iframe');
+f.id='ytp';
 f.src='https://www.youtube.com/embed/$v?'+q.toString();
 f.setAttribute('referrerpolicy','strict-origin-when-cross-origin');
 f.setAttribute('allow','autoplay; encrypted-media; picture-in-picture');
 f.setAttribute('title','YouTube video player');
 document.getElementById('wrap').appendChild(f);
+function say(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='flex'}
+window.onYouTubeIframeAPIReady=()=>{new YT.Player('ytp',{events:{onError:e=>{const c=Number(e.data);
+if(c===101||c===150)say('The owner of this video only lets it play on YouTube itself. Close this and try another upload of the song: a lyrics video or an "audio" upload usually works.');
+else if(c===100||c===2)say('That video doesn’t exist any more, or it’s private.');
+else say('YouTube couldn’t play this here (error '+c+'). Close it and try again.')}}})};
+const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
 </script></body></html>''';
 }

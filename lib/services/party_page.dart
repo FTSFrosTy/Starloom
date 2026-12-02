@@ -156,7 +156,7 @@ $_ytCore
 function who(){return (\$('n').value.trim()||('Guest '+gid.slice(4,8))).slice(0,32)}
 async function clock(){try{const a=Date.now();const j=await (await fetch(base+'/time',{cache:'no-store'})).json();const b=Date.now();off=j.now-(a+b)/2}catch(e){}}
 function showYt(y){\$('ytbox').style.display=y?'block':'none';\$('art').style.display=y?'none':'block'}
-function ytHint(){const st=last;if(!st||!st.song||!st.song.yt)return;if(ytErr===st.song.yt){\$('s').textContent='This video can’t be played outside YouTube. The host will skip it.';return}if(ytCfg&&ytCur===st.song.yt){\$('s').textContent=ytCfgText();return}}
+function ytHint(){const st=last;if(!st||!st.song||!st.song.yt)return;if(ytErr===st.song.yt){\$('s').textContent='This video’s owner only lets it play on YouTube itself, so it’s skipped. Try a lyrics or audio upload instead.';return}if(ytCfg&&ytCur===st.song.yt){\$('s').textContent=ytCfgText();return}}
 \$('snd').onclick=ytUnmute;
 window.ytOnChange=ytHint;
 let fails=0,gone=0,ended=false,lastT=-1,stuck=0,ticker=0,qTicker=0;
@@ -289,7 +289,7 @@ const wrap=document.getElementById('wrap'),msgEl=document.getElementById('msg');
 function show(v,m){wrap.style.visibility=v?'visible':'hidden';msgEl.textContent=m||'';msgEl.style.display=m?'flex':'none'}
 let last=null;
 function paint(){const s=last&&last.song;if(!s||!s.yt){show(false,'');return}
-if(ytErr===s.yt){show(false,'This video can’t be played outside YouTube');return}
+if(ytErr===s.yt){show(false,'This video’s owner only lets it play on YouTube itself, so it’s skipped. Try a lyrics or audio upload instead.');return}
 if(ytCfg&&ytCur===s.yt&&ytShown!==s.yt){show(false,ytCfgText());return}
 if(ytShown===s.yt){show(true,'');return}
 show(false,'Starting…')}

@@ -307,6 +307,9 @@ class PartyQueue extends ChangeNotifier {
     bool dup() => _items.any((i) => i.yt == v && _unplayed(i));
     if (dup()) return (item: null, error: 'That video is already on its way.');
     final meta = await _oEmbed(v);
+    // Its owner only allows it on YouTube, or it's gone: say so now
+    // instead of queueing a video nobody can play.
+    if (meta.problem != null) return (item: null, error: meta.problem);
     // Checked again: the lookup took a moment and others may have asked too.
     if (_closed) return (item: null, error: 'The party has ended.');
     if (dup()) return (item: null, error: 'That video is already on its way.');
@@ -336,36 +339,15 @@ class PartyQueue extends ChangeNotifier {
   }
 
   /// Title and channel from YouTube's public oEmbed endpoint (metadata
-  /// only; nothing else is fetched from YouTube).
-  Future<({String title, String author})> _oEmbed(String v) async {
-    const fallback = (title: 'YouTube video', author: '');
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final watch = 'https://www.youtube.com/watch?v=$v';
-      final uri = Uri.https('www.youtube.com', '/oembed', {'url': watch, 'format': 'json'});
-      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
-      req.headers.set('User-Agent', 'Starloom');
-      final res = await req.close().timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) {
-        await res.drain<void>().catchError((_) {});
-        return fallback;
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in res.timeout(const Duration(seconds: 8))) {
-        bytes.add(chunk);
-        if (bytes.length > _maxJson) return fallback;
-      }
-      final j = jsonDecode(utf8.decode(bytes.takeBytes()));
-      if (j is! Map) return fallback;
-      return (
-        title: _clean(j['title'], max: 200, fallback: fallback.title),
-        author: _clean(j['author_name'], max: 100),
-      );
-    } catch (_) {
-      return fallback;
-    } finally {
-      client.close(force: true);
-    }
+  /// only; nothing else is fetched from YouTube), and whether the video can
+  /// play outside YouTube at all.
+  Future<({String title, String author, String? problem})> _oEmbed(String v) async {
+    final c = await checkYouTubeVideo(v);
+    return (
+      title: _clean(c.title, max: 200, fallback: 'YouTube video'),
+      author: _clean(c.author, max: 100),
+      problem: c.problem,
+    );
   }
 
   /// Puts a YouTube item into the host's queue as a silent stand-in.

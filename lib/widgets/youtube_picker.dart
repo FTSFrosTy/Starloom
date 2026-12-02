@@ -130,7 +130,7 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
     if (r.error != null) _say(r.error, error: true);
   }
 
-  Future<void> _pick(String url, String id) async {
+  Future<void> _pick(String url, String id, {String? title}) async {
     if (_picked[id] != null) return;
     setState(() => _picked[id] = '…');
     final err = await widget.onPick(url);
@@ -141,6 +141,10 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
         if (youTubeId(_text.text) == id) _text.clear();
       } else {
         _picked.remove(id);
+        // Blocked outside YouTube: line up a search for another upload.
+        if (title != null && title != 'YouTube video' && err.contains('only lets it play on YouTube')) {
+          _text.text = '${title.replaceAll(RegExp(r'\s*[\(\[][^\)\]]*(video|visualizer|official)[^\)\]]*[\)\]]', caseSensitive: false), '').trim()} lyrics';
+        }
       }
     });
     if (err != null) {
@@ -249,7 +253,7 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
           _VideoRow(
             video: v,
             label: _picked[v.id] ?? widget.pickLabel,
-            onTap: _picked[v.id] != null ? null : () => _pick(v.url, v.id),
+            onTap: _picked[v.id] != null ? null : () => _pick(v.url, v.id, title: v.title),
           ),
       const SizedBox(height: 8),
       Text(

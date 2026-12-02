@@ -152,6 +152,13 @@ class YouTubeSearch extends ChangeNotifier {
         if (ms != null) found[i] = YtVideo(id: v.id, title: v.title, channel: v.channel, thumb: v.thumb, durationMs: ms);
       }
     }
+    // "Embeddable" in the search can still mean "not outside YouTube" for
+    // some music videos: ask oEmbed (free) and drop the ones it refuses.
+    final checks = await Future.wait([for (final v in found) checkYouTubeVideo(v.id, timeout: const Duration(seconds: 4))]);
+    final playable = [for (var i = 0; i < found.length; i++) if (checks[i].problem == null) found[i]];
+    found
+      ..clear()
+      ..addAll(playable);
     if (_cache.length > 100) _cache.remove(_cache.keys.first);
     _cache[norm] = (at: now, videos: found);
     return YtSearch(found);
@@ -219,3 +226,52 @@ class YouTubeSearch extends ChangeNotifier {
 /// YouTube's own search page for [q] (to find a video and copy its link).
 String youTubeSearchPage(String q) =>
     q.trim().isEmpty ? 'https://www.youtube.com/' : 'https://www.youtube.com/results?search_query=${Uri.encodeQueryComponent(q.trim())}';
+
+/// What YouTube's public oEmbed endpoint says about a video (no key, no
+/// quota). YouTube answers 401/403 when the owner has turned off playing
+/// the video outside YouTube, which many official music videos do.
+class YtCheck {
+  const YtCheck({this.title, this.author, this.status = 0});
+
+  final String? title;
+  final String? author;
+
+  /// HTTP status, or 0 when YouTube couldn't be reached.
+  final int status;
+
+  bool get blocked => status == 401 || status == 403;
+  bool get missing => status == 400 || status == 404;
+
+  /// A message for a video that can't play here, else null.
+  String? get problem {
+    if (blocked) {
+      return 'The owner of this video only lets it play on YouTube itself (common for official music videos). '
+          'Try another upload of the song: a lyrics video or an "audio" upload usually works.';
+    }
+    if (missing) return 'That video doesn\'t exist any more, or it\'s private.';
+    return null;
+  }
+}
+
+Future<YtCheck> checkYouTubeVideo(String v, {Duration timeout = const Duration(seconds: 8)}) async {
+  final client = HttpClient()..connectionTimeout = timeout;
+  try {
+    final uri = Uri.https('www.youtube.com', '/oembed', {'url': 'https://www.youtube.com/watch?v=$v', 'format': 'json'});
+    final req = await client.getUrl(uri).timeout(timeout);
+    req.headers.set('User-Agent', 'Starloom');
+    final res = await req.close().timeout(timeout);
+    if (res.statusCode != 200) {
+      await res.drain<void>().catchError((_) {});
+      return YtCheck(status: res.statusCode);
+    }
+    final text = await res.transform(utf8.decoder).join().timeout(timeout);
+    if (text.length > 64 * 1024) return const YtCheck(status: 200);
+    final j = jsonDecode(text);
+    if (j is! Map) return const YtCheck(status: 200);
+    return YtCheck(status: 200, title: j['title'] as String?, author: j['author_name'] as String?);
+  } catch (_) {
+    return const YtCheck();
+  } finally {
+    client.close(force: true);
+  }
+}

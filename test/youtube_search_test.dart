@@ -27,4 +27,13 @@ void main() {
     final r = await YouTubeSearch.instance.search('anything');
     expect(r.needKey, isTrue);
   });
+
+  test('oEmbed answers: blocked, missing, fine', () {
+    expect(const YtCheck(status: 401).problem, contains('only lets it play on YouTube'));
+    expect(const YtCheck(status: 403).blocked, isTrue);
+    expect(const YtCheck(status: 404).problem, contains('private'));
+    expect(const YtCheck(status: 200).problem, isNull);
+    // YouTube unreachable: don't block (the player decides).
+    expect(const YtCheck().problem, isNull);
+  });
 }

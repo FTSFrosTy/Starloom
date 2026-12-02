@@ -316,16 +316,12 @@ Future<void> showPlayYouTubeLink(BuildContext context) async {
     showPartyRequests(context, youtube: true);
     return;
   }
-  final scope = AppScope.of(context);
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final link = await showDialog<String>(
+  // The dialog plays the pick itself and stays open if it can't play.
+  await showDialog<void>(
     context: context,
     useRootNavigator: true,
     builder: (context) => const _YouTubeLinkDialog(),
   );
-  if (link == null || link.trim().isEmpty) return;
-  final err = await YouTubeSolo.instance.play(link, scope.player);
-  if (err != null) messenger?.showSnackBar(SnackBar(content: Text(err)));
 }
 
 class _YouTubeLinkDialog extends StatelessWidget {
@@ -346,8 +342,10 @@ class _YouTubeLinkDialog extends StatelessWidget {
             pickedText: null,
             noKeyText: 'YouTube search isn\'t turned on.',
             onPick: (url) async {
-              Navigator.of(context).pop(url);
-              return null;
+              final nav = Navigator.of(context);
+              final err = await YouTubeSolo.instance.play(url, AppScope.of(context).player);
+              if (err == null) nav.pop();
+              return err;
             },
           ),
         ),
