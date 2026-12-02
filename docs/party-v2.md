@@ -216,3 +216,16 @@ with search (`findPlayableVersion`: prefers "- Topic" audio, lyric/audio uploads
 and says so in a note. Without a search key the title can't be looked up, so it asks to turn
 search on. If the player refuses mid-play (error 101/150), the host's panel report (party) or the
 solo page's `ytRefused` JS handler triggers the same swap.
+
+## The player page lives on the web (Dec 2)
+
+Tested on Jacob's PC: Juice WRLD's official video plays fine embedded on a real site but YouTube
+answers "Video unavailable" when the embedding page is `http://127.0.0.1` (labels block
+local/IP embedders; no referrer at all gives 153). So the panel now loads
+`https://ftsfrosty.github.io/Starloom/player.html` (`site/player.html`, published to `gh-pages` by
+`.github/workflows/pages.yml`). The app drives it: party → `window.starloom.sync({v,pos,playing})`
+every 0.7 s from `PartyService.youtubeNow`; solo → `?mode=solo&v=`. The page reports back through
+the `starloomYt` handler (`page`, `ready`, `duration`, `error` with YouTube's code, `state`,
+`muted`); the host's panel feeds `PartyQueue.panelReport`. If the page doesn't say hello within
+12 s (offline, blocked), the panel falls back to the app's own local page for the rest of the run.
+Swaps for refused videos happen at most once (solo `_swapped`, party `_ytFromSwap`), no loops.

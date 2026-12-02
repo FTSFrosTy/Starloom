@@ -339,6 +339,7 @@ class PartyQueue extends ChangeNotifier {
       }
       final video = alt.video;
       if (video != null) {
+        _ytFromSwap.add(video.id);
         final r = await _addYouTube(video.url, by, host: host, swap: false);
         return (
           item: r.item,
@@ -621,14 +622,7 @@ class PartyQueue extends ChangeNotifier {
       // problem with the video), so it never skips the video by itself.
       final playerTrouble = body['player'] != null;
       if (fromHost) {
-        if (playerTrouble) {
-          _ytHostBroken.add(v);
-        } else {
-          _ytHostHeard.add(v);
-          // The video won't play here: line up the same song another way,
-          // then skip it (the tick skips once it's in _ytError).
-          if (!_ytError.contains(v) && _ytSwapping.add(v)) unawaited(_swapBlocked(v));
-        }
+        _hostSaysError(v, playerTrouble: playerTrouble);
       } else if (!playerTrouble) {
         _ytGuestError.add(v);
       }
@@ -647,8 +641,44 @@ class PartyQueue extends ChangeNotifier {
     await _json(res, {'ok': true});
   }
 
+  /// A report from the host's own YouTube panel (the app calls this
+  /// directly; no key needed). [error] is YouTube's error code.
+  void panelReport(String v, {int? durationMs, int? error}) {
+    if (_closed || !_videoId.hasMatch(v)) return;
+    if (!_items.any((i) => i.yt == v && i.status != 'denied')) return;
+    if (error != null) {
+      _hostSaysError(v, playerTrouble: !const {2, 100, 101, 150}.contains(error));
+    } else if (durationMs != null && durationMs > 0 && durationMs <= 24 * 3600 * 1000) {
+      _ytHostHeard.add(v);
+      _ytHostBroken.remove(v);
+      _useYouTubeDuration(v, durationMs);
+    }
+  }
+
+  void _hostSaysError(String v, {required bool playerTrouble}) {
+    if (playerTrouble) {
+      _ytHostBroken.add(v);
+      return;
+    }
+    _ytHostHeard.add(v);
+    if (_ytError.contains(v) || _ytSwapping.contains(v)) return;
+    if (_ytFromSwap.contains(v)) {
+      // Already a stand-in for another video: don't chain swaps, just skip.
+      _ytError.add(v);
+      notifyListeners();
+      return;
+    }
+    // The video won't play here: line up the same song another way (once),
+    // then skip it (the tick skips once it's in _ytError).
+    _ytSwapping.add(v);
+    unawaited(_swapBlocked(v));
+  }
+
   /// Videos being replaced after the player refused them.
   final Set<String> _ytSwapping = {};
+
+  /// Videos that were added as a stand-in for a refused one.
+  final Set<String> _ytFromSwap = {};
 
   Future<void> _swapBlocked(String v) async {
     try {
@@ -667,6 +697,7 @@ class PartyQueue extends ChangeNotifier {
       if (mine != null) {
         await _addSong(mine, item.by);
       } else if (video != null) {
+        _ytFromSwap.add(video.id);
         await _addYouTube(video.url, item.by, host: true, swap: false);
       }
     } catch (_) {
@@ -921,6 +952,8 @@ class PartyQueue extends ChangeNotifier {
     _ytGuestDuration.clear();
     _ytGuestError.clear();
     _ytStartedAt.clear();
+    _ytSwapping.clear();
+    _ytFromSwap.clear();
     _reservedBytes = 0;
     // Keep silence.wav for next time; uploads go.
     final dir = Directory(p.join(workDir, 'uploads'));

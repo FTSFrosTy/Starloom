@@ -149,6 +149,23 @@ class PartyService extends ChangeNotifier implements PartyGuest {
   /// shows (it plays the video itself, in step with the party).
   String? youtubeUrl;
 
+  /// Guest: the YouTube item the host is on (from the last `state`).
+  ({String v, int pos, int at, bool playing})? _ytGuest;
+
+  /// What the YouTube panel should show right now: the video, where in it
+  /// (ms) and whether it's playing. Null when the party isn't on a video.
+  ({String v, int posMs, bool playing})? get youtubeNow {
+    if (hosting) {
+      final v = queue?.youTubeIdOf(_player.current);
+      if (v == null) return null;
+      return (v: v, posMs: _player.position.inMilliseconds, playing: _player.playing);
+    }
+    final g = _ytGuest;
+    if (g == null || youtubeUrl == null) return null;
+    final pos = g.pos + (g.playing ? (_now + _offset - g.at) : 0);
+    return (v: g.v, posMs: max(0, pos), playing: g.playing && !selfPaused);
+  }
+
   /// Who's listening: guest id → (name, last seen).
   final Map<String, ({String name, int seen})> _listeners = {};
 
@@ -808,6 +825,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
       // A YouTube item: the YouTube panel plays it (in step by itself).
       final yt = song['yt'];
       if (yt is String && yt.isNotEmpty) {
+        _ytGuest = (v: yt, pos: pos, at: at, playing: hostPlaying);
         final url = '$base/yt?v=$yt';
         if (youtubeUrl != url) {
           youtubeUrl = url;
@@ -819,6 +837,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
         return;
       }
       if (youtubeUrl != null) youtubeUrl = null;
+      _ytGuest = null;
 
       final id = song['id'] as String;
       if (id != _songId) {

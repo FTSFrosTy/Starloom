@@ -29,6 +29,12 @@ class YouTubeSolo extends ChangeNotifier {
 
   /// The video on screen, with its title for finding another version.
   String? _v;
+
+  /// The video on screen (null when nothing is open).
+  String? get videoId => url == null ? null : _v;
+
+  /// Already swapped once for this pick: never swap again (no loops).
+  bool _swapped = false;
   String _title = '';
   String _author = '';
   PlayerService? _player;
@@ -50,6 +56,7 @@ class YouTubeSolo extends ChangeNotifier {
     }
     _player = player;
     _songs = songs;
+    _swapped = false;
     final check = await checkYouTubeVideo(v);
     var title = check.title ?? '';
     var author = check.author ?? '';
@@ -68,8 +75,15 @@ class YouTubeSolo extends ChangeNotifier {
 
   /// The player refused the video on screen (the page told us): play the
   /// same song another way.
-  Future<void> playerRefused(String v) async {
+  Future<void> playerRefused(String v, {int? code}) async {
     if (v != _v || url == null) return;
+    if (_swapped) {
+      // The stand-in was refused too: stop here and say so.
+      note = 'YouTube wouldn\'t play this version either${code == null ? '' : ' (error $code)'}. '
+          'Try another upload of the song, or open it on YouTube.';
+      notifyListeners();
+      return;
+    }
     final r = await _instead(v, _title, _author);
     if (r.error != null && url != null && _v == v) {
       note = r.error;
@@ -78,6 +92,7 @@ class YouTubeSolo extends ChangeNotifier {
   }
 
   Future<YtPick> _instead(String v, String title, String author) async {
+    _swapped = true;
     final player = _player;
     if (title.isNotEmpty && player != null) {
       final mine = findLocalCopy(_songs?.call() ?? const [], title, author);
