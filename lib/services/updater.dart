@@ -460,7 +460,9 @@ class UpdateBanner extends StatelessWidget {
                       if (close != null)
                         IconButton(
                           onPressed: close,
-                          tooltip: 'Hide',
+                          // No tooltip: this pill sits above the app's navigator,
+                          // where there's no overlay to show one in. Hovering it
+                          // threw and replaced the pill with a blank error box.
                           visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.close_rounded, size: 18, color: Clay.ash),
                         ),
