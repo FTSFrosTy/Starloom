@@ -72,4 +72,27 @@ void main() {
     expect(d.isLiked('y'), isTrue);
     expect(d.likesModifiedMs, 77);
   });
+
+  test('a like is written to disk straight away', () async {
+    final storage = FakeStorage();
+    final d = UserData(storage);
+    await d.init();
+    d.toggleLike('a');
+    await Future<void>.delayed(Duration.zero);
+    expect((storage.files['user.json'] as Map)['liked'], ['a']);
+  });
+
+  test('restoreLikes only adds, and respects later unlikes', () async {
+    final d = await open({'liked': ['a'], 'likesModifiedMs': 100});
+    d.toggleLike('b');
+    d.toggleLike('b'); // unliked just now
+    final n = d.restoreLikes({
+      'liked': ['b', 'c', 'a'],
+      'likesModifiedMs': 50,
+    });
+    expect(n, 1); // only c: b was unliked after the backup, a is still liked
+    expect(d.isLiked('c'), isTrue);
+    expect(d.isLiked('a'), isTrue);
+    expect(d.isLiked('b'), isFalse);
+  });
 }

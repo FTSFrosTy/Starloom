@@ -14,6 +14,7 @@ import '../widgets/youtube_picker.dart';
 import 'home_shell.dart';
 import 'sync_screen.dart';
 import 'watch_screen.dart';
+import '../widgets/likes_backups.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -108,6 +109,15 @@ class SettingsScreen extends StatelessWidget {
                       style: Clay.book(14.5),
                     ),
                   ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: Icon(Icons.restore_rounded, color: Clay.candle),
+                    label: Text('Bring back liked songs from a backup', style: TextStyle(color: Clay.candle)),
+                    onPressed: () => showLikesBackups(context),
+                  ),
+                ),
               ],
             ),
             _Section(

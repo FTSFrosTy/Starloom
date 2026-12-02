@@ -90,6 +90,8 @@ Future<void> _start() async {
   });
 
   final storage = await Storage.open();
+  // A copy of your likes and playlists once a day, before anything loads.
+  await storage.dailySnapshot();
   final prefs = AppPrefs(storage);
   final library = Library(storage);
   final playlists = PlaylistStore(storage);

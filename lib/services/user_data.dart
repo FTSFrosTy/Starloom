@@ -83,7 +83,48 @@ class UserData extends ChangeNotifier {
       likeEvents[id] = t;
     }
     likesModifiedMs = now;
-    _changed();
+    notifyListeners();
+    // A like is saved straight away, not with the batched play counts, so
+    // closing the app (or an update restarting it) right after can't lose it.
+    _saveTimer?.cancel();
+    save();
+  }
+
+  /// Saved copies of your likes and playlists, newest first.
+  Future<List<Snapshot>> backups() => _storage.listSnapshots();
+
+  /// Brings back likes from a backup of user.json. Only adds: a song you
+  /// liked or unliked since then keeps what you did last. Returns how many
+  /// songs came back.
+  int restoreLikes(Object? saved) {
+    if (saved is! Map) return 0;
+    final incoming = <String, int>{};
+    final ev = saved['likeEvents'];
+    if (ev is Map) {
+      ev.forEach((k, v) {
+        if (k is String && v is num && v > 0) incoming[k] = v.toInt();
+      });
+    }
+    final list = ((saved['liked'] as List?) ?? const []).whereType<String>().toList();
+    final base = (saved['likesModifiedMs'] as num?)?.toInt() ?? 1000000;
+    for (var i = 0; i < list.length; i++) {
+      incoming.putIfAbsent(list[i], () => max(1, base - i));
+    }
+    var n = 0;
+    incoming.forEach((id, t) {
+      final cur = likeEvents[id];
+      if (cur != null && cur.abs() >= t) return; // you changed it since
+      if (cur == null || cur < 0) {
+        likeEvents[id] = t;
+        n++;
+      }
+    });
+    if (n > 0) {
+      _rebuildLiked();
+      _saveTimer?.cancel();
+      save();
+    }
+    return n;
   }
 
   /// Replace the liked list (older sync format). Keeps each id once.

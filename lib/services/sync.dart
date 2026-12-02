@@ -199,6 +199,8 @@ class SyncService extends ChangeNotifier {
   /// Merge [remote] into this device: newer playlist wins, deletions stick,
   /// newer likes list wins. Song keys become local ids where we have the file.
   Future<void> _applyMerged(Map<String, Object?> remote) async {
+    // Keep a copy of likes and playlists from before the merge.
+    await _storage.snapshot('before-sync');
     final local = _localState();
     final byKey = {for (final s in _library.songs) keyOf(s): s.id};
     String toLocal(String id) {
