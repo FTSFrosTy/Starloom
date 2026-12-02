@@ -199,7 +199,7 @@ if(on){if(last&&last.song&&last.song.yt&&last.playing)ytPlayNow();au.play().catc
 clock();tick();ticker=setInterval(tick,1000);setInterval(clock,30000);
 
 function msg(t,bad){const m=\$('rmsg');m.textContent=t||'';m.className=bad?'msg bad':'msg'}
-function done(j){if(j&&j.ok){msg(j.pending?'Sent! Waiting for the host to OK it.':'Added to the queue.');loadQueue();return true}msg((j&&j.error)||'That didn’t work.',true);return false}
+function done(j){if(j&&j.ok){msg(j.note?j.note+(j.pending?' Waiting for the host to OK it.':''):(j.pending?'Sent! Waiting for the host to OK it.':'Added to the queue.'));loadQueue();return true}msg((j&&j.error)||'That didn’t work.',true);return false}
 async function post(path,body){const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});try{return await r.json()}catch(e){return {ok:false,error:'The host didn’t answer ('+r.status+').'}}}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function fmt(ms){if(!ms)return '';const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}

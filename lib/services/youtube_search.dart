@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/models.dart' show Song;
 import 'storage.dart';
 
 /// One video from a YouTube search.
@@ -89,6 +90,19 @@ class YouTubeSearch extends ChangeNotifier {
     await _storage?.write('youtube.json', {'key': _key});
     notifyListeners();
     return null;
+  }
+
+  /// Title and channel of one video (1 unit), for videos YouTube's oEmbed
+  /// won't describe because they only play on YouTube.
+  Future<({String title, String channel})?> videoInfo(String id) async {
+    final key = _key;
+    if (key == null || key.isEmpty) return null;
+    final r = await _get('videos', {'part': 'snippet', 'id': id}, key);
+    final items = r.json?['items'];
+    if (items is! List || items.isEmpty || items.first is! Map) return null;
+    final sn = (items.first as Map)['snippet'] as Map?;
+    if (sn == null) return null;
+    return (title: _unescape('${sn['title'] ?? ''}'), channel: _unescape('${sn['channelTitle'] ?? ''}'));
   }
 
   /// Videos matching [q] that can play outside YouTube (embeddable).
@@ -273,5 +287,89 @@ Future<YtCheck> checkYouTubeVideo(String v, {Duration timeout = const Duration(s
     return const YtCheck();
   } finally {
     client.close(force: true);
+  }
+}
+
+/// What adding or playing a YouTube link came to: an error, or it worked
+/// (with a note when something else plays in its place).
+typedef YtPick = ({String? error, String? note});
+
+/// The artist and song name in a YouTube title like
+/// "Juice WRLD - Party By Myself (Official Video)" by "JuiceWRLDVEVO".
+({String artist, String song}) guessSong(String title, String author) {
+  var t = title.replaceAll(RegExp(r'\s*[\(\[\{][^\)\]\}]*[\)\]\}]'), ' ');
+  t = t.replaceAll(RegExp(r'\b(official\s+(music\s+)?(video|audio|visuali[sz]er|lyric\s+video)|lyrics?|audio|hd|hq|4k|music\s+video)\b', caseSensitive: false), ' ');
+  t = t.replaceAll(RegExp(r'\s*\|.*$'), '');
+  var artist = author
+      .replaceAll(RegExp(r'\s*-\s*Topic$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'VEVO$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s*(Official)?\s*$', caseSensitive: false), '')
+      .trim();
+  var song = t;
+  final dash = RegExp(r'\s+[-–—]\s+').firstMatch(t);
+  if (dash != null) {
+    artist = t.substring(0, dash.start).trim();
+    song = t.substring(dash.end).trim();
+  }
+  song = song.replaceAll(RegExp(r'\s+(ft|feat)\.?\s.*$', caseSensitive: false), '');
+  song = song.replaceAll(RegExp(r'["“”]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  artist = artist.replaceAll(RegExp(r'\s+(ft|feat|x|&)\.?\s.*$', caseSensitive: false), '').trim();
+  return (artist: artist, song: song.isEmpty ? title.trim() : song);
+}
+
+/// Lower case letters and digits only ("Party By Myself!" → "partybymyself").
+String normSong(String s) => s.toLowerCase().replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '').replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+/// Your own copy of the song a YouTube video is, if you have it.
+Song? findLocalCopy(List<Song> songs, String title, String author) {
+  final g = guessSong(title, author);
+  final want = normSong(g.song);
+  if (want.length < 2) return null;
+  final artist = normSong(g.artist);
+  Song? titleOnly;
+  var titleOnlyCount = 0;
+  for (final s in songs) {
+    if (s.path.startsWith('http')) continue;
+    if (normSong(s.title) != want) continue;
+    final a = normSong(s.artist);
+    if (artist.isNotEmpty && a.isNotEmpty && (a.contains(artist) || artist.contains(a))) return s;
+    titleOnly = s;
+    titleOnlyCount++;
+  }
+  // Same name and only one of them: good enough when the artist is unclear.
+  return titleOnlyCount == 1 && artist.isEmpty ? titleOnly : null;
+}
+
+extension YouTubeAlternatives on YouTubeSearch {
+  /// Another upload of the same song that plays outside YouTube (an
+  /// artist's "Topic" audio, a lyric video…), or null. Needs search on.
+  Future<YtVideo?> findPlayableVersion(String title, String author, {String? notId}) async {
+    if (!hasKey) return null;
+    final g = guessSong(title, author);
+    final want = normSong(g.song);
+    if (want.isEmpty) return null;
+    final artist = normSong(g.artist);
+    final r = await search('${g.artist} ${g.song} audio'.trim());
+    YtVideo? best;
+    var bestScore = 0;
+    for (final v in r.videos) {
+      if (v.id == notId) continue;
+      final t = normSong(v.title);
+      if (!t.contains(want)) continue;
+      final ch = v.channel.toLowerCase();
+      var score = 10;
+      if (artist.isNotEmpty && (normSong(v.channel).contains(artist) || t.contains(artist))) score += 5;
+      if (ch.endsWith(' - topic')) score += 8;
+      if (RegExp(r'lyric|audio', caseSensitive: false).hasMatch(v.title)) score += 3;
+      if (RegExp(r'remix|slowed|sped|reverb|8d|nightcore|cover|instrumental|karaoke|live', caseSensitive: false).hasMatch(v.title) &&
+          !RegExp(r'remix|slowed|sped|reverb|8d|nightcore|cover|instrumental|karaoke|live', caseSensitive: false).hasMatch(title)) {
+        score -= 9;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return bestScore >= 10 ? best : null;
   }
 }

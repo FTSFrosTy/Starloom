@@ -134,6 +134,15 @@ class _YouTubePanelState extends State<_YouTubePanel> {
       onWebViewCreated: (c) {
         _web = c;
         _loaded = widget.url;
+        // The solo page says when YouTube refuses a video here, so the
+        // same song can be found another way.
+        c.addJavaScriptHandler(
+          handlerName: 'ytRefused',
+          callback: (args) {
+            if (args.isNotEmpty) unawaited(YouTubeSolo.instance.playerRefused('${args.first}'));
+            return null;
+          },
+        );
       },
       // Our own page only; links inside the YouTube player (its logo,
       // "Watch on YouTube") stay out of the panel.
@@ -187,8 +196,9 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     final full = wide ? 360.0 : (size.width - 24).clamp(160.0, 520.0);
     final w = _small ? 160.0 : full;
     final h = w * 9 / 16;
-    final note = Platform.isIOS && !_small;
-    final panel = Size(w + 10, h + 10 + (note ? 22 : 0));
+    final soloNote = widget.onClose != null && !_small ? YouTubeSolo.instance.note : null;
+    final note = Platform.isIOS && !_small && soloNote == null;
+    final panel = Size(w + 10, h + 10 + (note ? 22 : 0) + (soloNote != null ? 36 : 0));
 
     return Align(
       alignment: _corner,
@@ -257,6 +267,14 @@ class _YouTubePanelState extends State<_YouTubePanel> {
                       ]),
                     ),
                   ]),
+                  if (soloNote != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
+                      child: SizedBox(
+                        width: w - 16,
+                        child: Text(soloNote, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 11.5)),
+                      ),
+                    ),
                   if (note)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
@@ -343,9 +361,10 @@ class _YouTubeLinkDialog extends StatelessWidget {
             noKeyText: 'YouTube search isn\'t turned on.',
             onPick: (url) async {
               final nav = Navigator.of(context);
-              final err = await YouTubeSolo.instance.play(url, AppScope.of(context).player);
-              if (err == null) nav.pop();
-              return err;
+              final scope = AppScope.of(context);
+              final r = await YouTubeSolo.instance.play(url, scope.player, () => scope.library.songs);
+              if (r.error == null) nav.pop();
+              return r;
             },
           ),
         ),

@@ -15,7 +15,7 @@ void main() {
             ]),
             onPick: (url) async {
               picked.add(url);
-              return null;
+              return (error: null, note: null);
             },
           ),
         ),
@@ -45,7 +45,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SingleChildScrollView(
-          child: YouTubePicker(search: (q) async => const YtSearch([], needKey: true), onPick: (_) async => null),
+          child: YouTubePicker(search: (q) async => const YtSearch([], needKey: true), onPick: (_) async => (error: null, note: null)),
         ),
       ),
     ));

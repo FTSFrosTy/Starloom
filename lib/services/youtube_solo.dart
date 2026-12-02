@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'party.dart';
+import '../models/models.dart' show Song;
 import 'party_types.dart' show youTubeId;
 import 'player_service.dart';
 import 'youtube_search.dart';
@@ -26,25 +27,94 @@ class YouTubeSolo extends ChangeNotifier {
   /// The page the panel shows, or null when nothing is open.
   String? url;
 
-  /// Opens [link] in the panel and pauses your own music. Returns an error
-  /// message, or null when it worked.
-  Future<String?> play(String link, PlayerService player) async {
+  /// The video on screen, with its title for finding another version.
+  String? _v;
+  String _title = '';
+  String _author = '';
+  PlayerService? _player;
+  List<Song> Function()? _songs;
+
+  /// A short line under the video when something else plays in place of
+  /// what was picked (null otherwise).
+  String? note;
+
+  /// Opens [link] in the panel and pauses your own music. A video whose
+  /// owner only allows it on YouTube is swapped for your own copy of the
+  /// song, or another upload of it that plays here.
+  Future<YtPick> play(String link, PlayerService player, List<Song> Function() songs) async {
     final v = youTubeId(link.trim());
-    if (v == null) return 'That doesn\'t look like a YouTube link.';
+    if (v == null) return (error: 'That doesn\'t look like a YouTube link.', note: null);
     final party = PartyService.instance;
     if (party.hosting || party.inParty) {
-      return 'You\'re in a listening party. Add the link to the party instead, so everyone hears it.';
+      return (error: 'You\'re in a listening party. Add the link to the party instead, so everyone hears it.', note: null);
     }
+    _player = player;
+    _songs = songs;
     final check = await checkYouTubeVideo(v);
-    if (check.problem != null) return check.problem;
+    var title = check.title ?? '';
+    var author = check.author ?? '';
+    if (check.blocked) {
+      if (title.isEmpty) {
+        final info = await YouTubeSearch.instance.videoInfo(v);
+        title = info?.title ?? '';
+        author = info?.channel ?? '';
+      }
+      return _instead(v, title, author);
+    }
+    if (check.problem != null) return (error: check.problem, note: null);
+    final err = await _open(v, title, author, null);
+    return (error: err, note: null);
+  }
+
+  /// The player refused the video on screen (the page told us): play the
+  /// same song another way.
+  Future<void> playerRefused(String v) async {
+    if (v != _v || url == null) return;
+    final r = await _instead(v, _title, _author);
+    if (r.error != null && url != null && _v == v) {
+      note = r.error;
+      notifyListeners();
+    }
+  }
+
+  Future<YtPick> _instead(String v, String title, String author) async {
+    final player = _player;
+    if (title.isNotEmpty && player != null) {
+      final mine = findLocalCopy(_songs?.call() ?? const [], title, author);
+      if (mine != null) {
+        close();
+        await player.playSongs([mine], 0, from: 'Your library');
+        return (error: null, note: 'That video only plays on YouTube itself, so your own copy of "${mine.title}" is playing.');
+      }
+      final alt = await YouTubeSearch.instance.findPlayableVersion(title, author, notId: v);
+      if (alt != null) {
+        final line = 'The original only plays on YouTube itself, so this is "${alt.title}" (${alt.channel}).';
+        final err = await _open(alt.id, alt.title, alt.channel, line);
+        return (error: err, note: err == null ? line : null);
+      }
+    }
+    return (
+      error: YouTubeSearch.instance.hasKey
+          ? 'That video only plays on YouTube itself, and no other upload of it was found. Try searching for a lyrics video of the song.'
+          : 'That video only plays on YouTube itself. Turn on YouTube search and Starloom will find a version that plays here by itself.',
+      note: null,
+    );
+  }
+
+  Future<String?> _open(String v, String title, String author, String? line) async {
     try {
       await _start();
     } catch (e) {
       return 'Couldn\'t open the YouTube player: $e';
     }
     try {
-      if (player.playing) await player.togglePlay();
+      final p = _player;
+      if (p != null && p.playing) await p.togglePlay();
     } catch (_) {}
+    _v = v;
+    _title = title;
+    _author = author;
+    note = line;
     url = 'http://127.0.0.1:${_server!.port}/s/$_token/play?v=$v&n=${DateTime.now().millisecondsSinceEpoch}';
     notifyListeners();
     return null;
@@ -53,6 +123,7 @@ class YouTubeSolo extends ChangeNotifier {
   void close() {
     if (url == null) return;
     url = null;
+    note = null;
     notifyListeners();
   }
 
@@ -115,6 +186,7 @@ f.setAttribute('title','YouTube video player');
 document.getElementById('wrap').appendChild(f);
 function say(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='flex'}
 window.onYouTubeIframeAPIReady=()=>{new YT.Player('ytp',{events:{onError:e=>{const c=Number(e.data);
+if((c===101||c===150)&&window.flutter_inappwebview&&window.flutter_inappwebview.callHandler){say('Finding a version that plays here…');window.flutter_inappwebview.callHandler('ytRefused','$v');return}
 if(c===101||c===150)say('The owner of this video only lets it play on YouTube itself. Close this and try another upload of the song: a lyrics video or an "audio" upload usually works.');
 else if(c===100||c===2)say('That video doesn’t exist any more, or it’s private.');
 else say('YouTube couldn’t play this here (error '+c+'). Close it and try again.')}}})};

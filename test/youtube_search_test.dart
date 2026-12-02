@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starloom/models/models.dart';
 import 'package:starloom/services/youtube_search.dart';
 
 void main() {
@@ -35,5 +36,26 @@ void main() {
     expect(const YtCheck(status: 200).problem, isNull);
     // YouTube unreachable: don't block (the player decides).
     expect(const YtCheck().problem, isNull);
+  });
+
+  test('guessSong reads YouTube titles', () {
+    var g = guessSong('Juice WRLD - Party By Myself (Official Video)', 'JuiceWRLDVEVO');
+    expect(g.artist, 'Juice WRLD');
+    expect(g.song, 'Party By Myself');
+    g = guessSong('Party By Myself', 'Juice WRLD - Topic');
+    expect(g.artist, 'Juice WRLD');
+    expect(g.song, 'Party By Myself');
+    g = guessSong('Juice WRLD "Party By Myself" (Official Lyric Video)', 'Juice WRLD');
+    expect(normSong(g.song), contains('partybymyself'));
+    g = guessSong('Travis Scott - SICKO MODE ft. Drake', 'TravisScottVEVO');
+    expect(g.song, 'SICKO MODE');
+  });
+
+  test('findLocalCopy matches your own song', () {
+    Song song(String id, String title, String artist) => Song(
+        id: id, path: '/m/$id.mp3', title: title, artist: artist, album: '', durationMs: 1, size: 1, modifiedMs: 1, hasTags: true);
+    final lib = [song('a', 'Party By Myself', 'Juice WRLD'), song('b', 'Lucid Dreams', 'Juice WRLD'), song('c', 'Party By Myself', 'Other')];
+    expect(findLocalCopy(lib, 'Juice WRLD - Party By Myself (Official Video)', 'JuiceWRLDVEVO')?.id, 'a');
+    expect(findLocalCopy(lib, 'Robbery (Official Video)', 'Juice WRLD'), isNull);
   });
 }

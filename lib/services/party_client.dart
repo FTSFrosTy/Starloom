@@ -53,10 +53,15 @@ class PartyClient {
   Future<String?> requestSong(String hostSongId) =>
       _request({'by': name, 'kind': 'song', 'id': hostSongId});
 
-  Future<String?> requestYouTube(String url) async {
+  /// `note` says when the host plays something else in its place (the
+  /// video only plays on YouTube itself).
+  Future<YtPick> requestYouTube(String url) async {
     url = url.trim();
-    if (youTubeId(url) == null) return 'That doesn\'t look like a YouTube link.';
-    return _request({'by': name, 'kind': 'youtube', 'url': url});
+    if (youTubeId(url) == null) return (error: 'That doesn\'t look like a YouTube link.', note: null);
+    final r = await _send('POST', 'request', body: {'by': name, 'kind': 'youtube', 'url': url});
+    final err = _outcome(r);
+    final note = r.json?['note'];
+    return (error: err, note: err == null && note is String ? note : null);
   }
 
   /// Sends one of your own song files to the host for this party.

@@ -275,19 +275,19 @@ class _RequestSheetState extends State<_RequestSheet> {
 
   // ---- YouTube ----------------------------------------------------------
 
-  Future<String?> _addYouTubeUrl(String url) async {
+  Future<YtPick> _addYouTubeUrl(String url) async {
     final q = _party.queue;
     final c = _party.client;
-    final String? err;
+    final YtPick r;
     if (q != null) {
-      err = await q.addYouTube(url, by: _party.name);
+      r = await q.addYouTube(url, by: _party.name);
     } else if (c != null) {
-      err = await c.requestYouTube(url);
+      r = await c.requestYouTube(url);
     } else {
-      err = 'You\'re not in a party any more.';
+      r = (error: 'You\'re not in a party any more.', note: null);
     }
     unawaited(_refreshQueue());
-    return err;
+    return r;
   }
 
   // ---- your songs -------------------------------------------------------

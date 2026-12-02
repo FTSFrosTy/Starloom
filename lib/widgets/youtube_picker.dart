@@ -27,8 +27,9 @@ class YouTubePicker extends StatefulWidget {
   /// Runs a search (on this device, or at the party's host).
   final Future<YtSearch> Function(String q) search;
 
-  /// Called with a YouTube link. Returns an error message, or null.
-  final Future<String?> Function(String url) onPick;
+  /// Called with a YouTube link: an error, or it worked (with a note when
+  /// something else plays in its place).
+  final Future<YtPick> Function(String url) onPick;
   final String pickLabel;
 
   /// Shown after a pick worked (null: say nothing).
@@ -133,7 +134,8 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
   Future<void> _pick(String url, String id, {String? title}) async {
     if (_picked[id] != null) return;
     setState(() => _picked[id] = '…');
-    final err = await widget.onPick(url);
+    final r = await widget.onPick(url);
+    final err = r.error;
     if (!mounted) return;
     setState(() {
       if (err == null) {
@@ -142,15 +144,15 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
       } else {
         _picked.remove(id);
         // Blocked outside YouTube: line up a search for another upload.
-        if (title != null && title != 'YouTube video' && err.contains('only lets it play on YouTube')) {
+        if (title != null && title != 'YouTube video' && (err.contains('only plays on YouTube') || err.contains('only lets it play on YouTube'))) {
           _text.text = '${title.replaceAll(RegExp(r'\s*[\(\[][^\)\]]*(video|visualizer|official)[^\)\]]*[\)\]]', caseSensitive: false), '').trim()} lyrics';
         }
       }
     });
     if (err != null) {
       _say(err, error: true);
-    } else if (widget.pickedText != null) {
-      _say(widget.pickedText);
+    } else if (r.note != null || widget.pickedText != null) {
+      _say(r.note ?? widget.pickedText);
     }
   }
 

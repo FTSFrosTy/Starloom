@@ -167,10 +167,10 @@ class PartyQueue extends ChangeNotifier {
       _json(res, {'ok': false, 'error': message}, status: status);
 
   /// Answer for `request` and `upload`.
-  Future<void> _answer(HttpResponse res, ({PartyItem? item, String? error}) r) async {
+  Future<void> _answer(HttpResponse res, ({PartyItem? item, String? error}) r, {String? note}) async {
     final item = r.item;
     if (item == null) return _error(res, r.error ?? 'Couldn\'t add that.');
-    await _json(res, {'ok': true, 'item': item.toJson(), 'pending': item.status == 'pending'});
+    await _json(res, {'ok': true, 'item': item.toJson(), 'pending': item.status == 'pending', 'note': ?note});
   }
 
   /// Reads a small JSON body (at most 64 KB). Null when it isn't valid.
@@ -246,7 +246,8 @@ class PartyQueue extends ChangeNotifier {
       case 'youtube':
         final url = body['url'];
         if (url is! String || url.length > 2000) return _error(res, 'That isn\'t a YouTube link.');
-        await _answer(res, await _addYouTube(url, by, host: false));
+        final r = await _addYouTube(url, by, host: false);
+        await _answer(res, (item: r.item, error: r.error), note: r.note);
       default:
         await _error(res, 'Unknown kind of request.');
     }
@@ -288,33 +289,78 @@ class PartyQueue extends ChangeNotifier {
 
   // ---- YouTube --------------------------------------------------------
 
-  /// The host adds a YouTube link itself. Returns an error message or null.
-  Future<String?> addYouTube(String url, {required String by}) async {
+  /// The host adds a YouTube link itself.
+  Future<YtPick> addYouTube(String url, {required String by}) async {
     try {
       final r = await _addYouTube(url, _clean(by, fallback: hostName), host: true);
-      return r.error;
+      return (error: r.item == null ? r.error : null, note: r.note);
     } catch (e) {
-      return 'Couldn\'t add that video: $e';
+      return (error: 'Couldn\'t add that video: $e', note: null);
     }
   }
 
-  Future<({PartyItem? item, String? error})> _addYouTube(String url, String by, {required bool host}) async {
-    if (_closed) return (item: null, error: 'The party has ended.');
+  /// Something that plays in place of a video whose owner only allows it
+  /// on YouTube: the host's own copy of the song, else another upload of it.
+  Future<({Song? song, YtVideo? video})> _standIn(String title, String author, String notId) async {
+    if (title == 'YouTube video') {
+      // oEmbed won't name videos that only play on YouTube; the API will.
+      final info = await YouTubeSearch.instance.videoInfo(notId);
+      if (info == null) return (song: null, video: null);
+      title = info.title;
+      author = info.channel;
+    }
+    final mine = findLocalCopy(library.songs, title, author);
+    if (mine != null) return (song: mine, video: null);
+    final alt = await YouTubeSearch.instance.findPlayableVersion(title, author, notId: notId);
+    return (song: null, video: alt);
+  }
+
+  Future<({PartyItem? item, String? error, String? note})> _addYouTube(String url, String by,
+      {required bool host, bool swap = true}) async {
+    if (_closed) return (item: null, error: 'The party has ended.', note: null);
     final v = youTubeId(url.trim());
-    if (v == null) return (item: null, error: 'That isn\'t a YouTube link.');
+    if (v == null) return (item: null, error: 'That isn\'t a YouTube link.', note: null);
     final limit = _limitFor(by, host: host);
-    if (limit != null) return (item: null, error: limit);
+    if (limit != null) return (item: null, error: limit, note: null);
     bool dup() => _items.any((i) => i.yt == v && _unplayed(i));
-    if (dup()) return (item: null, error: 'That video is already on its way.');
+    if (dup()) return (item: null, error: 'That video is already on its way.', note: null);
     final meta = await _oEmbed(v);
-    // Its owner only allows it on YouTube, or it's gone: say so now
-    // instead of queueing a video nobody can play.
-    if (meta.problem != null) return (item: null, error: meta.problem);
+    if (meta.blocked && swap) {
+      // Its owner only allows it on YouTube: play the same song another way.
+      final alt = await _standIn(meta.title, meta.author, v);
+      final mine = alt.song;
+      if (mine != null) {
+        final r = await _addSong(mine, by);
+        return (
+          item: r.item,
+          error: r.error,
+          note: r.item == null ? null : 'That video only plays on YouTube itself, so $hostName\'s own copy of "${mine.title}" plays instead.',
+        );
+      }
+      final video = alt.video;
+      if (video != null) {
+        final r = await _addYouTube(video.url, by, host: host, swap: false);
+        return (
+          item: r.item,
+          error: r.error,
+          note: r.item == null ? null : 'That video only plays on YouTube itself, so "${video.title}" (${video.channel}) plays instead.',
+        );
+      }
+      return (
+        item: null,
+        error: YouTubeSearch.instance.hasKey
+            ? 'That video only plays on YouTube itself, and no other upload of it was found. Try a lyrics video of the song.'
+            : 'That video only plays on YouTube itself. Turn on YouTube search (YouTube tab on the host) and Starloom will find a version that plays by itself.',
+        note: null,
+      );
+    }
+    // Gone or private: say so now instead of queueing a dead video.
+    if (meta.problem != null) return (item: null, error: meta.problem, note: null);
     // Checked again: the lookup took a moment and others may have asked too.
-    if (_closed) return (item: null, error: 'The party has ended.');
-    if (dup()) return (item: null, error: 'That video is already on its way.');
+    if (_closed) return (item: null, error: 'The party has ended.', note: null);
+    if (dup()) return (item: null, error: 'That video is already on its way.', note: null);
     final again = _limitFor(by, host: host);
-    if (again != null) return (item: null, error: again);
+    if (again != null) return (item: null, error: again, note: null);
     final item = PartyItem(
       key: _newKey(),
       kind: PartyItemKind.youtube,
@@ -331,22 +377,23 @@ class PartyQueue extends ChangeNotifier {
       if (err != null) {
         _items.remove(item);
         notifyListeners();
-        return (item: null, error: err);
+        return (item: null, error: err, note: null);
       }
     }
     notifyListeners();
-    return (item: item, error: null);
+    return (item: item, error: null, note: null);
   }
 
   /// Title and channel from YouTube's public oEmbed endpoint (metadata
   /// only; nothing else is fetched from YouTube), and whether the video can
   /// play outside YouTube at all.
-  Future<({String title, String author, String? problem})> _oEmbed(String v) async {
+  Future<({String title, String author, String? problem, bool blocked})> _oEmbed(String v) async {
     final c = await checkYouTubeVideo(v);
     return (
       title: _clean(c.title, max: 200, fallback: 'YouTube video'),
       author: _clean(c.author, max: 100),
       problem: c.problem,
+      blocked: c.blocked,
     );
   }
 
@@ -578,7 +625,9 @@ class PartyQueue extends ChangeNotifier {
           _ytHostBroken.add(v);
         } else {
           _ytHostHeard.add(v);
-          if (_ytError.add(v)) notifyListeners();
+          // The video won't play here: line up the same song another way,
+          // then skip it (the tick skips once it's in _ytError).
+          if (!_ytError.contains(v) && _ytSwapping.add(v)) unawaited(_swapBlocked(v));
         }
       } else if (!playerTrouble) {
         _ytGuestError.add(v);
@@ -596,6 +645,36 @@ class PartyQueue extends ChangeNotifier {
       }
     }
     await _json(res, {'ok': true});
+  }
+
+  /// Videos being replaced after the player refused them.
+  final Set<String> _ytSwapping = {};
+
+  Future<void> _swapBlocked(String v) async {
+    try {
+      PartyItem? item;
+      for (final i in _items.reversed) {
+        if (i.yt == v && (i.status == 'playing' || i.status == 'queued')) {
+          item = i;
+          break;
+        }
+      }
+      if (item == null || _closed) return;
+      final alt = await _standIn(item.title, item.artist, v);
+      if (_closed) return;
+      final mine = alt.song;
+      final video = alt.video;
+      if (mine != null) {
+        await _addSong(mine, item.by);
+      } else if (video != null) {
+        await _addYouTube(video.url, item.by, host: true, swap: false);
+      }
+    } catch (_) {
+    } finally {
+      _ytSwapping.remove(v);
+      _ytError.add(v);
+      notifyListeners();
+    }
   }
 
   void _useYouTubeDuration(String v, int ms) {

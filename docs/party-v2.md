@@ -206,3 +206,13 @@ Keep the stubs' public API: `PartyClient(base, name)` with `search`,
 - App: `lib/widgets/youtube_picker.dart` (party YouTube tab + Home's "Play a YouTube link"):
   search, paste button, clipboard link auto-fills (also when coming back from YouTube),
   Open YouTube (url_launcher), "Turn on YouTube search" key setup with plain steps.
+
+## Videos that only play on YouTube (Dec 2)
+
+Some owners (often labels, e.g. official music videos) turn off playing outside YouTube.
+oEmbed answers 401 for those (`checkYouTubeVideo`). Instead of failing, Starloom plays the same
+song another way: the host's/your own library copy (`findLocalCopy`), else another upload found
+with search (`findPlayableVersion`: prefers "- Topic" audio, lyric/audio uploads, skips remixes),
+and says so in a note. Without a search key the title can't be looked up, so it asks to turn
+search on. If the player refuses mid-play (error 101/150), the host's panel report (party) or the
+solo page's `ytRefused` JS handler triggers the same swap.
