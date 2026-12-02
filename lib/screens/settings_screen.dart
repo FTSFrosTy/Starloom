@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/app_scope.dart';
 import '../services/updater.dart';
+import '../services/youtube_search.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
+import '../widgets/youtube_panel.dart';
+import '../widgets/youtube_picker.dart';
 import 'home_shell.dart';
 import 'sync_screen.dart';
 import 'watch_screen.dart';
@@ -236,6 +239,51 @@ class SettingsScreen extends StatelessWidget {
                     value: scope.prefs.animateUnfocused,
                     onChanged: scope.prefs.setAnimateUnfocused,
                   ),
+              ],
+            ),
+            _Section(
+              title: 'YouTube',
+              seed: 1010,
+              children: [
+                ListenableBuilder(
+                  listenable: YouTubeSearch.instance,
+                  builder: (context, _) {
+                    final on = YouTubeSearch.instance.hasKey;
+                    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Icon(on ? Icons.check_circle_rounded : Icons.error_outline_rounded, color: on ? Clay.moss : Clay.pumpkin, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(on ? 'YouTube search is on' : 'YouTube search is off',
+                              style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700, fontSize: 16)),
+                        ),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text(
+                        on
+                            ? 'You (and guests in your parties) can search YouTube by song name, and videos that only play on YouTube get swapped for a version that plays here.'
+                            : 'Pasting YouTube links works now. To search YouTube by song name, and to auto-swap videos that only play on YouTube, add a free key from Google (about 2 minutes).',
+                        style: Clay.book(14),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        ClayButton(
+                          label: on ? 'Change YouTube key' : 'Turn on YouTube search',
+                          icon: Icons.key_rounded,
+                          color: on ? Clay.plum : Clay.candle,
+                          seed: 33,
+                          onTap: () => showYouTubeKeyDialog(context),
+                        ),
+                        ClayButton(
+                          label: 'Play a YouTube link',
+                          icon: Icons.smart_display_rounded,
+                          seed: 34,
+                          onTap: () => showPlayYouTubeLink(context),
+                        ),
+                      ]),
+                    ]);
+                  },
+                ),
               ],
             ),
             _Section(

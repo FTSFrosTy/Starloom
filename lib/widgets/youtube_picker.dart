@@ -172,6 +172,7 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
 
   Future<void> _setUpSearch() async {
     final changed = await showYouTubeKeyDialog(context);
+    if (changed && mounted) setState(() => _needKey = false);
     if (changed && mounted && _searchedFor != null) {
       _text.text = _searchedFor!;
       await _go();
@@ -182,7 +183,29 @@ class _YouTubePickerState extends State<YouTubePicker> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     final t = _text.text.trim();
     final linkId = youTubeId(t);
+    // Say up front when search isn't set up on this device, with the button.
+    final keyBanner = widget.canSetKey && !YouTubeSearch.instance.hasKey && !_needKey;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (keyBanner)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: ClayBox(
+            color: Clay.bruise,
+            seed: 51,
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('YouTube search is off', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text('Pasting links works now. To search by song name, add a free key from Google (2 minutes, steps included).',
+                  style: Clay.book(13.5)),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ClayButton(label: 'Turn on YouTube search', icon: Icons.key_rounded, color: Clay.candle, onTap: _setUpSearch, seed: 52),
+              ),
+            ]),
+          ),
+        ),
       Row(children: [
         Expanded(
           child: TextField(
