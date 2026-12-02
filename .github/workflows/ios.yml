@@ -1,0 +1,121 @@
+name: Build iPhone
+
+# The iPhone app (.ipa with the Apple Watch app inside) is no longer built on
+# every push, so PC updates come out faster. Run it from Actions > Build iPhone
+# > Run workflow. It always saves the .ipa as a run artifact (14 days).
+# Tick "publish" to also put it on the `latest` release as Starloom.ipa.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Also replace Starloom.ipa on the latest release"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iPhone (.ipa, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      build: ${{ steps.num.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same numbering as the PC builds: the newest "Build N" on the latest
+      # release (this workflow's own run numbers start again at 1).
+      - name: Pick the build number
+        id: num
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh release view latest --json body --jq .body | grep -oE 'Build [0-9]+' | head -1 | awk '{print $2}')
+          if [ -z "$n" ]; then echo "Couldn't read the build number from the latest release."; exit 1; fi
+          echo "Build $n"
+          echo "build=$n" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Versions
+        run: |
+          flutter --version
+          xcodebuild -version
+
+      - name: Generate iOS project
+        run: |
+          flutter create --platforms=ios --org com.ftsfrosty --project-name starloom .
+          rm -f test/widget_test.dart
+          bash tool/ios/patch_ios.sh
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Check code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build
+        run: flutter build ios --release --no-codesign --dart-define=STARLOOM_BUILD=${{ steps.num.outputs.build }}
+
+      - name: Build Apple Watch app
+        run: bash tool/watch/build_watch.sh
+
+      - name: Package .ipa
+        run: |
+          cd build/ios/iphoneos
+          rm -rf Payload
+          mkdir Payload
+          cp -R Runner.app Payload/
+          zip -qry Starloom.ipa Payload
+          ls -lh Starloom.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Starloom-iPhone
+          path: build/ios/iphoneos/Starloom.ipa
+          retention-days: 14
+
+  publish:
+    name: Put the .ipa on the latest release
+    needs: ios
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: latest-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Starloom-iPhone
+          path: out
+
+      - name: Upload and note the iPhone build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ needs.ios.outputs.build }}
+        run: |
+          gh release upload latest out/Starloom.ipa --clobber
+          gh release view latest --json body --jq .body > body.md
+          python3 - <<'PY'
+          import os, re
+          b = open("body.md", encoding="utf-8").read()
+          line = f"iPhone app: build {os.environ['BUILD']}"
+          if re.search(r"^iPhone app: build \d+$", b, re.M):
+              b = re.sub(r"^iPhone app: build \d+$", line, b, count=1, flags=re.M)
+          else:
+              b = re.sub(r"^(Build \d+ · \S+)$", r"\1\n" + line, b, count=1, flags=re.M)
+          open("body.md", "w", encoding="utf-8").write(b)
+          PY
+          gh release edit latest --notes-file body.md
+          grep -E '^(Build|iPhone app)' body.md

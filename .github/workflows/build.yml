@@ -1,5 +1,10 @@
 name: Build Starloom
 
+# Every push to main builds and publishes the PC app only, so the in-app
+# Update pill gets new builds fast. The iPhone .ipa is built on request by
+# ios.yml ("Build iPhone"); publishing here keeps the .ipa that is already
+# on the `latest` release.
+
 on:
   push:
     branches: [main]
@@ -26,59 +31,8 @@ jobs:
       - name: Run tests
         run: flutter test
 
-  ios:
-    needs: test
-    name: iPhone (.ipa, unsigned)
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Versions
-        run: |
-          flutter --version
-          xcodebuild -version
-
-      - name: Generate iOS project
-        run: |
-          flutter create --platforms=ios --org com.ftsfrosty --project-name starloom .
-          rm -f test/widget_test.dart
-          bash tool/ios/patch_ios.sh
-
-      - name: Get packages
-        run: flutter pub get
-
-      - name: Check code
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
-      - name: Build
-        run: flutter build ios --release --no-codesign --dart-define=STARLOOM_BUILD=${{ github.run_number }}
-
-      - name: Build Apple Watch app
-        run: bash tool/watch/build_watch.sh
-
-      - name: Package .ipa
-        run: |
-          cd build/ios/iphoneos
-          rm -rf Payload
-          mkdir Payload
-          cp -R Runner.app Payload/
-          zip -qry Starloom.ipa Payload
-          ls -lh Starloom.ipa
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Starloom-iPhone
-          path: build/ios/iphoneos/Starloom.ipa
-          retention-days: 14
-
+  # Runs alongside the tests (not after them); the release still waits for both.
   windows:
-    needs: test
     name: Windows (.exe)
     runs-on: windows-latest
     timeout-minutes: 45
@@ -137,8 +91,12 @@ jobs:
   # https://github.com/FTSFrosTy/Starloom/releases/latest
   release:
     name: Publish downloads
-    needs: [ios, windows]
+    needs: [test, windows]
     runs-on: ubuntu-latest
+    # Never at the same time as ios.yml publishing an .ipa.
+    concurrency:
+      group: latest-release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -151,6 +109,17 @@ jobs:
         with:
           path: out
           merge-multiple: true
+
+      # Keep the iPhone app that is already on the release (it is only rebuilt
+      # by ios.yml), so the ipa download link never disappears.
+      - name: Keep the current iPhone app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p keep
+          gh release download latest -p Starloom.ipa -D keep || echo "No Starloom.ipa on the current release."
+          ls -lh keep
 
       # The app reads these notes: "Build N" tells it a new build is out, and
       # the "### Build N" sections are the "What's new" list it shows.
@@ -168,7 +137,9 @@ jobs:
           fi
           echo "Commits: $range"
           git log $range --no-merges --format='%s' > commits.txt
-          python3 tool/release_notes.py "${{ github.run_number }}" "$GITHUB_SHA" old_body.md commits.txt > notes.md
+          # The ipa's build comes from the old notes; 0 drops the line if there's no ipa.
+          ipa=""; [ -f keep/Starloom.ipa ] || ipa=0
+          python3 tool/release_notes.py "${{ github.run_number }}" "$GITHUB_SHA" old_body.md commits.txt $ipa > notes.md
           cat notes.md
 
       - name: Publish "latest" release
@@ -177,7 +148,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           find out -type f -exec mv -n {} out/ \;
+          files="out/Starloom-Setup.exe out/Starloom-Windows-portable.zip"
+          if [ -f keep/Starloom.ipa ]; then mv keep/Starloom.ipa out/; files="out/Starloom.ipa $files"; fi
           ls -lh out
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest out/Starloom.ipa out/Starloom-Setup.exe out/Starloom-Windows-portable.zip \
+          gh release create latest $files \
             --title "Starloom (newest build)" --notes-file notes.md --target "$GITHUB_SHA" --latest

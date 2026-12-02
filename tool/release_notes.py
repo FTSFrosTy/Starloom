@@ -9,8 +9,15 @@ The app reads this body to know what's new, so its shape matters:
     commit, newest build first. Builds from earlier releases are carried
     over so a phone that skipped a few builds still sees everything since.
 
-Usage: release_notes.py BUILD SHA OLD_BODY_FILE COMMITS_FILE > notes.md
+  - "iPhone app: build M" names the build of the attached Starloom.ipa.
+    PC builds publish on every push but the iPhone build only runs on
+    request (ios.yml), so M can be older than N. Lower-case "build" so
+    the "Build N" readers above never pick it up.
+
+Usage: release_notes.py BUILD SHA OLD_BODY_FILE COMMITS_FILE [IPA_BUILD] > notes.md
 COMMITS_FILE holds one commit subject per line (already filtered).
+IPA_BUILD: the attached .ipa's build; left out, it is read from OLD_BODY_FILE
+(or, for bodies from before this line existed, that body's "Build N").
 """
 
 import datetime
@@ -40,6 +47,14 @@ def old_sections(body: str) -> list[tuple[int, str]]:
         text = text.split("\n\n---", 1)[0].strip()
         out.append((int(m.group(1)), text))
     return out
+
+
+def ipa_build(body: str) -> int | None:
+    m = re.search(r"iPhone app: build (\d+)", body)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"Build (\d+)", body)
+    return int(m.group(1)) if m else None
 
 
 def clean(subject: str) -> str:
@@ -73,6 +88,9 @@ def main() -> None:
 
     print(HEADER)
     print(f"Build {build} · {sha}")
+    ipa = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else ipa_build(old_body)
+    if ipa:
+        print(f"iPhone app: build {ipa}")
     print()
     print("## What's new")
     print()

@@ -26,6 +26,13 @@ void main() {
     expect(Updater.parseLatestBuild('no number here'), isNull);
   });
 
+  test('iPhone reads its own build line, PC ignores it', () {
+    const body = 'Build 50 · abc1234\niPhone app: build 44\n\n### Build 50 · Dec 2, 2026\n- x';
+    expect(Updater.parseLatestBuild(body), 50);
+    expect(Updater.parseIphoneBuild(body), 44);
+    expect(Updater.parseIphoneBuild(_body), isNull);
+  });
+
   test('notes split per build, newest first', () {
     final notes = Updater.parseNotes(_body);
     expect(notes.map((n) => n.build), [44, 43]);

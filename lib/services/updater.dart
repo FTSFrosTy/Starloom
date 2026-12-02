@@ -165,7 +165,9 @@ class Updater extends ChangeNotifier {
       if (res.statusCode != 200) throw 'GitHub answered ${res.statusCode}.';
       final data = jsonDecode(text) as Map<String, dynamic>;
       final body = '${data['body'] ?? ''}';
-      final n = parseLatestBuild(body);
+      // The iPhone build is only made on request, so the .ipa can be older
+      // than the newest PC build. Its number has its own line.
+      final n = Platform.isIOS ? (parseIphoneBuild(body) ?? parseLatestBuild(body)) : parseLatestBuild(body);
       if (n == null) throw "Couldn't read the release notes.";
       _assetUrl = null;
       for (final a in (data['assets'] as List? ?? const [])) {
@@ -198,6 +200,14 @@ class Updater extends ChangeNotifier {
   /// (the "Build N · sha" line `tool/release_notes.py` writes above the notes).
   static int? parseLatestBuild(String body) {
     final m = RegExp(r'Build (\d+)').firstMatch(body);
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  /// The build number of the `Starloom.ipa` attached to the release: the
+  /// "iPhone app: build N" line `tool/release_notes.py` writes. Lower-case
+  /// "build" on purpose, so [parseLatestBuild] (and older apps) skip it.
+  static int? parseIphoneBuild(String body) {
+    final m = RegExp(r'iPhone app: build (\d+)').firstMatch(body);
     return m == null ? null : int.tryParse(m.group(1)!);
   }
 
