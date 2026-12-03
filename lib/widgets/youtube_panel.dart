@@ -568,11 +568,31 @@ class _YouTubeLinkDialogState extends State<_YouTubeLinkDialog> {
 Future<void> showYouTubeSignIn(BuildContext context) async {
   final env = await starloomWebEnvironment();
   if (!context.mounted) return;
-  await showDialog<void>(
-    context: context,
-    useRootNavigator: true,
-    builder: (context) => _SignInDialog(env: env),
-  );
+  if (Platform.isWindows) {
+    // A real window of its own (not drawn inside Starloom), so typing,
+    // password managers, passkeys and Windows Hello work like in Edge.
+    final window = _SignInWindow(env);
+    try {
+      await window.openUrlRequest(
+        urlRequest: URLRequest(url: _SignInDialogState._start),
+        settings: InAppBrowserClassSettings(
+          browserSettings: InAppBrowserSettings(toolbarTopFixedTitle: 'Sign in to YouTube (close this window when done)'),
+          webViewSettings: InAppWebViewSettings(javaScriptEnabled: true, isInspectable: false),
+        ),
+      );
+      await window.closed.future;
+    } catch (_) {
+      // No separate window: fall back to the one inside the app.
+      if (!context.mounted) return;
+      await showDialog<void>(context: context, useRootNavigator: true, builder: (context) => _SignInDialog(env: env));
+    }
+  } else {
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => _SignInDialog(env: env),
+    );
+  }
   // Look again, so the panel and Settings show the new account. The
   // player reloads so it picks the sign-in up.
   YouTubeAccount.instance.invalidate();
@@ -661,4 +681,27 @@ class _SignInDialogState extends State<_SignInDialog> {
       ],
     );
   }
+}
+
+/// Google's sign-in in its own window (Windows).
+class _SignInWindow extends InAppBrowser {
+  _SignInWindow(WebViewEnvironment? env) : super(webViewEnvironment: env);
+
+  final closed = Completer<void>();
+
+  @override
+  void onExit() {
+    if (!closed.isCompleted) closed.complete();
+  }
+}
+
+/// Signs the player out of YouTube (and Google) in Starloom only.
+Future<void> signOutOfYouTube() async {
+  try {
+    final env = await starloomWebEnvironment();
+    await CookieManager.instance(webViewEnvironment: env).deleteAllCookies();
+  } catch (_) {}
+  YouTubeAccount.instance.invalidate();
+  unawaited(YouTubeAccount.instance.check());
+  YouTubeAccount.reloadPlayer?.call();
 }

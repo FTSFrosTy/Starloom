@@ -524,6 +524,14 @@ class _YouTubeAccountRowState extends State<_YouTubeAccountRow> {
           Icon(icon, color: color, size: 20),
           const SizedBox(width: 8),
           Expanded(child: Text(text, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700, fontSize: 14))),
+          if (a.signedIn == true)
+            GestureDetector(
+              onTap: () => signOutOfYouTube(),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text('Sign out', style: TextStyle(color: Clay.ash, fontSize: 13, decoration: TextDecoration.underline)),
+              ),
+            ),
           GestureDetector(
             onTap: a.checking
                 ? null
