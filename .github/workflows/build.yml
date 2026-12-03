@@ -77,7 +77,7 @@ jobs:
         run: |
           git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp wsrc
           $sha = git -C wsrc rev-parse HEAD
-          if ($sha -ne "d1be6fde11ac6e0407606b4e42fe72d34add8037") { throw "whisper.cpp v1.9.6 is not the expected commit ($sha)" }
+          if ($sha -ne "96ec4d9823e9d0211944172da35f9f29134af990") { throw "whisper.cpp v1.9.6 is not the expected commit ($sha)" }
           cmake -S wsrc -B wsrc/build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build wsrc/build --config Release -j 4
