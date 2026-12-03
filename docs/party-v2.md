@@ -229,3 +229,18 @@ the `starloomYt` handler (`page`, `ready`, `duration`, `error` with YouTube's co
 `muted`); the host's panel feeds `PartyQueue.panelReport`. If the page doesn't say hello within
 12 s (offline, blocked), the panel falls back to the app's own local page for the rest of the run.
 Swaps for refused videos happen at most once (solo `_swapped`, party `_ytFromSwap`), no loops.
+
+## YouTube songs in the normal player
+
+- A YouTube video is a real song (`yt:<videoId>`, `lib/services/youtube_tracks.dart`): now-playing bar,
+  queue, next/previous, shuffle, media keys, lock screen, cover art (the video thumbnail). Its file is a
+  silent WAV of the video's length; the floating panel plays the real video through YouTube's embedded
+  player (site/player.html in sync mode) and follows the player: play/pause, seek, skip, volume.
+  Nothing is downloaded from YouTube except the thumbnail. Songs are saved in `youtube_songs.json` and
+  resolved through `Library.extraLookup`, so the queue survives restarts.
+- Blocked videos (101/150) swap once for your own copy or another upload, else they're skipped.
+- Lyrics: files without lyrics and YouTube songs look up LRCLIB (lrclib.net, free, no key) by the cleaned
+  song name and artist, preferring the closest length. Shown as plain lyrics with a credit line.
+- No ads: only with YouTube Premium. Settings › YouTube › Sign in to YouTube opens Google's own sign-in in
+  the same webview storage as the player. Google can refuse sign-in in embedded browsers; on iPhone,
+  Apple's tracking protection may keep the sign-in away from the embedded player. No ad blocking.

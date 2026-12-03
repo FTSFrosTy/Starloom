@@ -62,7 +62,13 @@ class PlayerService extends ChangeNotifier {
   RemoteOutput? get output => _output;
 
   /// The speaker's volume or state changed.
-  void outputChanged() => notifyListeners();
+  void outputChanged() {
+    final yt = current;
+    if (yt != null && yt.id.startsWith('yt:') && !yt.id.startsWith('yt::') && yt.durationMs > 0) {
+      duration = Duration(milliseconds: yt.durationMs);
+    }
+    notifyListeners();
+  }
 
   Future<void> routeTo(RemoteOutput? out) async {
     if (out != null && _output == null) {
@@ -113,6 +119,14 @@ class PlayerService extends ChangeNotifier {
     }));
     _subs.add(player.stream.duration.listen((v) {
       duration = v;
+      // YouTube songs play a silent track; when its length is only a
+      // stand-in, show the video's real length.
+      final yt = current;
+      if (yt != null && yt.id.startsWith('yt:') && !yt.id.startsWith('yt::') && yt.durationMs > 0) {
+        duration = Duration(milliseconds: yt.durationMs);
+        notifyListeners();
+        return;
+      }
       // Tags without a length (or a wrong one): remember the real one, so
       // the library and imports can use it.
       final s = current;

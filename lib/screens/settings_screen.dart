@@ -290,7 +290,18 @@ class SettingsScreen extends StatelessWidget {
                           seed: 34,
                           onTap: () => showPlayYouTubeLink(context),
                         ),
+                        ClayButton(
+                          label: 'Sign in to YouTube',
+                          icon: Icons.account_circle_rounded,
+                          seed: 35,
+                          onTap: () => showYouTubeSignIn(context),
+                        ),
                       ]),
+                      const SizedBox(height: 8),
+                      Text(
+                        'No ads needs YouTube Premium: sign in with a Premium account and YouTube songs play ad-free. Without it, YouTube plays its usual ads.',
+                        style: TextStyle(color: Clay.ash, fontSize: 12.5),
+                      ),
                     ]);
                   },
                 ),

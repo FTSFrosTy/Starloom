@@ -94,15 +94,20 @@ class YouTubeSearch extends ChangeNotifier {
 
   /// Title and channel of one video (1 unit), for videos YouTube's oEmbed
   /// won't describe because they only play on YouTube.
-  Future<({String title, String channel})?> videoInfo(String id) async {
+  Future<({String title, String channel, int durationMs})?> videoInfo(String id) async {
     final key = _key;
     if (key == null || key.isEmpty) return null;
-    final r = await _get('videos', {'part': 'snippet', 'id': id}, key);
+    final r = await _get('videos', {'part': 'snippet,contentDetails', 'id': id}, key);
     final items = r.json?['items'];
     if (items is! List || items.isEmpty || items.first is! Map) return null;
     final sn = (items.first as Map)['snippet'] as Map?;
     if (sn == null) return null;
-    return (title: _unescape('${sn['title'] ?? ''}'), channel: _unescape('${sn['channelTitle'] ?? ''}'));
+    final cd = (items.first as Map)['contentDetails'] as Map?;
+    return (
+      title: _unescape('${sn['title'] ?? ''}'),
+      channel: _unescape('${sn['channelTitle'] ?? ''}'),
+      durationMs: parseIsoDuration('${cd?['duration'] ?? ''}'),
+    );
   }
 
   /// Videos matching [q] that can play outside YouTube (embeddable).

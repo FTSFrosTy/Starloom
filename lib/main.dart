@@ -24,6 +24,7 @@ import 'services/watch_bridge.dart';
 import 'services/updater.dart';
 import 'services/user_data.dart';
 import 'services/youtube_search.dart';
+import 'services/youtube_tracks.dart';
 import 'theme/palette.dart';
 import 'widgets/clay.dart';
 import 'widgets/nav.dart';
@@ -142,6 +143,7 @@ Future<void> _start() async {
   // Loads the cached library instantly, then rescans in the background.
   final session = SessionKeeper(storage, library, player);
   unawaited(library.init().then((_) async {
+    await YouTubeTracks.instance.init(storage, library, player);
     await session.restore();
     await sync.init();
     await connect.init();

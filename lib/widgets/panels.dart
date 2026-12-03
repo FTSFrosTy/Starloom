@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../screens/collection_screens.dart';
 import '../services/app_scope.dart';
+import '../services/online_lyrics.dart';
 import '../services/player_service.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
@@ -213,34 +214,62 @@ class LyricsView extends StatefulWidget {
 }
 
 class _LyricsViewState extends State<LyricsView> {
-  late Future<String?> _text = loadLyrics(widget.song.path);
+  late Future<({String text, String? source})?> _text = _load(widget.song);
+
+  /// The file's own lyrics (.lrc or tags), else lyrics found online by
+  /// the song's name and artist. YouTube songs only have the online ones.
+  static Future<({String text, String? source})?> _load(Song s) async {
+    if (!s.id.startsWith('yt:')) {
+      final own = await loadLyrics(s.path);
+      if (own != null) return (text: own, source: null);
+    }
+    final found = await OnlineLyrics.instance.find(s);
+    return found == null ? null : (text: found.text, source: found.source);
+  }
 
   @override
   void didUpdateWidget(LyricsView old) {
     super.didUpdateWidget(old);
-    if (old.song.path != widget.song.path) _text = loadLyrics(widget.song.path);
+    if (old.song.path != widget.song.path || old.song.id != widget.song.id) _text = _load(widget.song);
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<String?>(
+    return FutureBuilder<({String text, String? source})?>(
       future: _text,
       builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) return const SizedBox.shrink();
-        final text = snap.data;
-        final body = text == null
-            ? Center(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.lyrics_outlined, color: Clay.ash, size: 40),
-                  const SizedBox(height: 8),
-                  Text('No lyrics in this file.', style: Clay.book(18)),
-                  const SizedBox(height: 4),
-                  Text('Drop a .lrc with the same name next to it.', style: TextStyle(color: Clay.ash, fontSize: 12)),
-                ]),
-              )
-            : SingleChildScrollView(
-                child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: Clay.bone, fontSize: 17, height: 1.6, fontWeight: FontWeight.w600)),
-              );
+        final waiting = snap.connectionState != ConnectionState.done;
+        final found = snap.data;
+        final Widget body;
+        if (waiting) {
+          body = Center(child: Text('Looking for lyrics…', style: TextStyle(color: Clay.ash, fontSize: 14)));
+        } else if (found == null) {
+          body = Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.lyrics_outlined, color: Clay.ash, size: 40),
+              const SizedBox(height: 8),
+              Text('No lyrics found for this song.', style: Clay.book(18), textAlign: TextAlign.center),
+              const SizedBox(height: 4),
+              Text(
+                widget.song.id.startsWith('yt:')
+                    ? 'Searched by "${widget.song.title}"${widget.song.artist.isEmpty ? '' : ' by ${widget.song.artist}'}.'
+                    : 'Drop a .lrc with the same name next to the file.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Clay.ash, fontSize: 12),
+              ),
+            ]),
+          );
+        } else {
+          body = SingleChildScrollView(
+            child: Column(children: [
+              Text(found.text, textAlign: TextAlign.center, style: TextStyle(color: Clay.bone, fontSize: 17, height: 1.6, fontWeight: FontWeight.w600)),
+              if (found.source != null) ...[
+                const SizedBox(height: 18),
+                Text('Lyrics from ${found.source}', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
+              ],
+            ]),
+          );
+        }
         if (!widget.boxed) return body;
         return ClayBox(
           color: Clay.bruise.withValues(alpha: 0.92),

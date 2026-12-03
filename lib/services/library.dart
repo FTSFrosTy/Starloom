@@ -35,7 +35,10 @@ class Library extends ChangeNotifier {
   late final String artDir;
 
   List<Song> get songs => _songs;
-  Song? byId(String id) => _byId[id];
+  Song? byId(String id) => _byId[id] ?? extraLookup?.call(id);
+
+  /// Songs that aren't files in your folders (YouTube songs), by id.
+  Song? Function(String id)? extraLookup;
 
   /// Bumps on every library change, so screens can cache derived lists.
   int version = 0;

@@ -8,7 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/app_scope.dart';
 import '../services/party.dart';
 import '../services/youtube_search.dart';
-import '../services/youtube_solo.dart';
+import '../services/youtube_tracks.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 import 'party_requests.dart' show showPartyRequests;
@@ -21,9 +21,30 @@ import 'youtube_picker.dart';
 /// app serves itself.
 const kYouTubePlayerPage = 'https://ftsfrosty.github.io/Starloom/player.html';
 
+/// Windows: one WebView2 environment for the whole app (the player panel
+/// and YouTube sign-in share it, so a sign-in carries over to the player),
+/// allowed to play sound without a click. Null elsewhere.
+Future<WebViewEnvironment?> starloomWebEnvironment() => _webEnv ??= _makeWebEnv();
+Future<WebViewEnvironment?>? _webEnv;
+
+Future<WebViewEnvironment?> _makeWebEnv() async {
+  if (!Platform.isWindows) return null;
+  try {
+    final base = Platform.environment['LOCALAPPDATA'];
+    return await WebViewEnvironment.create(
+      settings: WebViewEnvironmentSettings(
+        userDataFolder: base == null ? null : '$base\\com.ftsfrosty\\starloom\\webview',
+        additionalBrowserArguments: '--autoplay-policy=no-user-gesture-required',
+      ),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Floating YouTube player shown while the party is on a YouTube item
-/// (PartyService.instance.youtubeUrl != null), or for a YouTube link played
-/// on its own outside a party (YouTubeSolo).
+/// (PartyService.instance.youtubeUrl != null), or while your own player is
+/// on a YouTube song (YouTubeTracks): the video follows the player.
 ///
 /// It sits in MaterialApp.builder above the Navigator, so: no Tooltips
 /// (there's no Overlay up here) and its own transparent Material.
@@ -33,45 +54,35 @@ class PartyYouTubeOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PartyService.instance;
-    final solo = YouTubeSolo.instance;
+    final tracks = YouTubeTracks.instance;
+    final player = AppScope.of(context).player;
     return ListenableBuilder(
-      listenable: Listenable.merge([p, solo]),
+      listenable: Listenable.merge([p, tracks, player]),
       builder: (context, _) {
-        final partyOn = p.hosting || p.inParty;
-        // A party takes over: the solo video goes.
-        if (partyOn && solo.url != null) scheduleMicrotask(solo.close);
-        if (partyOn) {
+        if (p.hosting || p.inParty) {
           final local = p.youtubeUrl;
           if (local == null) return const SizedBox.shrink();
           return _YouTubePanel(key: const ValueKey('party'), page: '$kYouTubePlayerPage?mode=party', fallback: local, party: true);
         }
-        final local = solo.url;
-        final v = solo.videoId;
-        if (local == null || v == null) return const SizedBox.shrink();
-        return _YouTubePanel(
-          key: const ValueKey('solo'),
-          page: '$kYouTubePlayerPage?mode=solo&v=$v',
-          fallback: local,
-          party: false,
-          onClose: solo.close,
-        );
+        // Your own player is on a YouTube song: the video follows it.
+        if (tracks.now == null) return const SizedBox.shrink();
+        return const _YouTubePanel(key: ValueKey('songs'), page: '$kYouTubePlayerPage?mode=party', fallback: null, party: false);
       },
     );
   }
 }
 
 class _YouTubePanel extends StatefulWidget {
-  const _YouTubePanel({super.key, required this.page, required this.fallback, required this.party, this.onClose});
+  const _YouTubePanel({super.key, required this.page, required this.fallback, required this.party});
 
   /// Starloom's player page on the web.
   final String page;
 
   /// The same player served by the app itself, if [page] can't load.
-  final String fallback;
-  final bool party;
+  final String? fallback;
 
-  /// Shows a close button (solo videos; a party's video follows the party).
-  final VoidCallback? onClose;
+  /// A party's video (else a YouTube song in your own player).
+  final bool party;
 
   @override
   State<_YouTubePanel> createState() => _YouTubePanelState();
@@ -96,35 +107,18 @@ class _YouTubePanelState extends State<_YouTubePanel> {
 
   /// The last YouTube error, shown small under the player.
   String? _problem;
+  String? _lastV;
 
-  String get _url => _useFallback ? widget.fallback : widget.page;
+  String get _url => _useFallback && widget.fallback != null ? widget.fallback! : widget.page;
 
-  /// Windows: one WebView2 environment for the app, allowed to play sound
-  /// without a click (the party page starts the video itself).
-  static Future<WebViewEnvironment?>? _env;
   WebViewEnvironment? _environment;
   bool _envReady = !Platform.isWindows;
-
-  static Future<WebViewEnvironment?> _windowsEnv() async {
-    try {
-      final base = Platform.environment['LOCALAPPDATA'];
-      return await WebViewEnvironment.create(
-        settings: WebViewEnvironmentSettings(
-          userDataFolder: base == null ? null : '$base\\com.ftsfrosty\\starloom\\webview',
-          additionalBrowserArguments: '--autoplay-policy=no-user-gesture-required',
-        ),
-      );
-    } catch (_) {
-      return null;
-    }
-  }
 
   @override
   void initState() {
     super.initState();
     if (Platform.isWindows) {
-      _env ??= _windowsEnv();
-      unawaited(_env!.then((e) {
+      unawaited(starloomWebEnvironment().then((e) {
         if (!mounted) return;
         setState(() {
           _environment = e;
@@ -132,7 +126,7 @@ class _YouTubePanelState extends State<_YouTubePanel> {
         });
       }));
     }
-    if (widget.party) _sync = Timer.periodic(const Duration(milliseconds: 700), (_) => _pushState());
+    _sync = Timer.periodic(const Duration(milliseconds: 700), (_) => _pushState());
   }
 
   @override
@@ -162,7 +156,7 @@ class _YouTubePanelState extends State<_YouTubePanel> {
   /// Give the web page 12 s to say hello, else switch to the app's page.
   void _watchPage() {
     _pageTimer?.cancel();
-    if (_useFallback) return;
+    if (_useFallback && widget.fallback != null) return;
     _pageSeen = false;
     _pageTimer = Timer(const Duration(seconds: 12), () {
       if (!_pageSeen) _fallBack();
@@ -170,18 +164,36 @@ class _YouTubePanelState extends State<_YouTubePanel> {
   }
 
   void _fallBack() {
-    if (_useFallback || !mounted) return;
+    if (!mounted) return;
+    final local = widget.fallback;
+    if (local == null) {
+      // No page of our own to fall back to: say what's wrong.
+      if (!_pageSeen) setState(() => _problem = 'Couldn\'t load the YouTube player. Check the internet connection.');
+      return;
+    }
+    if (_useFallback) return;
     _useFallback = true;
     _pageTimer?.cancel();
-    _load(widget.fallback);
+    _load(local);
   }
 
-  /// Party: tell the player page which video, where, and playing or not.
+  /// Tell the player page which video, where, playing or not (and, for
+  /// your own songs, how loud).
   void _pushState() {
     final web = _web;
-    if (web == null || _useFallback || !_pageSeen) return;
-    final n = PartyService.instance.youtubeNow;
-    final json = n == null ? '{}' : '{"v":"${n.v}","pos":${n.posMs},"playing":${n.playing}}';
+    if (web == null || (_useFallback && widget.fallback != null) || !_pageSeen) return;
+    String json;
+    if (widget.party) {
+      final n = PartyService.instance.youtubeNow;
+      json = n == null ? '{}' : '{"v":"${n.v}","pos":${n.posMs},"playing":${n.playing}}';
+    } else {
+      final n = YouTubeTracks.instance.now;
+      if (n != null && n.v != _lastV) {
+        _lastV = n.v;
+        if (_problem != null && mounted) setState(() => _problem = null);
+      }
+      json = n == null ? '{}' : '{"v":"${n.v}","pos":${n.posMs},"playing":${n.playing},"vol":${n.volume.round()}}';
+    }
     unawaited(web.evaluateJavascript(source: 'window.starloom&&window.starloom.sync($json)').catchError((_) => null));
   }
 
@@ -197,15 +209,20 @@ class _YouTubePanelState extends State<_YouTubePanel> {
       case 'duration':
         final ms = (m['ms'] as num?)?.toInt();
         final party = PartyService.instance;
-        if (widget.party && party.hosting && v != null && ms != null) party.queue?.panelReport(v, durationMs: ms);
+        if (v == null || ms == null) return;
+        if (!widget.party) {
+          YouTubeTracks.instance.report(v, durationMs: ms);
+        } else if (party.hosting) {
+          party.queue?.panelReport(v, durationMs: ms);
+        }
       case 'error':
         final code = (m['code'] as num?)?.toInt() ?? 0;
         debugPrint('YouTube player error $code for $v');
         final party = PartyService.instance;
         if (widget.party) {
           if (party.hosting && v != null) party.queue?.panelReport(v, error: code);
-        } else if (v != null && (code == 101 || code == 150)) {
-          unawaited(YouTubeSolo.instance.playerRefused(v, code: code));
+        } else if (v != null) {
+          YouTubeTracks.instance.report(v, error: code);
         }
         if (mounted) setState(() => _problem = 'YouTube error $code');
       case 'state':
@@ -246,20 +263,12 @@ class _YouTubePanelState extends State<_YouTubePanel> {
             return null;
           },
         );
-        // The app's own solo page says when YouTube refuses a video.
-        c.addJavaScriptHandler(
-          handlerName: 'ytRefused',
-          callback: (args) {
-            if (args.isNotEmpty) unawaited(YouTubeSolo.instance.playerRefused('${args.first}'));
-            return null;
-          },
-        );
       },
       onReceivedError: (c, req, err) {
-        if (req.isForMainFrame == true && !_useFallback && '${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
+        if (req.isForMainFrame == true && '${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
       },
       onReceivedHttpError: (c, req, res) {
-        if (req.isForMainFrame == true && !_useFallback && '${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
+        if (req.isForMainFrame == true && '${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
       },
       // Our own pages only; links inside the YouTube player (its logo,
       // "Watch on YouTube") stay out of the panel.
@@ -267,7 +276,8 @@ class _YouTubePanelState extends State<_YouTubePanel> {
         final u = action.request.url;
         if (u == null || !action.isForMainFrame) return NavigationActionPolicy.ALLOW;
         final s = u.toString();
-        return s.startsWith(_origin(widget.fallback)) || s.startsWith(kYouTubePlayerPage) || s == 'about:blank'
+        final local = widget.fallback;
+        return (local != null && s.startsWith(_origin(local))) || s.startsWith(kYouTubePlayerPage) || s == 'about:blank'
             ? NavigationActionPolicy.ALLOW
             : NavigationActionPolicy.CANCEL;
       },
@@ -280,7 +290,7 @@ class _YouTubePanelState extends State<_YouTubePanel> {
   }
 
   /// The video on screen, to open on YouTube itself.
-  String? get _videoId => widget.party ? PartyService.instance.youtubeNow?.v : YouTubeSolo.instance.videoId;
+  String? get _videoId => widget.party ? PartyService.instance.youtubeNow?.v : YouTubeTracks.instance.now?.v;
 
   /// Space kept clear at the edges: the player bar on PC (74 px + margins),
   /// the mini player and tabs on phones, the update pill (bottom-right,
@@ -316,7 +326,7 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     final full = wide ? 360.0 : (size.width - 24).clamp(160.0, 520.0);
     final w = _small ? 160.0 : full;
     final h = w * 9 / 16;
-    final soloNote = _small ? null : (widget.onClose != null ? YouTubeSolo.instance.note : null) ?? _problem;
+    final soloNote = _small ? null : _problem;
     final note = Platform.isIOS && !_small && soloNote == null;
     final panel = Size(w + 10, h + 10 + (note ? 22 : 0) + (soloNote != null ? 36 : 0));
 
@@ -392,10 +402,6 @@ class _YouTubePanelState extends State<_YouTubePanel> {
                           label: _small ? 'Make the YouTube player bigger' : 'Make the YouTube player smaller',
                           onTap: () => setState(() => _small = !_small),
                         ),
-                        if (widget.onClose != null) ...[
-                          const SizedBox(width: 6),
-                          _CornerButton(icon: Icons.close_rounded, label: 'Close the YouTube player', onTap: widget.onClose!),
-                        ],
                       ]),
                     ),
                   ]),
@@ -474,34 +480,160 @@ Future<void> showPlayYouTubeLink(BuildContext context) async {
   );
 }
 
-class _YouTubeLinkDialog extends StatelessWidget {
+class _YouTubeLinkDialog extends StatefulWidget {
   const _YouTubeLinkDialog();
 
   @override
+  State<_YouTubeLinkDialog> createState() => _YouTubeLinkDialogState();
+}
+
+class _YouTubeLinkDialogState extends State<_YouTubeLinkDialog> {
+  YtAdd _how = YtAdd.play;
+
+  @override
   Widget build(BuildContext context) {
+    Widget choice(YtAdd how, String label) => Padding(
+          padding: const EdgeInsets.only(right: 8, bottom: 6),
+          child: ChoiceChip(
+            label: Text(label),
+            selected: _how == how,
+            onSelected: (_) => setState(() => _how = how),
+          ),
+        );
     return AlertDialog(
       backgroundColor: Clay.panel,
       title: Text('Play from YouTube', style: Clay.title(22)),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
-          child: YouTubePicker(
-            search: YouTubeSearch.instance.search,
-            canSetKey: true,
-            pickLabel: 'Play',
-            pickedText: null,
-            noKeyText: 'YouTube search isn\'t turned on.',
-            onPick: (url) async {
-              final nav = Navigator.of(context);
-              final scope = AppScope.of(context);
-              final r = await YouTubeSolo.instance.play(url, scope.player, () => scope.library.songs);
-              if (r.error == null) nav.pop();
-              return r;
-            },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'YouTube songs go in your normal player: queue, next, lyrics and all.',
+                style: TextStyle(color: Clay.ash, fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              Wrap(children: [choice(YtAdd.play, 'Play now'), choice(YtAdd.next, 'Play next'), choice(YtAdd.queue, 'Add to queue')]),
+              const SizedBox(height: 4),
+              YouTubePicker(
+                search: YouTubeSearch.instance.search,
+                canSetKey: true,
+                pickLabel: switch (_how) { YtAdd.play => 'Play', YtAdd.next => 'Next', YtAdd.queue => 'Queue' },
+                pickedText: null,
+                noKeyText: 'YouTube search isn\'t turned on.',
+                onPick: (url) async {
+                  final nav = Navigator.of(context);
+                  final how = _how;
+                  final r = await YouTubeTracks.instance.add(url, how: how);
+                  // Playing now: close so you see it. Queueing: stay for more.
+                  if (r.error == null && how == YtAdd.play && r.note == null) nav.pop();
+                  return r;
+                },
+              ),
+            ],
           ),
         ),
       ),
       actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
+    );
+  }
+}
+
+/// Sign in to YouTube inside Starloom's player, so a YouTube Premium
+/// account plays without ads. The sign-in page is Google's own; Starloom
+/// never sees the password. The player panel uses the same browser
+/// storage, so the sign-in carries over to it.
+Future<void> showYouTubeSignIn(BuildContext context) async {
+  final env = await starloomWebEnvironment();
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    useRootNavigator: true,
+    builder: (context) => _SignInDialog(env: env),
+  );
+}
+
+class _SignInDialog extends StatefulWidget {
+  const _SignInDialog({required this.env});
+
+  final WebViewEnvironment? env;
+
+  @override
+  State<_SignInDialog> createState() => _SignInDialogState();
+}
+
+class _SignInDialogState extends State<_SignInDialog> {
+  InAppWebViewController? _web;
+  bool? _signedIn;
+
+  static final _start = WebUri('https://accounts.google.com/ServiceLogin?service=youtube&continue=${Uri.encodeComponent('https://www.youtube.com/')}');
+
+  Future<void> _check() async {
+    try {
+      final cookies = await CookieManager.instance(webViewEnvironment: widget.env)
+          .getCookies(url: WebUri('https://www.youtube.com/'), webViewController: _web);
+      final yes = cookies.any((c) => c.name == 'LOGIN_INFO' || c.name == 'SAPISID' || c.name == '__Secure-3PAPISID');
+      if (mounted) setState(() => _signedIn = yes);
+    } catch (_) {}
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await CookieManager.instance(webViewEnvironment: widget.env).deleteAllCookies();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _signedIn = false);
+    unawaited(_web?.loadUrl(urlRequest: URLRequest(url: _start)).catchError((_) {}));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    return AlertDialog(
+      backgroundColor: Clay.panel,
+      title: Text('Sign in to YouTube', style: Clay.title(22)),
+      content: SizedBox(
+        width: 520,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            'With YouTube Premium, YouTube songs in Starloom play without ads once you sign in here. '
+            'Without Premium, YouTube shows its usual ads. This is Google\'s own sign-in page; Starloom never sees your password.',
+            style: TextStyle(color: Clay.ash, fontSize: 13),
+          ),
+          if (_signedIn != null) ...[
+            const SizedBox(height: 8),
+            Text(_signedIn! ? 'Signed in to YouTube.' : 'Not signed in yet.', style: TextStyle(color: Clay.bone, fontSize: 13, fontWeight: FontWeight.w700)),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            height: (size.height * 0.6).clamp(280.0, 620.0),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: InAppWebView(
+                webViewEnvironment: widget.env,
+                initialUrlRequest: URLRequest(url: _start),
+                initialSettings: InAppWebViewSettings(javaScriptEnabled: true, isInspectable: false),
+                onWebViewCreated: (c) => _web = c,
+                onLoadStop: (c, url) => _check(),
+              ),
+            ),
+          ),
+          if (Platform.isIOS)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'On iPhone, Apple may keep this sign-in away from the player, so ads can still show there.',
+                style: TextStyle(color: Clay.ash, fontSize: 12),
+              ),
+            ),
+        ]),
+      ),
+      actions: [
+        if (_signedIn == true) TextButton(onPressed: _signOut, child: const Text('Sign out')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+      ],
     );
   }
 }

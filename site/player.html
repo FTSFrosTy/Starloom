@@ -38,7 +38,7 @@ setInterval(()=>{if(!bridge&&outbox.length)flush()},500);
 function tell(o){try{console.log('starloomYt '+JSON.stringify(o))}catch(e){}if(bridge||canTell()){flush();send(o)}else{outbox.push(o);if(outbox.length>50)outbox.shift()}}
 function say(t){const m=$('msg');m.textContent=t||'';m.style.display=t?'flex':'none'}
 function snd(){$('snd').style.display=autoMuted&&cur&&err!==cur?'block':'none'}
-$('snd').onclick=()=>{autoMuted=false;tryAt=0;try{P.unMute();P.setVolume(100);P.playVideo()}catch(e){}snd()};
+$('snd').onclick=()=>{autoMuted=false;tryAt=0;lastVol=-1;try{P.unMute();P.setVolume(100);P.playVideo()}catch(e){}snd()};
 function why(c){
  if(c===101||c===150)return 'The owner of this video only lets it play on YouTube itself (YouTube error '+c+').';
  if(c===100||c===2)return 'That video doesn’t exist any more, or it’s private (YouTube error '+c+').';
@@ -62,6 +62,9 @@ function make(v){
   onStateChange:e=>{if(e.data===1){tryAt=0;say('')}dur();snd();tell({type:'state',v:cur,state:e.data})},
   onError:e=>{const c=Number(e.data);err=cur;say(why(c));snd();tell({type:'error',v:cur,code:c})}}});
 }
+let lastVol=-1;
+// Follow Starloom's volume (0-100) unless sound is waiting for a tap.
+function vol(st){if(typeof st.vol!=='number'||autoMuted)return;const v=Math.max(0,Math.min(100,Math.round(st.vol)));if(v===lastVol)return;lastVol=v;try{P.setVolume(v)}catch(e){}}
 function target(st){return Math.max(0,(st.pos||0)/1000)}
 function sync(st){
  last=st;
@@ -71,7 +74,7 @@ function sync(st){
  const t=target(st);
  if(st.v!==cur){cur=st.v;err=null;say('');tryAt=0;seekAt=Date.now();
   if(st.playing){tryAt=Date.now();P.loadVideoById({videoId:st.v,startSeconds:t})}else P.cueVideoById({videoId:st.v,startSeconds:t});snd();return}
- if(err===cur)return;dur();let ps=-1;try{ps=P.getPlayerState()}catch(e){}
+ if(err===cur)return;dur();vol(st);let ps=-1;try{ps=P.getPlayerState()}catch(e){}
  const d=P.getDuration()||0;if(ps===0&&d>0&&t>=d-1)return;
  if(st.playing){if(ps!==1&&ps!==3){if(!tryAt)tryAt=Date.now();P.playVideo();
    if(Date.now()-tryAt>2500&&!autoMuted){let m=false;try{m=P.isMuted()}catch(e){}if(!m){autoMuted=true;try{P.mute();P.playVideo()}catch(e){}snd();tell({type:'muted',v:cur})}}}}
