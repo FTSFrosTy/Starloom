@@ -54,14 +54,30 @@ void main() {
     expect(pickLyrics(hope, 'Hope I Did It', 'Yahyen', 171), isNotNull);
     expect(pickLyrics(hope, 'Hope I Did It', '', 0), isNotNull);
     expect(pickLyrics(hope, 'Hope I Did It', 'Unknown Artist', 0), isNotNull);
-    // Wrong artist tag, but the same length: still the song.
-    expect(pickLyrics(hope, 'Hope I Did It', 'Some Uploader', 172), isNotNull);
+    // Another artist's song of the same name is never used.
+    expect(pickLyrics(hope, 'Hope I Did It', 'Juice WRLD', 171), isNull);
+    // An uploader as the artist counts as unknown.
+    expect(pickLyrics(hope, 'Hope I Did It', '999leaksmusic', 172), isNotNull);
     final party = [
       {'trackName': 'Party by myself', 'artistName': 'Juice Wrld', 'duration': 200, 'plainLyrics': 'Oh-oh-oh'},
       {'trackName': 'Party By Myself', 'artistName': 'Juice WRLD', 'duration': 198.56, 'plainLyrics': 'Oh-oh-oh'},
     ];
     expect(pickLyrics(party, 'Party By Myself', 'Juice WRLD', 199), isNotNull);
     expect(pickLyrics([{'trackName': 'Sad!', 'artistName': 'XXXTentacion', 'duration': 167, 'plainLyrics': 'Yeah'}], 'SAD!', 'XXXTENTACION', 0), isNotNull);
+  });
+
+  test('Kawasaki by Juice WRLD never gets a French song of the same name', () {
+    final res = [
+      {'trackName': 'Kawasaki', 'artistName': 'Some French Rapper', 'duration': 230, 'plainLyrics': 'Baby girl'},
+    ];
+    expect(pickLyrics(res, 'Kawasaki', 'Juice WRLD', 230), isNull);
+    final good = [
+      ...res,
+      {'trackName': 'Kawasaki', 'artistName': 'Juice Wrld', 'duration': 231, 'plainLyrics': 'right'},
+    ];
+    expect(pickLyrics(good, 'Kawasaki', 'Juice WRLD', 230)?['plainLyrics'], 'right');
+    // Right artist but far off in length: a different version, skipped.
+    expect(pickLyrics([good.last], 'Kawasaki', 'Juice WRLD', 300), isNull);
   });
 
   test('parseLrc reads timings, several per line, and offsets', () {

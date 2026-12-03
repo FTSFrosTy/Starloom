@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/models.dart' show Song;
 import 'youtube_account.dart' show starloomWebEnvironment;
+import 'scanner.dart' show looksLikeUploader;
 import 'youtube_search.dart' show guessSong, normSong;
 
 /// Lyrics found online for a song that has none of its own. [synced] is
@@ -50,7 +51,8 @@ class OnlineLyrics {
   }
 
   /// Changes when the song's tags change, so fixed tags look again.
-  static String keyFor(Song s) => '${s.id}|${normSong(s.title)}|${normSong(s.artist)}';
+  /// "v2": results from before strict artist/length matching are ignored.
+  static String keyFor(Song s) => 'v2|${s.id}|${normSong(s.title)}|${normSong(s.artist)}';
 
   Future<FoundLyrics?> find(Song s) {
     final key = keyFor(s);
@@ -191,7 +193,8 @@ class OnlineLyrics {
         if (secs > 0) 'duration': '$secs',
       });
       if (one is Map) {
-        final f = foundFrom(one);
+        final ok = pickLyrics([one], q.song, q.artist, secs);
+        final f = ok == null ? null : foundFrom(ok);
         if (f != null) return f;
       }
     }
@@ -407,7 +410,7 @@ String? lyricsText(Map<dynamic, dynamic> r) {
 Map<dynamic, dynamic>? pickLyrics(List<Map<dynamic, dynamic>> results, String song, String artist, int secs) {
   final want = normSong(song);
   var who = normSong(artist);
-  if (const {'unknown', 'unknownartist', 'various', 'variousartists', 'artist'}.contains(who)) who = '';
+  if (looksLikeUploader(artist)) who = '';
   if (want.isEmpty) return null;
   Map<dynamic, dynamic>? best;
   var bestScore = 0;
@@ -424,25 +427,23 @@ Map<dynamic, dynamic>? pickLyrics(List<Map<dynamic, dynamic>> results, String so
     } else {
       continue;
     }
-    if (who.isNotEmpty && by.isNotEmpty) {
+    // A known artist must match (another artist's song of the same name
+    // is the wrong song).
+    if (who.isNotEmpty) {
       if (by == who) {
         score += 40;
-      } else if (by.contains(who) || who.contains(by)) {
+      } else if (by.isNotEmpty && (by.contains(who) || who.contains(by))) {
         score += 25;
       } else {
-        score -= 20;
+        continue;
       }
     }
+    // A known length must be within 10 seconds.
     final d = (r['duration'] as num?)?.round() ?? 0;
     if (secs > 0 && d > 0) {
       final off = (d - secs).abs();
-      if (off <= 3) {
-        score += 20;
-      } else if (off <= 10) {
-        score += 8;
-      } else if (off > 40) {
-        score -= 15;
-      }
+      if (off > 10) continue;
+      score += off <= 3 ? 20 : 8;
     }
     if (r['syncedLyrics'] is String && '${r['syncedLyrics']}'.trim().isNotEmpty) score += 3;
     if (r['plainLyrics'] is String) score += 2;
