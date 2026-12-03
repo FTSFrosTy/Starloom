@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'clay_shapes.dart';
@@ -215,6 +216,8 @@ class Clay {
 
   static const display = 'MysteryQuest';
   static const storybook = 'IMFell';
+
+  static bool get _desktop => const {TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.linux}.contains(defaultTargetPlatform);
 
   static ThemeData theme() {
     final t = current;
@@ -448,10 +451,21 @@ class Clay {
         ),
       ),
       dividerTheme: DividerThemeData(color: t.text.withValues(alpha: 0.08), thickness: 1.2, space: 20),
+      // On PC every list gets a scrollbar you can grab: always shown,
+      // drag the thumb, or click the track to jump a page. It widens
+      // under the mouse so it's easy to hit.
       scrollbarTheme: ScrollbarThemeData(
-        thumbColor: WidgetStatePropertyAll(t.subtext.withValues(alpha: 0.4)),
+        thumbVisibility: WidgetStatePropertyAll(_desktop),
+        trackVisibility: WidgetStateProperty.resolveWith((s) => _desktop && (s.contains(WidgetState.hovered) || s.contains(WidgetState.dragged))),
+        interactive: true,
+        thumbColor: WidgetStateProperty.resolveWith((s) => t.subtext.withValues(
+            alpha: s.contains(WidgetState.dragged) ? 0.75 : (s.contains(WidgetState.hovered) ? 0.6 : 0.4))),
+        trackColor: WidgetStatePropertyAll(t.text.withValues(alpha: 0.06)),
+        trackBorderColor: const WidgetStatePropertyAll(Color(0x00000000)),
         radius: const Radius.circular(8),
-        thickness: const WidgetStatePropertyAll(7),
+        thickness: WidgetStateProperty.resolveWith(
+            (s) => _desktop && (s.contains(WidgetState.hovered) || s.contains(WidgetState.dragged)) ? 12 : (_desktop ? 9 : 7)),
+        minThumbLength: 40,
       ),
     );
   }

@@ -123,12 +123,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final songs = words.isEmpty ? all : all.where((s) => words.every(s.searchKey.contains)).toList();
     if (songs.isEmpty) return _noMatch();
     final player = AppScope.of(context).player;
-    return Scrollbar(
-      child: ListView.builder(
-        itemExtent: kSongRowHeight,
-        itemCount: songs.length,
-        itemBuilder: (context, i) => SongTile(song: songs[i], onTap: () => player.playSongs(songs, i, from: 'Your library')),
-      ),
+    // The app-wide scrollbar (see Clay.theme) is draggable. A Scrollbar of
+    // our own here wasn't tied to this list, so dragging it did nothing.
+    return ListView.builder(
+      itemExtent: kSongRowHeight,
+      itemCount: songs.length,
+      itemBuilder: (context, i) => SongTile(song: songs[i], onTap: () => player.playSongs(songs, i, from: 'Your library')),
     );
   }
 
