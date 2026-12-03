@@ -510,11 +510,15 @@ class _AutoTimeLyrics extends StatelessWidget {
           status = '';
         } else if (a.downloading != null) {
           status = 'Downloading the speech model (466 MB, once)…';
-        } else if (a.workingTitle != null) {
-          status = 'Timed ${c.timed} songs · now timing "${a.workingTitle}"';
+        } else if (c.total == 0) {
+          status = a.scanning ? 'Looking for songs with plain lyrics…' : (a.workingTitle != null ? 'Timing "${a.workingTitle}"' : '');
         } else {
-          status = 'Timed ${c.timed} songs${c.failed > 0 ? ' · ${c.failed} couldn\'t be lined up (they stay plain)' : ''}';
+          final left = c.total - c.timed - c.failed;
+          final tail = left <= 0 ? '' : ' · timing the rest ($left to go)';
+          final failed = c.failed > 0 ? ' · ${c.failed} couldn\'t be lined up (they stay plain)' : '';
+          status = 'Timed lyrics: ${c.timed} of ${c.total} songs$tail$failed';
         }
+        final bar = a.enabled && a.downloading == null && c.total > 0 ? (c.timed + c.failed) / c.total : null;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -529,6 +533,12 @@ class _AutoTimeLyrics extends StatelessWidget {
             onChanged: a.setEnabled,
           ),
           if (status.isNotEmpty) Text(status, style: TextStyle(color: Clay.bone, fontSize: 13.5)),
+          if (a.workingTitle != null && c.total > 0)
+            Text('Now: "${a.workingTitle}"', style: small, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (bar != null) ...[
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: bar, minHeight: 6, color: Clay.candle),
+          ],
           if (a.downloading != null) ...[
             const SizedBox(height: 6),
             LinearProgressIndicator(value: a.downloading! < 0 ? null : a.downloading, minHeight: 6, color: Clay.candle),

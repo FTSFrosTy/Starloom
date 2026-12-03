@@ -159,16 +159,17 @@ class AutoLyrics extends ChangeNotifier {
     request(s, plain);
   }
 
-  /// Songs timed / tried and failed (for Settings).
-  ({int timed, int failed}) get counts {
+  /// Progress for Settings: songs with plain lyrics that can be timed,
+  /// how many are timed, and how many couldn't be lined up.
+  ({int total, int timed, int failed}) get counts {
     var t = 0, f = 0;
-    for (final e in _done.values) {
-      if (e is Map && e['m'] == _method) {
-        if (e['lrc'] != null) t++;
-        if (e['fail'] != null) f++;
-      }
+    for (final j in _eligible) {
+      final e = _entry(j.song, j.plain);
+      if (e == null) continue;
+      if (e['lrc'] != null) t++;
+      if (e['fail'] != null) f++;
     }
-    return (timed: t, failed: f);
+    return (total: _eligible.length, timed: t, failed: f);
   }
 
   // ---------------------------------------------------------------------
@@ -298,8 +299,9 @@ class AutoLyrics extends ChangeNotifier {
       if (!await File(_exe).exists() || !await _model.exists()) return;
       do {
         _again = false;
+        await _scan();
         while (enabled) {
-          final job = await _next();
+          final job = _next();
           if (job == null) break;
           await _time(job.song, job.plain);
         }
@@ -312,32 +314,41 @@ class AutoLyrics extends ChangeNotifier {
     }
   }
 
-  final Set<String> _skipped = {};
+  /// Library songs whose lyrics are plain and can be timed (from the last
+  /// look through the library).
+  List<({Song song, String plain})> _eligible = [];
+  bool scanning = false;
 
-  Future<({Song song, String plain})?> _next() async {
-    while (_priority.isNotEmpty) {
-      final j = _priority.removeAt(0);
-      if (_entry(j.song, j.plain) == null) return j;
-    }
-    final songs = _songs?.call() ?? const <Song>[];
+  Future<void> _scan() async {
+    final songs = _songs?.call();
+    if (songs == null) return;
+    scanning = true;
+    notifyListeners();
+    final found = <({Song song, String plain})>[];
+    final seen = <String>{};
     for (final s in List<Song>.of(songs)) {
-      if (_priority.isNotEmpty) return _next();
-      if (!enabled) return null;
-      if (_skipped.contains(s.id) || s.id.startsWith('yt:') || s.path.startsWith('http')) continue;
+      if (!enabled) break;
+      if (s.id.startsWith('yt:') || s.path.startsWith('http') || !seen.add(s.id)) continue;
       if (!_formats.contains(p.extension(s.path).toLowerCase())) continue;
       String? plain;
       try {
         plain = await _plainFor?.call(s);
       } catch (_) {}
-      if (plain == null || !canTime(s, plain)) {
-        _skipped.add(s.id);
-        continue;
-      }
-      if (_entry(s, plain) != null) continue;
-      return (song: s, plain: plain);
+      if (plain != null && canTime(s, plain)) found.add((song: s, plain: plain));
     }
-    // Songs without lyrics yet are looked at again on the next fill.
-    _skipped.clear();
+    _eligible = found;
+    scanning = false;
+    notifyListeners();
+  }
+
+  ({Song song, String plain})? _next() {
+    while (_priority.isNotEmpty) {
+      final j = _priority.removeAt(0);
+      if (_entry(j.song, j.plain) == null) return j;
+    }
+    for (final j in _eligible) {
+      if (_entry(j.song, j.plain) == null) return j;
+    }
     return null;
   }
 

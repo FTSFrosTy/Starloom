@@ -178,8 +178,12 @@ Future<void> _start() async {
     refill = Timer(const Duration(seconds: 15), fillLyrics);
     // On the PC: songs whose lyrics are plain get timed to the song (when
     // turned on in Settings). Songs with LRCLIB or .lrc timing never are.
+    // A file's own lyrics, remembered until the file changes.
+    final ownCache = <String, ({int mod, String? text})>{};
     Future<String?> plainFor(Song s) async {
-      final own = await loadLyrics(s.path);
+      final hit = ownCache[s.path];
+      final own = hit != null && hit.mod == s.modifiedMs ? hit.text : await loadLyrics(s.path);
+      ownCache[s.path] = (mod: s.modifiedMs, text: own);
       if (own != null && own.trim().isNotEmpty) {
         final text = plainLyrics(own);
         if (text.isNotEmpty) return parseLrc(own).length >= 3 ? null : text;
