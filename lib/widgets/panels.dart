@@ -72,11 +72,11 @@ class QueueList extends StatefulWidget {
 }
 
 class _QueueListState extends State<QueueList> {
-  ScrollController? _scroll;
+  final _scroll = ScrollController();
 
   @override
   void dispose() {
-    _scroll?.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -88,7 +88,11 @@ class _QueueListState extends State<QueueList> {
       listenable: player,
       builder: (context, _) {
         final q = player.queue;
-        _scroll ??= ScrollController(initialScrollOffset: ((player.index - 2).clamp(0, q.length) * rowH).toDouble());
+        // Like Spotify: the playing song, then everything still to come.
+        // Songs already played aren't listed. Row r is queue[start + r].
+        final start = player.index.clamp(0, q.length);
+        final rows = q.length - start;
+        final left = rows > 0 ? rows - 1 : 0;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -96,6 +100,7 @@ class _QueueListState extends State<QueueList> {
               padding: EdgeInsets.fromLTRB(widget.compact ? 4 : 20, 0, 4, 6),
               child: Row(children: [
                 Expanded(child: Text('Queue', style: Clay.title(widget.compact ? 20 : 26))),
+                if (left > 0) Text('$left to go', style: TextStyle(color: Clay.ash, fontSize: 12)),
                 if (player.queuedAhead > 0)
                   TextButton(onPressed: player.clearQueued, child: Text('Clear queue', style: TextStyle(color: Clay.candle, fontSize: 12.5)))
                 else if (player.index < q.length - 1)
@@ -108,14 +113,15 @@ class _QueueListState extends State<QueueList> {
               ]),
             ),
             Expanded(
-              child: q.isEmpty
+              child: rows <= 0
                   ? Center(child: Text('Nothing queued', style: Clay.book(17)))
                   : ReorderableListView.builder(
                       buildDefaultDragHandles: false,
                       scrollController: _scroll,
-                      itemCount: q.length,
-                      onReorder: (from, to) => player.moveInQueue(from, to),
-                      itemBuilder: (context, i) => _row(context, player, q, i, rowH),
+                      itemCount: rows,
+                      // Nothing can be dropped above the playing song.
+                      onReorder: (from, to) => player.moveInQueue(start + from, start + (to < 1 ? 1 : to)),
+                      itemBuilder: (context, r) => _row(context, player, q, start + r, r, rowH),
                     ),
             ),
           ],
@@ -124,10 +130,11 @@ class _QueueListState extends State<QueueList> {
     );
   }
 
-  Widget _row(BuildContext context, PlayerService player, List<Song> q, int i, double rowH) {
+  Widget _row(BuildContext context, PlayerService player, List<Song> q, int i, int r, double rowH) {
     final s = q[i];
     final isCur = i == player.index;
     final played = i < player.index;
+    final fromCount = q.length - (player.index + 1 + player.queuedAhead);
     return Dismissible(
       key: ValueKey('q-$i-${s.id}'),
       direction: isCur ? DismissDirection.none : DismissDirection.endToStart,
@@ -141,7 +148,8 @@ class _QueueListState extends State<QueueList> {
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (i == player.index) _header('Now playing'),
         if (i == player.index + 1 && player.queuedAhead > 0) _header('Next in queue'),
-        if (i == player.index + 1 + player.queuedAhead && i < q.length) _header(player.playingFrom == null ? 'Next up' : 'Next from ${player.playingFrom}'),
+        if (i == player.index + 1 + player.queuedAhead && i < q.length)
+          _header('${player.playingFrom == null ? 'Next up' : 'Next from ${player.playingFrom}'}  ·  $fromCount'),
         RightClick(
           onMenu: (at) => songMenu(context, at, s, onRemoveFromQueue: isCur ? null : () => player.removeFromQueue(i)),
           child: HoverRow(
@@ -171,8 +179,10 @@ class _QueueListState extends State<QueueList> {
                       Text(s.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 12)),
                     ]),
                   ),
-                  if (isCur) Padding(padding: const EdgeInsets.only(right: 6), child: PlayingBars(color: Clay.candle)),
-                  ReorderableDragStartListener(index: i, child: Icon(Icons.drag_handle_rounded, color: Clay.ash, size: 20)),
+                  if (isCur)
+                    Padding(padding: const EdgeInsets.only(right: 6), child: PlayingBars(color: Clay.candle))
+                  else
+                    ReorderableDragStartListener(index: r, child: Icon(Icons.drag_handle_rounded, color: Clay.ash, size: 20)),
                 ]),
               ),
             ),
@@ -1053,12 +1063,15 @@ class _NowPlayingTab extends StatelessWidget {
       builder: (context, _) {
         final song = player.current;
         final liked = song != null && scope.user.isLiked(song.id);
-        final upcoming = player.index >= 0 ? player.queue.skip(player.index + 1).take(5).toList() : const <Song>[];
+        // Every song still to come (built lazily, so a 500-song playlist
+        // stays fast): hand-queued first, then the rest of the playlist.
+        final q = player.queue;
+        final first = player.index + 1;
+        final upcoming = player.index >= 0 && first < q.length ? q.length - first : 0;
+        final queued = player.queuedAhead.clamp(0, upcoming);
         final art = scope.library.artPath(song?.artKey);
         final artist = song == null || song.artist.isEmpty ? null : scope.library.artistByName(song.artist);
-        return ListView(
-          padding: EdgeInsets.zero,
-          children: [
+        final top = <Widget>[
             if (player.playingFrom != null)
               Padding(
                 padding: const EdgeInsets.only(left: 4, bottom: 4),
@@ -1111,41 +1124,63 @@ class _NowPlayingTab extends StatelessWidget {
               const SizedBox(height: 12),
               _AboutArtist(artist: artist),
             ],
-            if (upcoming.isNotEmpty) ...[
+            if (upcoming > 0) ...[
               const SizedBox(height: 12),
               Row(children: [
-                Expanded(child: Text(player.queuedAhead > 0 ? 'Next in queue' : 'Next up', style: Clay.title(18, color: Clay.candle))),
+                Expanded(child: Text(queued > 0 ? 'Next in queue' : _fromTitle(player, upcoming), style: Clay.title(18, color: Clay.candle))),
                 TextButton(
                   onPressed: () => Panels.rightTab.value = RightTab.queue,
                   child: Text('Open queue', style: TextStyle(color: Clay.ash, fontSize: 12)),
                 ),
               ]),
-              for (var k = 0; k < upcoming.length; k++)
-                RightClick(
-                  onMenu: (at) => songMenu(context, at, upcoming[k], onRemoveFromQueue: () => player.removeFromQueue(player.index + 1 + k)),
-                  child: HoverRow(
-                    onTap: () => player.jumpTo(player.index + 1 + k),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
-                      child: Row(children: [
-                        Cover(artKey: upcoming[k].artKey, seedText: upcoming[k].album.isNotEmpty ? upcoming[k].album : upcoming[k].title, size: 38),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(upcoming[k].title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w600, fontSize: 13)),
-                            Text(upcoming[k].subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 11.5)),
-                          ]),
-                        ),
+            ],
+        ];
+        return ListView.builder(
+          padding: EdgeInsets.zero,
+          itemCount: top.length + upcoming,
+          itemBuilder: (context, n) {
+            if (n < top.length) return top[n];
+            final k = n - top.length;
+            final i = first + k;
+            final s = q[i];
+            final row = RightClick(
+              onMenu: (at) => songMenu(context, at, s, onRemoveFromQueue: () => player.removeFromQueue(i)),
+              child: HoverRow(
+                onTap: () => player.jumpTo(i),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+                  child: Row(children: [
+                    Cover(artKey: s.artKey, seedText: s.album.isNotEmpty ? s.album : s.title, size: 38),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w600, fontSize: 13)),
+                        Text(s.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 11.5)),
                       ]),
                     ),
-                  ),
+                  ]),
                 ),
-            ],
-          ],
+              ),
+            );
+            // After the hand-queued songs: where the rest comes from.
+            if (queued > 0 && k == queued) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 2),
+                  child: Text(_fromTitle(player, upcoming - queued), maxLines: 1, overflow: TextOverflow.ellipsis, style: Clay.title(18, color: Clay.candle)),
+                ),
+                row,
+              ]);
+            }
+            return row;
+          },
         );
       },
     );
   }
+
+  static String _fromTitle(PlayerService player, int count) =>
+      '${player.playingFrom == null ? 'Next up' : 'Next from ${player.playingFrom}'}  ·  $count';
 }
 
 /// "About the artist" card: how much of them you have and a shortcut.
