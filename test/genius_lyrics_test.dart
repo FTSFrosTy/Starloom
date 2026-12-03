@@ -71,4 +71,29 @@ void main() {
     expect(geniusLyricsFromHtml(html), "[Intro]\nLine one & more\nLine's two\n\n[Chorus]\nLine three\nLine four\nLine five");
     expect(geniusLyricsFromHtml('<html><div>This song is an instrumental</div></html>'), isNull);
   });
+
+  test('Genius: leak names in brackets and fan tags still match', () {
+    expect(pickGenius([_hit('X-Mas List (Christmas List)', 'Juice WRLD')], 'Christmas List', 'Juice WRLD'), isNotNull);
+    expect(pickGenius([_hit('Left (You’re My Everything)', 'Juice WRLD')], "You're My Everything", 'Juice WRLD'), isNotNull);
+    expect(pickGenius([_hit('OLD ME ﹤/3', 'Juice WRLD')], 'Old Me', 'Juice WRLD'), isNotNull);
+    expect(pickGenius([_hit('my x was poison 999', 'Juice WRLD')], 'My X Was Poison', 'Juice WRLD'), isNotNull);
+    expect(pickGenius([_hit('Sober (Electric Chair) [Remix]', 'Juice WRLD')], 'Electric Chair', 'Juice WRLD'), isNull);
+    // The real title beats a bracket match.
+    final both = [_hit('Inspire Me (Irony)', 'Juice WRLD'), _hit('Irony', 'Juice WRLD')];
+    expect(pickGenius(both, 'Irony', 'Juice WRLD')?['title'], 'Irony');
+  });
+
+  test('Genius queries use the file name, prefixes and Juice WRLD for unknown artists', () {
+    List<String> q(String t, String a, String stem) => [for (final x in geniusQueries(t, a, stem)) '${x.artist}|${x.song}'];
+    expect(q('Count My Dough-1', 'JW', 'JW_-_Count_My_Dough-1').first, 'Juice WRLD|Count My Dough');
+    expect(q('Juice WRLD Paranoid', '', 'Juice WRLD Paranoid (Official Audio)').first, 'Juice WRLD|Paranoid');
+    expect(q('juice-wrld-blood-on-my-jeans', '', 'juice-wrld-blood-on-my-jeans').first, 'Juice WRLD|blood on my jeans');
+    expect(q('Facetious Snip', '', 'Facetious_Snip').first, 'Juice WRLD|Facetious');
+    expect(q('Godzilla Juice Only', '', 'Godzilla_Juice_Only').first, 'Juice WRLD|Godzilla');
+    expect(q('Juice WRLD - Bitter Medicine', 'JVN', 'x').first, 'Juice WRLD|Bitter Medicine');
+    expect(q('Lauryn Hill (Wishing Well)', '', 'Lauryn Hill (Wishing Well)'), contains('Juice WRLD|Wishing Well'));
+    expect(q('Bye Bye', 'Juice WRLD', 'Juice WRLD - Bye Bye v1.2 (prod Marshmello)'), ['Juice WRLD|Bye Bye']);
+    expect(q('Six Feet Under', 'Billie Eilish', 'Billie Eilish - Six Feet Under'), ['Billie Eilish|Six Feet Under']);
+    expect(q('Thats a 50', '', 'Thats a 50 ').first, 'Juice WRLD|Thats a 50');
+  });
 }

@@ -1,5 +1,6 @@
-import 'youtube_search.dart' show normSong;
+import 'online_lyrics.dart' show lyricsQuery;
 import 'scanner.dart' show looksLikeUploader;
+import 'youtube_search.dart' show normSong;
 
 /// Pure helpers for finding a song's lyrics on Genius (genius.com).
 ///
@@ -19,6 +20,11 @@ String normArtist(String s) {
     'juicewrld999': 'juicewrld',
     '999juicewrld': 'juicewrld',
     'juicewrldofficial': 'juicewrld',
+    'jw': 'juicewrld',
+    'juice': 'juicewrld',
+    'juicewrldd': 'juicewrld',
+    'juicewrld9': 'juicewrld',
+    'juicewrld99': 'juicewrld',
   };
   return aliases[n] ?? n;
 }
@@ -45,13 +51,27 @@ Map<String, Object?>? pickGenius(List<Map<String, Object?>> hits, String song, S
     if (h['instrumental'] == true) continue;
     final title = '${h['title'] ?? ''}';
     // Title.
-    final bare = title.replaceAll(RegExp(r'\s+(ft\.?|feat\.?|featuring)\s+.*$', caseSensitive: false), '');
-    if (normSong(bare) != want) continue;
-    final brackets = RegExp(r'[\(\[]([^\)\]]*)[\)\]]').allMatches(title).map((m) => m.group(1)!).join(' ');
+    // Juice WRLD fan tags on titles: "OLD ME </3", "my x was poison 999".
+    final tidy = title
+        .replaceAll(RegExp(r'\s*[<﹤‹]\s*/?\s*3\s*$'), '')
+        .replaceAll(RegExp(r'\s+999\s*$'), '')
+        .replaceAll(RegExp(r'\*+\s*$'), '')
+        .trim();
+    final bare = tidy.replaceAll(RegExp(r'\s+(ft\.?|feat\.?|featuring)\s+.*$', caseSensitive: false), '');
+    final inBrackets = RegExp(r'[\(\[]([^\)\]]*)[\)\]]').allMatches(bare).map((m) => m.group(1)!.trim()).toList();
+    final brackets = inBrackets.join(' ');
     final other = _otherVersion.firstMatch(brackets);
     if (other != null && !wantRaw.contains(other.group(0)!.toLowerCase())) continue;
     var score = 50;
-    if (brackets.trim().isEmpty) score += 10;
+    if (normSong(bare) == want) {
+      if (brackets.trim().isEmpty) score += 10;
+    } else if (inBrackets.any((b) => normSong(b) == want)) {
+      // Leaks often go by another name, which Genius puts in brackets:
+      // "X-Mas List (Christmas List)", "Left (You're My Everything)".
+      score = 45;
+    } else {
+      continue;
+    }
     // Artist: the main one first, then everyone credited.
     final primary = h['primary_artist'];
     final main = primary is Map ? normArtist('${primary['name'] ?? ''}') : '';
@@ -193,3 +213,87 @@ String decodeEntities(String s) => s.replaceAllMapped(RegExp(r'&(#x[0-9a-fA-F]+|
       const named = {'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'", 'nbsp': ' ', 'rsquo': '’', 'lsquo': '‘', 'rdquo': '”', 'ldquo': '“', 'hellip': '…', 'mdash': '—', 'ndash': '–'};
       return named[e] ?? m.group(0)!;
     });
+
+/// The artist nearly every song in this library is by: used when a song's
+/// artist is unknown (empty, an uploader's name, "JW" …).
+const fallbackArtist = 'Juice WRLD';
+
+final _artistPrefix = RegExp(r'^(juice\s*wrld|juice\s*world|jw|juice)\b[\s_\-–—:.]*', caseSensitive: false);
+
+/// The (song, artist) pairs to look a song up on Genius by, best first.
+/// Uses the tags, the file name and context: "JW_-_Song", "Juice WRLD
+/// Song", "juice-wrld-song", "Song Juice Only", "Song Snip", "Song (1)",
+/// "Alt Name (Real Name)". When the artist is unknown it's taken to be
+/// [fallbackArtist]. Genius still has to have that exact title by that
+/// artist, so a guess never shows another song.
+List<({String song, String artist})> geniusQueries(String title, String artist, String stem) {
+  final out = <({String song, String artist})>[];
+  final seen = <String>{};
+  final tagArtist = (artist.trim().isEmpty || looksLikeUploader(artist)) ? '' : artist.trim();
+
+  void add(String song, String who) {
+    var t = _tidyTitle(song);
+    if (normSong(t).length < 2) return;
+    var a = who.trim();
+    if (a.isEmpty || looksLikeUploader(a)) a = fallbackArtist;
+    // "A, B" / "A & B": the first is the main artist.
+    final first = a.split(RegExp(r'\s*(,|&|\bx\b|\band\b|\bfeat\.?|\bft\.?)\s*', caseSensitive: false)).first.trim();
+    if (first.isNotEmpty) a = first;
+    if (normArtist(a) == 'juicewrld') a = fallbackArtist;
+    final key = '${normSong(t)}|${normArtist(a)}';
+    if (seen.add(key)) out.add((song: t, artist: a));
+  }
+
+  for (final raw in [title, stem]) {
+    var t = raw.replaceAll('_', ' ').replaceAll(RegExp(r'\.(mp3|wav|m4a|flac|ogg|opus)\b', caseSensitive: false), ' ').trim();
+    if (t.isEmpty) continue;
+    // "juice-wrld-blood-on-my-jeans": a slug.
+    if (!t.contains(' ') && RegExp(r'[a-z0-9]-[a-z0-9]', caseSensitive: false).hasMatch(t)) t = t.replaceAll('-', ' ');
+    var who = tagArtist;
+    // "Artist - Song" / "Artist- Song" / "Artist -Song".
+    final dash = RegExp(r'^(.+?)(\s+[-–—]\s*|\s*[-–—]\s+)(.+)$').firstMatch(t);
+    if (dash != null) {
+      final left = dash.group(1)!.trim();
+      final right = dash.group(3)!.trim();
+      final leftIsArtist = normArtist(left) == 'juicewrld' || (tagArtist.isNotEmpty && normArtist(left) == normArtist(tagArtist)) || tagArtist.isEmpty;
+      if (leftIsArtist) {
+        t = right;
+        who = normArtist(left) == 'juicewrld' ? fallbackArtist : (who.isEmpty ? left.replaceFirst(RegExp(r'^@'), '') : who);
+      }
+    }
+    // "Juice WRLD Song", "JW Song".
+    final pre = _artistPrefix.firstMatch(t);
+    if (pre != null && pre.end < t.length) {
+      final rest = t.substring(pre.end).trim();
+      if (normSong(rest).length >= 2 && !RegExp(r'^\d+$').hasMatch(rest)) {
+        t = rest;
+        who = fallbackArtist;
+      }
+    }
+    add(t, who.isEmpty ? fallbackArtist : who);
+    // "Lauryn Hill (Wishing Well)": the name in brackets is often the real
+    // (or released) title.
+    for (final m in RegExp(r'[\(\[]([^\)\]]+)[\)\]]').allMatches(t)) {
+      final inner = m.group(1)!.trim();
+      if (RegExp(r'\b(prod|feat|ft|with|v\d|version|unreleased|leak|cdq|hq|lq|snip|snippet|official|audio|video|lyrics?|remix|demo|og|session|\d{4}|\d+\.\d+)\b', caseSensitive: false).hasMatch(inner)) continue;
+      if (normSong(inner).length < 3) continue;
+      add(inner, who.isEmpty ? fallbackArtist : who);
+    }
+  }
+  return out;
+}
+
+String _tidyTitle(String t) {
+  var s = lyricsQuery(t.replaceFirst(RegExp(r'^\d{1,2}\.\s+'), ''), '').song;
+  for (var i = 0; i < 3; i++) {
+    s = s
+        .replaceAll(RegExp(r'\s+(juice\s+only|jw\s+only|only\s+juice|snip|snipp?et|full|leak|cdq|og|session|ref|reference)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s*-\s*\d{1,2}$'), '')
+        .replaceAll(RegExp(r'\s+v\d+(\.\d+)*$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+official\s+(music\s+)?(video|audio|visuali[sz]er)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+\d{1,2}[./]\d{1,2}[./]\d{2,4}$'), '')
+        .replaceAll(RegExp(r'[\s\-–—:]+$'), '')
+        .trim();
+  }
+  return s;
+}

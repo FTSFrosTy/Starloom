@@ -59,7 +59,16 @@ class OnlineLyrics {
   /// Changes when the song's tags change, so fixed tags look again.
   /// "v2": results from before strict artist/length matching are ignored.
   /// "v3": songs that found nothing before Genius was asked look again.
-  static String keyFor(Song s) => 'v3|${s.id}|${normSong(s.title)}|${normSong(s.artist)}';
+  /// "v4": shared by every copy of the same song (same name and artist),
+  /// so a song found once shows for all its files right away.
+  static String keyFor(Song s) => 'v4|${normSong(s.title)}|${normArtist(s.artist)}';
+
+  /// Looks up [s] ahead of time (the song starting and the next one), so
+  /// its lyrics are ready when the Lyrics tab opens.
+  void prefetch(Song s) {
+    if (s.title.trim().isEmpty) return;
+    unawaited(find(s).then((_) {}, onError: (_) {}));
+  }
 
   Future<FoundLyrics?> find(Song s) {
     final key = keyFor(s);
@@ -127,7 +136,6 @@ class OnlineLyrics {
       _trouble = true;
       _note('lookup failed: $e');
     }
-    unawaited(_closeBrowser());
     if (r == null && _trouble) {
       _note('direct requests had trouble for "${s.title}"; trying the built-in browser');
       _trouble = false;
@@ -142,7 +150,6 @@ class OnlineLyrics {
         _note('browser lookup failed: $e');
       } finally {
         _viaBrowser = false;
-        unawaited(_closeBrowser());
       }
     }
     return (lyrics: r, netTrouble: r == null && _trouble);
@@ -199,33 +206,53 @@ class OnlineLyrics {
         queries.add(byName);
       }
     }
+    // An unknown artist (empty, an uploader) is taken to be Juice WRLD,
+    // like nearly everything in this library, so a same-named song by
+    // someone else is never picked.
+    for (var i = 0; i < queries.length; i++) {
+      final q = queries[i];
+      if (q.artist.isEmpty || looksLikeUploader(q.artist)) queries[i] = (song: q.song, artist: fallbackArtist);
+    }
+    // Genius is asked at the same time; LRCLIB wins when it has the song
+    // (its lyrics can follow along).
+    final genius = _geniusAll(s);
     try {
       for (final q in queries) {
         final r = await _lookup(q, secs);
-        if (r != null) return r;
+        if (r != null) {
+          unawaited(genius.then((_) {}, onError: (_) {}));
+          return r;
+        }
       }
     } catch (e) {
       _note('LRCLIB lookup error: $e');
     }
-    // Not on LRCLIB: Genius.
-    try {
-      for (final q in queries) {
-        final r = await _genius(q);
-        if (r != null) return r;
-      }
-    } catch (e) {
+    final g = await genius.catchError((Object e) {
       _note('Genius lookup error: $e');
-    }
+      return null;
+    });
+    if (g != null) return g;
     _note('no lyrics for "${queries.map((q) => '${q.artist} - ${q.song}').join('" / "')}"');
+    return null;
+  }
+
+  Future<FoundLyrics?> _geniusAll(Song s) async {
+    final tries = geniusQueries(s.title, s.artist, s.stem);
+    for (final (i, q) in tries.take(4).indexed) {
+      final r = await _genius(q, titleToo: i == 0);
+      if (r != null) return r;
+    }
+    _note('Genius: nothing for ${tries.map((q) => '"${q.artist} - ${q.song}"').join(', ')}');
     return null;
   }
 
   /// Genius: search for the song, keep a hit with the same main artist and
   /// title, then read the lyrics off its page.
-  Future<FoundLyrics?> _genius(({String song, String artist}) q) async {
+  Future<FoundLyrics?> _genius(({String song, String artist}) q, {bool titleToo = true}) async {
     if (normSong(q.song).length < 2 || q.artist.isEmpty || looksLikeUploader(q.artist)) return null;
     Map<String, Object?>? hit;
-    for (final text in ['${q.artist} ${q.song}', q.song]) {
+    // Few requests per song: Genius slows down apps that ask a lot.
+    for (final text in ['${q.artist} ${q.song}', if (titleToo) q.song]) {
       final json = await _get('/api/search/song', {'q': text, 'per_page': '20'}, host: 'genius.com');
       hit = pickGenius(geniusHits(json), q.song, q.artist);
       if (hit != null) break;
@@ -308,52 +335,58 @@ class OnlineLyrics {
   }
 
   // ---------------------------------------------------------------------
-  // The same requests through a hidden browser page on lrclib.net
+  // The same requests through hidden browser pages (one per site)
   // ---------------------------------------------------------------------
 
-  HeadlessInAppWebView? _browser;
-  InAppWebViewController? _page;
-  Completer<void>? _pageReady;
-  String? _browserHost;
+  final Map<String, HeadlessInAppWebView> _browsers = {};
+  final Map<String, Future<InAppWebViewController>> _pages = {};
 
   /// A hidden page on [host], so its requests are the site's own.
-  Future<InAppWebViewController?> _openBrowser(String host) async {
-    if (_browserHost != host) await _closeBrowser();
-    _browserHost = host;
-    if (_page != null) return _page;
-    final ready = _pageReady ??= Completer<void>();
-    if (_browser == null) {
+  Future<InAppWebViewController?> _openBrowser(String host) {
+    return _pages[host] ??= () async {
+      final ready = Completer<InAppWebViewController>();
       final env = await starloomWebEnvironment();
-      _browser = HeadlessInAppWebView(
+      final b = HeadlessInAppWebView(
         webViewEnvironment: env,
         initialUrlRequest: URLRequest(url: WebUri('https://$host/robots.txt')),
         initialSettings: InAppWebViewSettings(javaScriptEnabled: true, isInspectable: false),
         onLoadStop: (c, url) {
-          _page = c;
-          if (!ready.isCompleted) ready.complete();
+          if (!ready.isCompleted) ready.complete(c);
         },
         onReceivedError: (c, req, err) {
           if (req.isForMainFrame == true && !ready.isCompleted) ready.completeError(err.description);
         },
       );
-      await _browser!.run();
-    }
-    await ready.future.timeout(const Duration(seconds: 15));
-    return _page;
+      _browsers[host] = b;
+      await b.run();
+      return ready.future.timeout(const Duration(seconds: 15));
+    }()
+        .catchError((Object e) {
+      // A page that never loaded isn't kept; the next request tries again.
+      _pages.remove(host);
+      final b = _browsers.remove(host);
+      unawaited(Future(() => b?.dispose()).catchError((_) {}));
+      throw e;
+    });
   }
 
   Future<void> _closeBrowser() async {
-    final b = _browser;
-    _browser = null;
-    _page = null;
-    _pageReady = null;
-    _browserHost = null;
-    try {
-      await b?.dispose();
-    } catch (_) {}
+    final all = _browsers.values.toList();
+    _browsers.clear();
+    _pages.clear();
+    for (final b in all) {
+      try {
+        await b.dispose();
+      } catch (_) {}
+    }
   }
 
+  Timer? _idle;
+
   Future<Object?> _getInBrowser(Uri uri, {bool text = false}) async {
+    // Kept open between lookups (quicker), closed after 3 idle minutes.
+    _idle?.cancel();
+    _idle = Timer(const Duration(minutes: 3), () => unawaited(_closeBrowser()));
     try {
       final page = await _openBrowser(uri.host);
       if (page == null) {

@@ -29,6 +29,7 @@ import 'services/youtube_tracks.dart';
 import 'theme/palette.dart';
 import 'widgets/clay.dart';
 import 'widgets/nav.dart';
+import 'widgets/panels.dart' show loadLyrics;
 import 'widgets/party.dart';
 import 'widgets/youtube_panel.dart';
 import 'widgets/tap_fx.dart';
@@ -146,6 +147,25 @@ Future<void> _start() async {
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
     unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
+    // Lyrics are looked up as a song starts (and the next one), so the
+    // Lyrics tab shows them straight away.
+    void prefetchLyrics() {
+      final i = player.index;
+      for (final s in [player.current, if (i + 1 < player.queue.length && i >= 0) player.queue[i + 1]]) {
+        if (s == null) continue;
+        final local = !s.id.startsWith('yt:') && !s.path.startsWith('http');
+        if (!local) {
+          OnlineLyrics.instance.prefetch(s);
+          continue;
+        }
+        unawaited(loadLyrics(s.path).then((own) {
+          if (own == null || own.trim().isEmpty) OnlineLyrics.instance.prefetch(s);
+        }, onError: (_) => OnlineLyrics.instance.prefetch(s)));
+      }
+    }
+
+    player.currentId.addListener(prefetchLyrics);
+    prefetchLyrics();
     await session.restore();
     await sync.init();
     await connect.init();
