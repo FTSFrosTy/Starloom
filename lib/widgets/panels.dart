@@ -214,7 +214,7 @@ void showQueue(BuildContext context) {
 // ---------------------------------------------------------------------------
 
 /// Lyrics for any song: the file's own (a matching .lrc or its tags), else
-/// found online by the song's name and artist (LRCLIB). Synced lyrics
+/// found online by the song's name and artist (LRCLIB, then Genius). Synced lyrics
 /// follow along with the song; tap a line to jump there.
 class LyricsView extends StatefulWidget {
   const LyricsView({super.key, required this.song, this.boxed = true});
@@ -239,7 +239,7 @@ class _LyricsViewState extends State<LyricsView> {
         if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
       }
     }
-    final found = await OnlineLyrics.instance.find(s).timeout(const Duration(seconds: 70), onTimeout: () => null);
+    final found = await OnlineLyrics.instance.find(s).timeout(const Duration(seconds: 150), onTimeout: () => null);
     if (found == null) return null;
     return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
   }

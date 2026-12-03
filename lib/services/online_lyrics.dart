@@ -108,6 +108,13 @@ class OnlineLyrics {
   /// site, the same lookup again through the built-in browser (Edge's
   /// engine on Windows), which reaches it like any browser would.
   Future<({FoundLyrics? lyrics, bool netTrouble})> _findAny(Song s) async {
+    final watch = Stopwatch()..start();
+    final r = await _findAny2(s);
+    _note('"${s.artist} - ${s.title}": ${r.lyrics == null ? 'nothing' : 'found on ${r.lyrics!.source}'} in ${watch.elapsedMilliseconds} ms');
+    return r;
+  }
+
+  Future<({FoundLyrics? lyrics, bool netTrouble})> _findAny2(Song s) async {
     _trouble = false;
     _viaBrowser = false;
     FoundLyrics? r;
@@ -120,6 +127,7 @@ class OnlineLyrics {
       _trouble = true;
       _note('lookup failed: $e');
     }
+    unawaited(_closeBrowser());
     if (r == null && _trouble) {
       _note('direct requests had trouble for "${s.title}"; trying the built-in browser');
       _trouble = false;
@@ -270,7 +278,9 @@ class OnlineLyrics {
   /// when not found or on trouble.
   Future<Object?> _get(String path, Map<String, String> params, {String host = 'lrclib.net', bool text = false}) async {
     final uri = Uri.https(host, path, params.isEmpty ? null : params);
-    if (_viaBrowser) return _getInBrowser(uri, text: text);
+    // Genius refuses apps' own requests (403), so it's always asked from
+    // the hidden browser page, like a normal visit to genius.com.
+    if (_viaBrowser || host == 'genius.com') return _getInBrowser(uri, text: text);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 6)
       ..userAgent = host == 'lrclib.net'
