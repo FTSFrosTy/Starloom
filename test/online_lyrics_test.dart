@@ -80,6 +80,13 @@ void main() {
     expect(pickLyrics([good.last], 'Kawasaki', 'Juice WRLD', 300), isNull);
   });
 
+  test('leak-style titles are cleaned for the lookup', () {
+    expect(lyricsQuery('6 Kiss V2 prod. Nick Mira', 'Juice WRLD').song, '6 Kiss');
+    expect(lyricsQuery('Kawasaki [CDQ] (Unreleased)', 'Juice Wrld').song, 'Kawasaki');
+    expect(lyricsQuery('5 AM 2018 unreleased', 'Juice WRLD').song, '5 AM');
+    expect(pickLyrics([{'trackName': '6 Kiss [v2]', 'artistName': 'Juice WRLD', 'duration': 198, 'plainLyrics': 'x'}], '6 Kiss', 'Juice WRLD', 199), isNotNull);
+  });
+
   test('parseLrc reads timings, several per line, and offsets', () {
     final lines = parseLrc('[ar:Someone]\n[offset:+500]\n[00:01.50]one\n[00:03.00][00:10.25]two\nplain\n[01:02]three');
     expect(lines.map((l) => l.text).toList(), ['one', 'two', 'two', 'three']);

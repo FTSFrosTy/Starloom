@@ -75,6 +75,16 @@ class OnlineLyrics {
     }).whenComplete(() => _pending.remove(key));
   }
 
+  /// Lyrics you pasted in yourself for [s] (kept like found ones).
+  void saveOwn(Song s, String text) {
+    final key = keyFor(s);
+    final t = text.trim();
+    final synced = parseLrc(t).length >= 3 ? t : null;
+    final r = (text: plainLyrics(t), synced: synced, source: 'you');
+    _cache[key] = r;
+    _remember(key, r);
+  }
+
   /// Forget a song's result so it's looked up again (Retry).
   void forget(Song s) {
     final key = keyFor(s);
@@ -382,6 +392,9 @@ String plainLyrics(String raw) => raw
       .replaceAll(RegExp(r'\s+(ft\.?|feat\.?|featuring)\s+.*$', caseSensitive: false), '')
       .replaceAll(RegExp(r'\s*-\s*topic$', caseSensitive: false), '')
       .replaceAll(RegExp(r'vevo$', caseSensitive: false), '')
+      // Leak-style extras outside brackets: "prod. X", "V2", "2018", "CDQ"…
+      .replaceAll(RegExp(r'\s+(prod\.?|produced by)\s+.*$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'(\s+(v\d+|(19|20)\d\d|unreleased|cdq|hq|leak(ed)?|snippet|og|demo))+$', caseSensitive: false), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   song = clean(song);

@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart' show readMetadata;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../screens/collection_screens.dart';
@@ -277,6 +278,14 @@ class _LyricsViewState extends State<LyricsView> {
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('Try again'),
               ),
+              TextButton.icon(
+                onPressed: () async {
+                  final saved = await showAddLyrics(context, s);
+                  if (saved && mounted) setState(() => _text = _load(s));
+                },
+                icon: const Icon(Icons.edit_note_rounded, size: 18),
+                label: const Text('Add lyrics'),
+              ),
               Text(
                 'Looked up "${s.title}"${s.artist.isEmpty ? '' : ' by ${s.artist}'}. '
                 '${s.id.startsWith('yt:') ? '' : 'Fixing the song\'s name or artist, or a .lrc file next to it, helps.'}',
@@ -310,7 +319,7 @@ class _LyricsViewState extends State<LyricsView> {
 
 Widget _credit(String source) => Padding(
       padding: const EdgeInsets.only(top: 18),
-      child: Text('Lyrics from $source', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
+      child: Text(source == 'you' ? 'Lyrics you added' : 'Lyrics from $source', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
     );
 
 /// Synced lyrics: the line being sung is lit and kept in view.
@@ -1216,4 +1225,55 @@ class _AboutArtist extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Paste lyrics for a song that has none online (unreleased songs, for
+/// example). "Find them on Genius" opens a search in your browser to copy
+/// them from. Synced (.lrc style) lyrics work too. True when saved.
+Future<bool> showAddLyrics(BuildContext context, Song s) async {
+  final text = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (context) => AlertDialog(
+      backgroundColor: Clay.panel,
+      title: Text('Add lyrics', style: Clay.title(22)),
+      content: SizedBox(
+        width: 480,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('For "${s.title}"${s.artist.isEmpty ? '' : ' by ${s.artist}'}. Paste the lyrics below; they stay with this song.',
+              style: TextStyle(color: Clay.ash, fontSize: 13)),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () => launchUrl(
+              Uri.https('genius.com', '/search', {'q': '${s.artist} ${s.title}'.trim()}),
+              mode: LaunchMode.externalApplication,
+            ),
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Find them on Genius'),
+          ),
+          TextField(
+            controller: text,
+            minLines: 8,
+            maxLines: 14,
+            style: TextStyle(color: Clay.bone, fontSize: 14),
+            decoration: const InputDecoration(hintText: 'Paste lyrics here', border: OutlineInputBorder()),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () {
+            if (text.text.trim().isEmpty) return;
+            OnlineLyrics.instance.saveOwn(s, text.text);
+            Navigator.of(context).pop(true);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+  text.dispose();
+  return ok == true;
 }
