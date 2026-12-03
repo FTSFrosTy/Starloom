@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/app_scope.dart';
 import '../services/updater.dart';
+import '../services/youtube_account.dart';
 import '../services/youtube_search.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
@@ -276,6 +277,8 @@ class SettingsScreen extends StatelessWidget {
                         style: Clay.book(14),
                       ),
                       const SizedBox(height: 10),
+                      const _YouTubeAccountRow(),
+                      const SizedBox(height: 10),
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         ClayButton(
                           label: on ? 'Change YouTube key' : 'Turn on YouTube search',
@@ -291,7 +294,7 @@ class SettingsScreen extends StatelessWidget {
                           onTap: () => showPlayYouTubeLink(context),
                         ),
                         ClayButton(
-                          label: 'Sign in to YouTube',
+                          label: 'Sign in to YouTube (no ads)',
                           icon: Icons.account_circle_rounded,
                           seed: 35,
                           onTap: () => showYouTubeSignIn(context),
@@ -463,6 +466,77 @@ class _UpdateCheckState extends State<_UpdateCheck> {
             ],
           ],
         );
+      },
+    );
+  }
+}
+
+/// Which YouTube account the player uses and whether it has Premium.
+class _YouTubeAccountRow extends StatefulWidget {
+  const _YouTubeAccountRow();
+
+  @override
+  State<_YouTubeAccountRow> createState() => _YouTubeAccountRowState();
+}
+
+class _YouTubeAccountRowState extends State<_YouTubeAccountRow> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() => YouTubeAccount.instance.check(fresh: const Duration(seconds: 30)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = YouTubeAccount.instance;
+    return ListenableBuilder(
+      listenable: a,
+      builder: (context, _) {
+        final String text;
+        final Color color;
+        final IconData icon;
+        if (a.checking && a.signedIn == null) {
+          text = 'Checking your YouTube account…';
+          color = Clay.ash;
+          icon = Icons.hourglass_top_rounded;
+        } else if (a.signedIn == true && a.premium == true) {
+          text = 'Signed in as ${a.name ?? 'your account'} · YouTube Premium: no ads';
+          color = Clay.moss;
+          icon = Icons.check_circle_rounded;
+        } else if (a.signedIn == true && a.premium == false) {
+          text = 'Signed in as ${a.name ?? 'your account'} · no Premium on this account, so ads play';
+          color = Clay.pumpkin;
+          icon = Icons.error_outline_rounded;
+        } else if (a.signedIn == true) {
+          text = 'Signed in as ${a.name ?? 'your account'} · couldn\'t tell if it has Premium';
+          color = Clay.candle;
+          icon = Icons.help_outline_rounded;
+        } else if (a.signedIn == false) {
+          text = 'Not signed in to YouTube in Starloom, so ads play. Signing in to YouTube in your browser doesn\'t count: sign in here.';
+          color = Clay.pumpkin;
+          icon = Icons.error_outline_rounded;
+        } else {
+          text = 'Couldn\'t check your YouTube account (offline?).';
+          color = Clay.ash;
+          icon = Icons.help_outline_rounded;
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700, fontSize: 14))),
+          GestureDetector(
+            onTap: a.checking
+                ? null
+                : () {
+                    a.invalidate();
+                    a.check();
+                  },
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Icon(Icons.refresh_rounded, color: Clay.ash, size: 20),
+            ),
+          ),
+        ]);
       },
     );
   }

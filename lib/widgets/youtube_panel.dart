@@ -7,10 +7,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_scope.dart';
 import '../services/party.dart';
+import '../services/youtube_account.dart';
 import '../services/youtube_search.dart';
 import '../services/youtube_tracks.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
+import 'nav.dart';
 import 'party_requests.dart' show showPartyRequests;
 import 'youtube_picker.dart';
 
@@ -20,27 +22,6 @@ import 'youtube_picker.dart';
 /// it what to play. If that page can't load, it falls back to the page the
 /// app serves itself.
 const kYouTubePlayerPage = 'https://ftsfrosty.github.io/Starloom/player.html';
-
-/// Windows: one WebView2 environment for the whole app (the player panel
-/// and YouTube sign-in share it, so a sign-in carries over to the player),
-/// allowed to play sound without a click. Null elsewhere.
-Future<WebViewEnvironment?> starloomWebEnvironment() => _webEnv ??= _makeWebEnv();
-Future<WebViewEnvironment?>? _webEnv;
-
-Future<WebViewEnvironment?> _makeWebEnv() async {
-  if (!Platform.isWindows) return null;
-  try {
-    final base = Platform.environment['LOCALAPPDATA'];
-    return await WebViewEnvironment.create(
-      settings: WebViewEnvironmentSettings(
-        userDataFolder: base == null ? null : '$base\\com.ftsfrosty\\starloom\\webview',
-        additionalBrowserArguments: '--autoplay-policy=no-user-gesture-required',
-      ),
-    );
-  } catch (_) {
-    return null;
-  }
-}
 
 /// Floating YouTube player shown while the party is on a YouTube item
 /// (PartyService.instance.youtubeUrl != null), or while your own player is
@@ -127,10 +108,25 @@ class _YouTubePanelState extends State<_YouTubePanel> {
       }));
     }
     _sync = Timer.periodic(const Duration(milliseconds: 700), (_) => _pushState());
+    YouTubeAccount.instance.addListener(_onAccount);
+    unawaited(YouTubeAccount.instance.check());
+    YouTubeAccount.reloadPlayer = _reload;
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    _loaded = null;
+    _load(_url);
+  }
+
+  void _onAccount() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    YouTubeAccount.instance.removeListener(_onAccount);
+    if (YouTubeAccount.reloadPlayer == _reload) YouTubeAccount.reloadPlayer = null;
     _sync?.cancel();
     _pageTimer?.cancel();
     super.dispose();
@@ -328,7 +324,9 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     final h = w * 9 / 16;
     final soloNote = _small ? null : _problem;
     final note = Platform.isIOS && !_small && soloNote == null;
-    final panel = Size(w + 10, h + 10 + (note ? 22 : 0) + (soloNote != null ? 36 : 0));
+    final acct = YouTubeAccount.instance;
+    final ads = !_small && (acct.signedIn == false || acct.premium == false);
+    final panel = Size(w + 10, h + 10 + (note ? 22 : 0) + (soloNote != null ? 36 : 0) + (ads ? 26 : 0));
 
     return Align(
       alignment: _corner,
@@ -411,6 +409,28 @@ class _YouTubePanelState extends State<_YouTubePanel> {
                       child: SizedBox(
                         width: w - 16,
                         child: Text(soloNote, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 11.5)),
+                      ),
+                    ),
+                  if (ads)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        final ctx = Nav.root.currentContext;
+                        if (ctx != null) unawaited(showYouTubeSignIn(ctx));
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
+                        child: SizedBox(
+                          width: w - 16,
+                          child: Text(
+                            acct.signedIn == false
+                                ? 'Ads? Tap to sign in to YouTube Premium here'
+                                : '${acct.name ?? 'This account'} has no Premium, so ads play. Tap to switch account',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: Clay.candle, fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
                       ),
                     ),
                   if (note)
@@ -553,6 +573,11 @@ Future<void> showYouTubeSignIn(BuildContext context) async {
     useRootNavigator: true,
     builder: (context) => _SignInDialog(env: env),
   );
+  // Look again, so the panel and Settings show the new account. The
+  // player reloads so it picks the sign-in up.
+  YouTubeAccount.instance.invalidate();
+  unawaited(YouTubeAccount.instance.check());
+  YouTubeAccount.reloadPlayer?.call();
 }
 
 class _SignInDialog extends StatefulWidget {
