@@ -158,6 +158,13 @@ Map<String, Object?> readSong(
   } catch (_) {
     // Unreadable tags: make the best of the file name.
   }
+  if (hasTags) {
+    // Tags from a video site often have the uploader as the artist
+    // ("999leaksmusic") while the file name says "Juice WRLD - Song".
+    final fixed = fixUploaderTags(title, artist, stem);
+    title = fixed.title;
+    artist = fixed.artist;
+  }
   if (!hasTags) {
     final g = guessFromFileName(stem);
     title = g.$1;
@@ -236,6 +243,53 @@ String? _folderArt(String dir, String artDir) {
   } catch (_) {
     return null;
   }
+}
+
+/// Leak and quality markers: "(Unreleased)", "[CDQ]", "(Leak)", "[HQ]"…
+final _markers = RegExp(
+    r'\s*[\(\[\{](unreleased|leak(ed)?|cdq|hq|lq|og|snippet|v\d|demo|full|full version|new leak|unreleased leak|official|lyrics?|audio|video|visuali[sz]er|explicit|clean|music video)[^\)\]\}]*[\)\]\}]',
+    caseSensitive: false);
+
+String stripMarkers(String s) => s.replaceAll(_markers, '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+/// An artist tag that looks like an uploader or channel, not a musician.
+bool looksLikeUploader(String artist) {
+  final a = artist.trim().toLowerCase();
+  if (a.isEmpty) return true;
+  if (RegExp(r'(leaks?|music|official|topic|vevo|records|recordz|tv|uploads?|channel|archive|unreleased|lyrics|songs|plug|vault|hub)$').hasMatch(a.replaceAll(' ', ''))) return true;
+  if (RegExp(r'^\d{2,}').hasMatch(a)) return true;
+  if (const {'unknown', 'unknown artist', 'various artists', 'youtube', 'soundcloud'}.contains(a)) return true;
+  return false;
+}
+
+/// Prefers "Artist - Title" from the file name when the tags have an
+/// uploader as the artist (or an artist the file name doesn't mention),
+/// and drops leak markers. Tags that agree with the file name stay.
+({String title, String artist}) fixUploaderTags(String title, String artist, String stem) {
+  final g = guessFromFileName(stem);
+  final fileArtist = g.$2 == null ? '' : stripMarkers(g.$2!);
+  final fileTitle = stripMarkers(g.$1);
+  String norm(String x) => x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  var t = stripMarkers(title);
+  var a = artist;
+  // A title tag that itself says "Artist - Title".
+  final dash = RegExp(r'\s+[-–—]\s+').firstMatch(t);
+  if (dash != null && looksLikeUploader(a)) {
+    a = t.substring(0, dash.start).trim();
+    t = t.substring(dash.end).trim();
+  }
+  if (fileArtist.isNotEmpty && norm(fileArtist) != norm(a)) {
+    // Only when the artist tag is clearly an uploader, or the title tag
+    // itself names the file's artist ("Juice WRLD - Song" by "SomeChannel").
+    final mentioned = norm(stem).contains(norm(a)) && norm(a).isNotEmpty;
+    if (looksLikeUploader(a) || (!mentioned && RegExp('^${RegExp.escape(fileArtist)}\\s+[-–—]\\s', caseSensitive: false).hasMatch(title.trim()))) {
+      a = fileArtist;
+      // The title tag is the same song (or the whole "Artist - Title"):
+      // the file name's title is the clean one.
+      if (norm(t).contains(norm(fileTitle)) || norm(fileTitle).contains(norm(t))) t = fileTitle;
+    }
+  }
+  return (title: t.isEmpty ? title : t, artist: a);
 }
 
 /// "Juice_WRLD_-_Back_Home (2)" -> ("Back Home", "Juice WRLD", 0).

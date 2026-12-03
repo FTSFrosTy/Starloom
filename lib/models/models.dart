@@ -2,7 +2,7 @@
 library;
 
 /// Bump when the scan reads new fields, so old cache entries get re-read.
-const int kSongSchema = 4;
+const int kSongSchema = 5;
 
 class Song {
   Song({
