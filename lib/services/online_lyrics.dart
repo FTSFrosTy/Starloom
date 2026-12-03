@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/models.dart' show Song;
 import 'youtube_account.dart' show starloomWebEnvironment;
+import 'genius_lyrics.dart';
 import 'scanner.dart' show looksLikeUploader;
 import 'youtube_search.dart' show guessSong, normSong;
 
@@ -18,6 +19,11 @@ typedef FoundLyrics = ({String text, String? synced, String source});
 /// that anyone can use without an account or key. Used for every song
 /// without lyrics of its own: your files, imports, party songs and YouTube
 /// songs. Only the song's name, artist and length are sent.
+///
+/// When LRCLIB has nothing (unreleased songs, mostly), Genius is asked
+/// next: its own search finds the song (the main artist and the title must
+/// both match), and the lyrics are read from that song's Genius page, the
+/// same page a browser shows.
 ///
 /// The song is matched by its cleaned-up name and artist ("(Official
 /// Video)", "lyrics", "ft. …" dropped), preferring a version of about the
@@ -52,7 +58,8 @@ class OnlineLyrics {
 
   /// Changes when the song's tags change, so fixed tags look again.
   /// "v2": results from before strict artist/length matching are ignored.
-  static String keyFor(Song s) => 'v2|${s.id}|${normSong(s.title)}|${normSong(s.artist)}';
+  /// "v3": songs that found nothing before Genius was asked look again.
+  static String keyFor(Song s) => 'v3|${s.id}|${normSong(s.title)}|${normSong(s.artist)}';
 
   Future<FoundLyrics?> find(Song s) {
     final key = keyFor(s);
@@ -105,7 +112,7 @@ class OnlineLyrics {
     _viaBrowser = false;
     FoundLyrics? r;
     try {
-      r = await _find(s).timeout(const Duration(seconds: 20), onTimeout: () {
+      r = await _find(s).timeout(const Duration(seconds: 45), onTimeout: () {
         _trouble = true;
         return null;
       });
@@ -118,7 +125,7 @@ class OnlineLyrics {
       _trouble = false;
       _viaBrowser = true;
       try {
-        r = await _find(s).timeout(const Duration(seconds: 30), onTimeout: () {
+        r = await _find(s).timeout(const Duration(seconds: 75), onTimeout: () {
           _trouble = true;
           return null;
         });
@@ -189,8 +196,43 @@ class OnlineLyrics {
         final r = await _lookup(q, secs);
         if (r != null) return r;
       }
-    } catch (_) {}
+    } catch (e) {
+      _note('LRCLIB lookup error: $e');
+    }
+    // Not on LRCLIB: Genius.
+    try {
+      for (final q in queries) {
+        final r = await _genius(q);
+        if (r != null) return r;
+      }
+    } catch (e) {
+      _note('Genius lookup error: $e');
+    }
+    _note('no lyrics for "${queries.map((q) => '${q.artist} - ${q.song}').join('" / "')}"');
     return null;
+  }
+
+  /// Genius: search for the song, keep a hit with the same main artist and
+  /// title, then read the lyrics off its page.
+  Future<FoundLyrics?> _genius(({String song, String artist}) q) async {
+    if (normSong(q.song).length < 2 || q.artist.isEmpty || looksLikeUploader(q.artist)) return null;
+    Map<String, Object?>? hit;
+    for (final text in ['${q.artist} ${q.song}', q.song]) {
+      final json = await _get('/api/search/song', {'q': text, 'per_page': '20'}, host: 'genius.com');
+      hit = pickGenius(geniusHits(json), q.song, q.artist);
+      if (hit != null) break;
+    }
+    if (hit == null) return null;
+    final url = Uri.parse('${hit['url']}');
+    final html = await _get(url.path, const {}, host: 'genius.com', text: true);
+    if (html is! String) return null;
+    final lyrics = geniusLyricsFromHtml(html);
+    if (lyrics == null) {
+      _note('Genius page had no lyrics: $url');
+      return null;
+    }
+    _note('Genius: "${q.artist} - ${q.song}" -> $url');
+    return (text: lyrics, synced: null, source: 'Genius');
   }
 
   Future<FoundLyrics?> _lookup(({String song, String artist}) q, int secs) async {
@@ -224,27 +266,31 @@ class OnlineLyrics {
 
   bool _viaBrowser = false;
 
-  Future<Object?> _get(String path, Map<String, String> params) async {
-    final uri = Uri.https('lrclib.net', path, params);
-    if (_viaBrowser) return _getInBrowser(uri);
+  /// GET [path] on [host]: JSON (or the page's text with [text]), null
+  /// when not found or on trouble.
+  Future<Object?> _get(String path, Map<String, String> params, {String host = 'lrclib.net', bool text = false}) async {
+    final uri = Uri.https(host, path, params.isEmpty ? null : params);
+    if (_viaBrowser) return _getInBrowser(uri, text: text);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 6)
-      ..userAgent = 'Starloom/1.0 (music player)';
+      ..userAgent = host == 'lrclib.net'
+          ? 'Starloom/1.0 (music player)'
+          : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Starloom/1.0';
     try {
       final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.headers.set(HttpHeaders.acceptHeader, text ? 'text/html' : 'application/json');
       final res = await req.close().timeout(const Duration(seconds: 8));
       final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
       if (res.statusCode == 404) return null;
       if (res.statusCode != 200) {
         _trouble = true;
-        _note('HTTP ${res.statusCode} for $path');
+        _note('HTTP ${res.statusCode} for $host$path');
         return null;
       }
-      return jsonDecode(body);
+      return text ? body : jsonDecode(body);
     } catch (e) {
       _trouble = true;
-      _note('request failed for $path: $e');
+      _note('request failed for $host$path: $e');
       return null;
     } finally {
       client.close(force: true);
@@ -258,15 +304,19 @@ class OnlineLyrics {
   HeadlessInAppWebView? _browser;
   InAppWebViewController? _page;
   Completer<void>? _pageReady;
+  String? _browserHost;
 
-  Future<InAppWebViewController?> _openBrowser() async {
+  /// A hidden page on [host], so its requests are the site's own.
+  Future<InAppWebViewController?> _openBrowser(String host) async {
+    if (_browserHost != host) await _closeBrowser();
+    _browserHost = host;
     if (_page != null) return _page;
     final ready = _pageReady ??= Completer<void>();
     if (_browser == null) {
       final env = await starloomWebEnvironment();
       _browser = HeadlessInAppWebView(
         webViewEnvironment: env,
-        initialUrlRequest: URLRequest(url: WebUri('https://lrclib.net/robots.txt')),
+        initialUrlRequest: URLRequest(url: WebUri('https://$host/robots.txt')),
         initialSettings: InAppWebViewSettings(javaScriptEnabled: true, isInspectable: false),
         onLoadStop: (c, url) {
           _page = c;
@@ -287,22 +337,23 @@ class OnlineLyrics {
     _browser = null;
     _page = null;
     _pageReady = null;
+    _browserHost = null;
     try {
       await b?.dispose();
     } catch (_) {}
   }
 
-  Future<Object?> _getInBrowser(Uri uri) async {
+  Future<Object?> _getInBrowser(Uri uri, {bool text = false}) async {
     try {
-      final page = await _openBrowser();
+      final page = await _openBrowser(uri.host);
       if (page == null) {
         _trouble = true;
         return null;
       }
       final r = await page
           .callAsyncJavaScript(
-            functionBody: 'const r = await fetch(url, {headers: {"Accept": "application/json"}}); return [r.status, await r.text()];',
-            arguments: {'url': uri.toString()},
+            functionBody: 'const r = await fetch(url, {headers: {"Accept": accept}}); return [r.status, await r.text()];',
+            arguments: {'url': uri.toString(), 'accept': text ? 'text/html' : 'application/json'},
           )
           .timeout(const Duration(seconds: 12));
       final v = r?.value;
@@ -318,7 +369,7 @@ class OnlineLyrics {
         _note('browser HTTP $status for ${uri.path}');
         return null;
       }
-      return jsonDecode('${v[1]}');
+      return text ? '${v[1]}' : jsonDecode('${v[1]}');
     } catch (e) {
       _trouble = true;
       _note('browser request failed for ${uri.path}: $e');
@@ -394,7 +445,8 @@ String plainLyrics(String raw) => raw
       .replaceAll(RegExp(r'vevo$', caseSensitive: false), '')
       // Leak-style extras outside brackets: "prod. X", "V2", "2018", "CDQ"…
       .replaceAll(RegExp(r'\s+(prod\.?|produced by)\s+.*$', caseSensitive: false), '')
-      .replaceAll(RegExp(r'(\s+(v\d+|(19|20)\d\d|unreleased|cdq|hq|leak(ed)?|snippet|og|demo))+$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s+new\s+(snippet|leak|cdq|version)$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'(\s+(v\d+|(19|20)\d\d|unreleased|cdq|hq|lq|leak(ed)?|snippet|og|demo|mastered|unmastered))+$', caseSensitive: false), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   song = clean(song);
