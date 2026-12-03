@@ -1,0 +1,40 @@
+name: Whisper check (temporary)
+on:
+  push:
+    branches: ['wip-whisper*']
+jobs:
+  whisper:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build speech recognizer (whisper.cpp v1.9.6)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp wsrc
+          $sha = git -C wsrc rev-parse HEAD
+          if ($sha -ne "d1be6fde11ac6e0407606b4e42fe72d34add8037") { throw "whisper.cpp v1.9.6 is not the expected commit ($sha)" }
+          cmake -S wsrc -B wsrc/build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build wsrc/build --config Release -j 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory whisper-bin | Out-Null
+          Copy-Item wsrc/build/bin/Release/whisper-cli.exe whisper-bin/
+          Copy-Item wsrc/build/bin/Release/*.dll whisper-bin/
+          Copy-Item wsrc/LICENSE whisper-bin/LICENSE-whisper.cpp.txt
+          # The Microsoft C++ runtime it needs (redistributable), so it runs
+          # on PCs that don't have it installed.
+          foreach ($d in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll") {
+            if (Test-Path "$env:WINDIR\System32\$d") { Copy-Item "$env:WINDIR\System32\$d" whisper-bin/ }
+          }
+          # Smoke test: reads an mp3 through stdin and prints word timings.
+          Get-Content -AsByteStream -Raw wsrc/samples/jfk.mp3 | Set-Content -AsByteStream whisper-smoke.mp3
+          cmd /c "whisper-bin\whisper-cli.exe -m wsrc\models\for-tests-ggml-base.en.bin -f - -l en -t 2 -bs 1 -ml 1 -sow -sns -np --prompt hello < whisper-smoke.mp3"
+          if ($LASTEXITCODE -ne 0) { Write-Warning "whisper-cli smoke test exit code $LASTEXITCODE (test model has no weights)" }
+          Get-ChildItem whisper-bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-bin
+          path: whisper-bin
+          retention-days: 3

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
+import 'models/models.dart' show Song;
 import 'screens/home_shell.dart';
 import 'services/app_scope.dart';
 import 'services/beat.dart';
@@ -24,6 +25,7 @@ import 'services/watch_bridge.dart';
 import 'services/updater.dart';
 import 'services/user_data.dart';
 import 'services/online_lyrics.dart';
+import 'services/auto_lyrics.dart';
 import 'services/youtube_search.dart';
 import 'services/youtube_tracks.dart';
 import 'theme/palette.dart';
@@ -174,6 +176,33 @@ Future<void> _start() async {
       refill = Timer(const Duration(seconds: 20), fillLyrics);
     });
     refill = Timer(const Duration(seconds: 15), fillLyrics);
+    // On the PC: songs whose lyrics are plain get timed to the song (when
+    // turned on in Settings). Songs with LRCLIB or .lrc timing never are.
+    Future<String?> plainFor(Song s) async {
+      final own = await loadLyrics(s.path);
+      if (own != null && own.trim().isNotEmpty) {
+        final text = plainLyrics(own);
+        if (text.isNotEmpty) return parseLrc(own).length >= 3 ? null : text;
+      }
+      final known = OnlineLyrics.instance.peek(s)?.lyrics;
+      if (known == null || known.synced != null) return null;
+      return known.text;
+    }
+
+    if (AutoLyrics.instance.supported) {
+      await AutoLyrics.instance.init(File(library.artDir).parent.path);
+      void fillTiming() => AutoLyrics.instance.fill(() => library.songs, plainFor);
+      Timer? retime;
+      // At most once every 45 s (the lyrics fill-in changes often).
+      void later() {
+        if (retime?.isActive ?? false) return;
+        retime = Timer(const Duration(seconds: 45), fillTiming);
+      }
+
+      library.addListener(later);
+      OnlineLyrics.instance.progress.addListener(later);
+      later();
+    }
     await session.restore();
     await sync.init();
     await connect.init();

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/auto_lyrics.dart';
 import '../services/online_lyrics.dart';
 import '../services/app_scope.dart';
 import '../services/updater.dart';
@@ -311,6 +312,12 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ],
             ),
+            if (AutoLyrics.instance.supported)
+              const _Section(
+                title: 'Lyrics',
+                seed: 1015,
+                children: [_AutoTimeLyrics()],
+              ),
             _Section(
               title: 'About',
               seed: 1020,
@@ -481,6 +488,64 @@ class _UpdateCheckState extends State<_UpdateCheck> {
             ],
           ],
         );
+      },
+    );
+  }
+}
+
+/// Settings › Lyrics: timing plain lyrics to the song on this PC.
+class _AutoTimeLyrics extends StatelessWidget {
+  const _AutoTimeLyrics();
+
+  @override
+  Widget build(BuildContext context) {
+    final a = AutoLyrics.instance;
+    return ListenableBuilder(
+      listenable: a,
+      builder: (context, _) {
+        final c = a.counts;
+        final small = TextStyle(color: Clay.ash, fontSize: 12.5);
+        final String status;
+        if (!a.enabled) {
+          status = '';
+        } else if (a.downloading != null) {
+          status = 'Downloading the speech model (466 MB, once)…';
+        } else if (a.workingTitle != null) {
+          status = 'Timed ${c.timed} songs · now timing "${a.workingTitle}"';
+        } else {
+          status = 'Timed ${c.timed} songs${c.failed > 0 ? ' · ${c.failed} couldn\'t be lined up (they stay plain)' : ''}';
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            activeThumbColor: Clay.candle,
+            title: Text('Time plain lyrics automatically', style: TextStyle(color: Clay.bone)),
+            subtitle: Text(
+              'Songs with plain lyrics only (no LRCLIB timing) get timed to the vocals, so the line being sung lights up and you can tap a line to jump there. '
+              'Songs that already have timing are never changed, and any song can be switched back to plain in its Lyrics tab.',
+              style: small,
+            ),
+            value: a.enabled,
+            onChanged: a.setEnabled,
+          ),
+          if (status.isNotEmpty) Text(status, style: TextStyle(color: Clay.bone, fontSize: 13.5)),
+          if (a.downloading != null) ...[
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: a.downloading! < 0 ? null : a.downloading, minHeight: 6, color: Clay.candle),
+          ],
+          if (a.problem != null) ...[
+            const SizedBox(height: 6),
+            Text(a.problem!, style: TextStyle(color: Clay.pumpkin, fontSize: 13)),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            'How it works: whisper.cpp, an open-source speech recognizer (MIT license), listens to the song file on this PC and notes when each word is sung; '
+            'the lyrics are then lined up with those words. Starloom builds whisper.cpp from its public source and ships it inside the app. '
+            'It uses OpenAI\'s Whisper "small.en" model, downloaded once (466 MB) from whisper.cpp\'s official Hugging Face page and checked against its published fingerprint. '
+            'No audio leaves your PC. It works on one song at a time at low priority, the song you\'re looking at first.',
+            style: small,
+          ),
+        ]);
       },
     );
   }

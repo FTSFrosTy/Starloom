@@ -71,6 +71,14 @@ class OnlineLyrics {
     unawaited(find(s).then((_) {}, onError: (_) {}));
   }
 
+  /// What is already known about [s]'s lyrics, without looking anything
+  /// up: null when it hasn't been looked up yet.
+  ({FoundLyrics? lyrics})? peek(Song s) {
+    final key = keyFor(s);
+    if (_cache.containsKey(key)) return (lyrics: _cache[key]);
+    return _fromDisk(key);
+  }
+
   Future<FoundLyrics?> find(Song s, {bool background = false}) {
     final key = keyFor(s);
     if (_cache.containsKey(key)) return Future.value(_cache[key]);

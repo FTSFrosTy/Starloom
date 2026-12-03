@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
+import 'auto_lyrics.dart';
 import 'party.dart';
 import 'storage.dart';
 
@@ -268,6 +269,9 @@ class Updater extends ChangeNotifier {
       notifyListeners();
       _state['pendingBuild'] = target;
       _save();
+      // The lyric timer runs from the app's folder; stop it so the
+      // installer can replace it.
+      AutoLyrics.instance.stop();
       final log = '${Directory.systemTemp.path}\\Starloom-update.log';
       await Process.start(file.path, ['/SILENT', '/NORESTART', '/LOG=$log'], mode: ProcessStartMode.detached);
     } catch (e) {
