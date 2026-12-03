@@ -210,13 +210,18 @@ class _YouTubePanelState extends State<_YouTubePanel> {
           YouTubeTracks.instance.report(v, durationMs: ms);
         } else if (party.hosting) {
           party.queue?.panelReport(v, durationMs: ms);
+          // One of your own YouTube songs playing in the party.
+          YouTubeTracks.instance.report(v, durationMs: ms);
         }
       case 'error':
         final code = (m['code'] as num?)?.toInt() ?? 0;
         debugPrint('YouTube player error $code for $v');
         final party = PartyService.instance;
         if (widget.party) {
-          if (party.hosting && v != null) party.queue?.panelReport(v, error: code);
+          if (party.hosting && v != null) {
+            party.queue?.panelReport(v, error: code);
+            YouTubeTracks.instance.report(v, error: code);
+          }
         } else if (v != null) {
           YouTubeTracks.instance.report(v, error: code);
         }

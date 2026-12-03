@@ -819,9 +819,15 @@ class PartyQueue extends ChangeNotifier {
   // =====================================================================
 
   /// The YouTube video id when [s] is a YouTube item's stand-in, else null.
+  /// Your own YouTube songs (`yt:<id>`, from your queue or playlists)
+  /// count too, so they play for everyone through the party's panel.
   String? youTubeIdOf(Song? s) {
     final id = s?.id;
-    if (id == null || !id.startsWith('yt::')) return null;
+    if (id == null || !id.startsWith('yt:')) return null;
+    if (!id.startsWith('yt::')) {
+      final v = id.substring(3);
+      return _videoId.hasMatch(v) ? v : null;
+    }
     final parts = id.split('::');
     return parts.length >= 2 && _videoId.hasMatch(parts[1]) ? parts[1] : null;
   }
