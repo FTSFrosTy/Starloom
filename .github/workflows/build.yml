@@ -60,10 +60,48 @@ jobs:
       - name: Build
         run: flutter build windows --release --dart-define=STARLOOM_BUILD=${{ github.run_number }}
 
+      # Lyric timing (Settings > Lyrics): whisper.cpp's speech recognizer,
+      # built here from its public source at a pinned release, shipped in
+      # the app's "whisper" folder. Cached, so it's only built when the
+      # pinned version changes.
+      - name: Cache speech recognizer
+        id: whisper-cache
+        uses: actions/cache@v4
+        with:
+          path: whisper-bin
+          key: whisper-cpp-v1.9.6-cpu-1
+
+      - name: Build speech recognizer (whisper.cpp v1.9.6)
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp wsrc
+          $sha = git -C wsrc rev-parse HEAD
+          if ($sha -ne "96ec4d9823e9d0211944172da35f9f29134af990") { throw "whisper.cpp v1.9.6 is not the expected commit ($sha)" }
+          cmake -S wsrc -B wsrc/build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build wsrc/build --config Release -j 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory whisper-bin | Out-Null
+          Copy-Item wsrc/build/bin/Release/whisper-cli.exe whisper-bin/
+          Copy-Item wsrc/build/bin/Release/*.dll whisper-bin/
+          Copy-Item wsrc/LICENSE whisper-bin/LICENSE-whisper.cpp.txt
+          # The Microsoft C++ runtime it needs (redistributable), so it runs
+          # on PCs that don't have it installed.
+          foreach ($d in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll") {
+            if (Test-Path "$env:WINDIR\System32\$d") { Copy-Item "$env:WINDIR\System32\$d" whisper-bin/ }
+          }
+          # Smoke test: reads an mp3 through stdin and prints word timings.
+          Get-Content -AsByteStream -Raw wsrc/samples/jfk.mp3 | Set-Content -AsByteStream whisper-smoke.mp3
+          cmd /c "whisper-bin\whisper-cli.exe -m wsrc\models\for-tests-ggml-base.en.bin -f - -l en -t 2 -bs 1 -ml 1 -sow -sns -np -ocsv -of - --prompt hello < whisper-smoke.mp3"
+          if ($LASTEXITCODE -ne 0) { Write-Warning "whisper-cli smoke test exit code $LASTEXITCODE (test model has no weights)" }
+          Get-ChildItem whisper-bin
+
       - name: Package
         shell: pwsh
         run: |
           $out = "build/windows/x64/runner/Release"
+          Copy-Item whisper-bin "$out/whisper" -Recurse
           Rename-Item "$out/starloom.exe" "Starloom.exe" -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out/*" -DestinationPath Starloom-Windows-portable.zip
           Get-Item Starloom-Windows-portable.zip

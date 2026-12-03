@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../screens/collection_screens.dart';
 import '../services/app_scope.dart';
+import '../services/auto_lyrics.dart';
 import '../services/online_lyrics.dart';
 import '../services/player_service.dart';
 import '../theme/palette.dart';
@@ -330,12 +331,7 @@ class _LyricsViewState extends State<LyricsView> {
         } else if (found.lines.length >= 3) {
           body = _SyncedLyrics(song: widget.song, lines: found.lines, source: found.source);
         } else {
-          body = SingleChildScrollView(
-            child: Column(children: [
-              Text(found.text, textAlign: TextAlign.center, style: TextStyle(color: Clay.bone, fontSize: 17, height: 1.6, fontWeight: FontWeight.w600)),
-              if (found.source != null) _credit(found.source!),
-            ]),
-          );
+          body = _PlainOrAutoTimed(song: widget.song, text: found.text, source: found.source);
         }
         if (!widget.boxed) return body;
         return ClayBox(
@@ -350,6 +346,84 @@ class _LyricsViewState extends State<LyricsView> {
   }
 }
 
+/// Plain lyrics, or (on the PC) the same lyrics timed to the song by
+/// Starloom when they have no timing of their own. Tap "Show plain" to go
+/// back if the timing looks off.
+class _PlainOrAutoTimed extends StatefulWidget {
+  const _PlainOrAutoTimed({required this.song, required this.text, required this.source});
+
+  final Song song;
+  final String text;
+  final String? source;
+
+  @override
+  State<_PlainOrAutoTimed> createState() => _PlainOrAutoTimedState();
+}
+
+class _PlainOrAutoTimedState extends State<_PlainOrAutoTimed> {
+  @override
+  void initState() {
+    super.initState();
+    AutoLyrics.instance.request(widget.song, widget.text);
+  }
+
+  @override
+  void didUpdateWidget(_PlainOrAutoTimed old) {
+    super.didUpdateWidget(old);
+    if (old.song.id != widget.song.id || old.text != widget.text) AutoLyrics.instance.request(widget.song, widget.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auto = AutoLyrics.instance;
+    return ListenableBuilder(
+      listenable: auto,
+      builder: (context, _) {
+        final s = widget.song;
+        final lrc = auto.timingFor(s, widget.text);
+        final lines = lrc == null ? const <LrcLine>[] : parseLrc(lrc);
+        final small = TextStyle(color: Clay.ash, fontSize: 12);
+        Widget link(String label, VoidCallback onTap) => TextButton(
+              onPressed: onTap,
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              child: Text(label, style: TextStyle(color: Clay.candle, fontSize: 12.5)),
+            );
+        if (lines.length >= 3 && !auto.wantsPlain(s)) {
+          return _SyncedLyrics(
+            key: ValueKey('auto${lrc.hashCode}'),
+            song: s,
+            lines: lines,
+            source: widget.source,
+            footer: Column(children: [
+              const SizedBox(height: 6),
+              Text('Timing made by Starloom on this PC', style: small),
+              link('Show plain lyrics', () => auto.setWantsPlain(s, true)),
+            ]),
+          );
+        }
+        Widget? note;
+        if (lines.length >= 3) {
+          note = link('Show timed lyrics', () => auto.setWantsPlain(s, false));
+        } else if (auto.working(s)) {
+          note = Text('Timing these lyrics to the song…', style: small);
+        } else if (auto.enabled && auto.failedFor(s, widget.text)) {
+          note = Column(children: [
+            Text("Couldn't line these lyrics up with the song.", style: small),
+            link('Try again', () => auto.retry(s, widget.text)),
+          ]);
+        }
+        return SingleChildScrollView(
+          child: Column(children: [
+            Text(widget.text, textAlign: TextAlign.center, style: TextStyle(color: Clay.bone, fontSize: 17, height: 1.6, fontWeight: FontWeight.w600)),
+            if (widget.source != null) _credit(widget.source!),
+            if (note != null) Padding(padding: const EdgeInsets.only(top: 8), child: note),
+          ]),
+        );
+      },
+    );
+  }
+}
+
 Widget _credit(String source) => Padding(
       padding: const EdgeInsets.only(top: 18),
       child: Text(source == 'you' ? 'Lyrics you added' : 'Lyrics from $source', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
@@ -357,11 +431,12 @@ Widget _credit(String source) => Padding(
 
 /// Synced lyrics: the line being sung is lit and kept in view.
 class _SyncedLyrics extends StatefulWidget {
-  const _SyncedLyrics({required this.song, required this.lines, required this.source});
+  const _SyncedLyrics({super.key, required this.song, required this.lines, required this.source, this.footer});
 
   final Song song;
   final List<LrcLine> lines;
   final String? source;
+  final Widget? footer;
 
   @override
   State<_SyncedLyrics> createState() => _SyncedLyricsState();
@@ -433,6 +508,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
                 ),
               ),
             if (widget.source != null) _credit(widget.source!),
+            ?widget.footer,
           ]),
         );
       },
