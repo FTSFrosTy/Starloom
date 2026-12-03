@@ -23,6 +23,7 @@ import 'services/sync.dart';
 import 'services/watch_bridge.dart';
 import 'services/updater.dart';
 import 'services/user_data.dart';
+import 'services/online_lyrics.dart';
 import 'services/youtube_search.dart';
 import 'services/youtube_tracks.dart';
 import 'theme/palette.dart';
@@ -144,6 +145,7 @@ Future<void> _start() async {
   final session = SessionKeeper(storage, library, player);
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
+    unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
     await session.restore();
     await sync.init();
     await connect.init();

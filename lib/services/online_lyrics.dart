@@ -1,65 +1,144 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import '../models/models.dart' show Song;
 import 'youtube_search.dart' show guessSong, normSong;
 
-/// Lyrics found online for a song that has none of its own.
-typedef FoundLyrics = ({String text, String source});
+/// Lyrics found online for a song that has none of its own. [synced] is
+/// LRC text ("[01:23.45] line") when LRCLIB has timings.
+typedef FoundLyrics = ({String text, String? synced, String source});
 
 /// Looks up lyrics on LRCLIB (lrclib.net), a free, open lyrics library
-/// that anyone can use without an account or key. Used for YouTube songs
-/// and for files without lyrics. Only the song's name, artist and length
-/// are sent.
+/// that anyone can use without an account or key. Used for every song
+/// without lyrics of its own: your files, imports, party songs and YouTube
+/// songs. Only the song's name, artist and length are sent.
 ///
 /// The song is matched by its cleaned-up name and artist ("(Official
 /// Video)", "lyrics", "ft. …" dropped), preferring a version of about the
-/// same length. Lyrics are shown as plain text.
+/// same length. When the tags find nothing (or there are none), the file
+/// name ("Artist - Song.mp3") is tried too. Results, found or not, are
+/// remembered on disk (not-found ones are tried again after 3 days).
 class OnlineLyrics {
   OnlineLyrics._();
 
   static final instance = OnlineLyrics._();
 
-  /// Song id → lyrics (null: none found). Kept while the app is open.
   final Map<String, FoundLyrics?> _cache = {};
   final Map<String, Future<FoundLyrics?>> _pending = {};
 
+  /// On disk: key → {t, s, src} or {none: true}, with "at" (ms).
+  Map<String, Object?> _disk = {};
+  File? _file;
+  Timer? _saveTimer;
+
+  static const _retryMissAfter = Duration(days: 3);
+
+  /// Loads the remembered lyrics from [dir] (the app's data folder).
+  Future<void> init(String dir) async {
+    _file = File('$dir${Platform.pathSeparator}lyrics_cache.json');
+    try {
+      if (await _file!.exists()) {
+        final raw = jsonDecode(await _file!.readAsString());
+        if (raw is Map) _disk = raw.cast<String, Object?>();
+      }
+    } catch (_) {}
+  }
+
+  /// Changes when the song's tags change, so fixed tags look again.
+  static String keyFor(Song s) => '${s.id}|${normSong(s.title)}|${normSong(s.artist)}';
+
   Future<FoundLyrics?> find(Song s) {
-    if (_cache.containsKey(s.id)) return Future.value(_cache[s.id]);
-    return _pending[s.id] ??= _find(s).then((r) {
-      _cache[s.id] = r;
+    final key = keyFor(s);
+    if (_cache.containsKey(key)) return Future.value(_cache[key]);
+    final saved = _fromDisk(key);
+    if (saved != null) {
+      _cache[key] = saved.lyrics;
+      return Future.value(saved.lyrics);
+    }
+    return _pending[key] ??= _find(s).then((r) {
+      _cache[key] = r;
+      _remember(key, r);
       return r;
-    }).whenComplete(() => _pending.remove(s.id));
+    }).whenComplete(() => _pending.remove(key));
+  }
+
+  ({FoundLyrics? lyrics})? _fromDisk(String key) {
+    final e = _disk[key];
+    if (e is! Map) return null;
+    final at = (e['at'] as num?)?.toInt() ?? 0;
+    if (e['none'] == true) {
+      if (DateTime.now().millisecondsSinceEpoch - at > _retryMissAfter.inMilliseconds) return null;
+      return (lyrics: null);
+    }
+    final t = e['t'];
+    if (t is! String) return null;
+    return (lyrics: (text: t, synced: e['s'] is String ? e['s'] as String : null, source: '${e['src'] ?? 'LRCLIB'}'));
+  }
+
+  void _remember(String key, FoundLyrics? r) {
+    final at = DateTime.now().millisecondsSinceEpoch;
+    _disk[key] = r == null ? {'none': true, 'at': at} : {'t': r.text, if (r.synced != null) 's': r.synced, 'src': r.source, 'at': at};
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 3), () async {
+      final f = _file;
+      if (f == null) return;
+      try {
+        final tmp = File('${f.path}.part');
+        await tmp.writeAsString(jsonEncode(_disk), flush: true);
+        if (await f.exists()) await f.delete();
+        await tmp.rename(f.path);
+      } catch (_) {}
+    });
   }
 
   Future<FoundLyrics?> _find(Song s) async {
-    final q = lyricsQuery(s.title, s.artist, split: !s.hasTags);
-    if (q.song.isEmpty) return null;
     final secs = s.durationMs > 0 ? (s.durationMs / 1000).round() : 0;
-    try {
-      // 1. Exact: name + artist (+ length, LRCLIB allows a couple of seconds).
-      if (q.artist.isNotEmpty) {
-        final one = await _get('/api/get', {
-          'track_name': q.song,
-          'artist_name': q.artist,
-          if (secs > 0) 'duration': '$secs',
-        });
-        final t = one is Map ? lyricsText(one) : null;
-        if (t != null) return (text: t, source: 'LRCLIB');
+    // The tags first, then the file name when it says something else.
+    final queries = <({String song, String artist})>[
+      lyricsQuery(s.title, s.artist, split: !s.hasTags),
+    ];
+    if (s.hasTags && s.stem.trim().isNotEmpty) {
+      final byName = lyricsQuery(s.stem, s.artist, split: true);
+      if (normSong(byName.song) != normSong(queries.first.song) || normSong(byName.artist) != normSong(queries.first.artist)) {
+        queries.add(byName);
       }
-      // 2. Search by name and artist, then by everything we know.
-      for (final params in [
-        if (q.artist.isNotEmpty) {'track_name': q.song, 'artist_name': q.artist},
-        {'q': '${q.artist} ${q.song}'.trim()},
-        {'track_name': q.song},
-      ]) {
-        final list = await _get('/api/search', params);
-        if (list is! List) continue;
-        final best = pickLyrics(list.whereType<Map>().toList(), q.song, q.artist, secs);
-        if (best != null) return (text: best, source: 'LRCLIB');
+    }
+    try {
+      for (final q in queries) {
+        final r = await _lookup(q, secs);
+        if (r != null) return r;
       }
     } catch (_) {}
+    return null;
+  }
+
+  Future<FoundLyrics?> _lookup(({String song, String artist}) q, int secs) async {
+    if (normSong(q.song).length < 2) return null;
+    // 1. Exact: name + artist (+ length, LRCLIB allows a couple of seconds).
+    if (q.artist.isNotEmpty) {
+      final one = await _get('/api/get', {
+        'track_name': q.song,
+        'artist_name': q.artist,
+        if (secs > 0) 'duration': '$secs',
+      });
+      if (one is Map) {
+        final f = foundFrom(one);
+        if (f != null) return f;
+      }
+    }
+    // 2. Search by name and artist, then by everything we know, then name.
+    for (final params in [
+      if (q.artist.isNotEmpty) {'track_name': q.song, 'artist_name': q.artist},
+      if (q.artist.isNotEmpty) {'q': '${q.artist} ${q.song}'},
+      {'track_name': q.song},
+    ]) {
+      final list = await _get('/api/search', params);
+      if (list is! List) continue;
+      final best = pickLyrics(list.whereType<Map>().toList(), q.song, q.artist, secs);
+      if (best != null) return foundFrom(best);
+    }
     return null;
   }
 
@@ -81,6 +160,53 @@ class OnlineLyrics {
     }
   }
 }
+
+/// An LRCLIB record as lyrics (synced timings kept when it has them).
+FoundLyrics? foundFrom(Map<dynamic, dynamic> r) {
+  final text = lyricsText(r);
+  if (text == null) return null;
+  final synced = r['syncedLyrics'];
+  final hasSync = synced is String && parseLrc(synced).length >= 3;
+  return (text: text, synced: hasSync ? synced : null, source: 'LRCLIB');
+}
+
+/// One timed line of synced lyrics.
+typedef LrcLine = ({int ms, String text});
+
+/// Timed lines from LRC text ("[01:23.45] line"; a line can carry several
+/// times). Empty when there are no timings.
+List<LrcLine> parseLrc(String raw) {
+  final out = <LrcLine>[];
+  final stamp = RegExp(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
+  var offset = 0;
+  final off = RegExp(r'^\s*\[offset:\s*([+-]?\d+)\s*\]', caseSensitive: false);
+  for (final line in raw.split(RegExp(r'\r?\n'))) {
+    final o = off.firstMatch(line);
+    if (o != null) {
+      offset = int.tryParse(o.group(1)!) ?? 0;
+      continue;
+    }
+    final times = stamp.allMatches(line).toList();
+    if (times.isEmpty) continue;
+    final text = line.replaceAll(RegExp(r'\[[^\]]*\]'), '').replaceAll(RegExp(r'<\d+:\d+(?:\.\d+)?>'), '').trim();
+    for (final m in times) {
+      final frac = m.group(3) ?? '0';
+      final ms = int.parse(m.group(1)!) * 60000 + int.parse(m.group(2)!) * 1000 + (int.parse(frac.padRight(3, '0').substring(0, 3)));
+      out.add((ms: max(0, ms - offset), text: text));
+    }
+  }
+  out.sort((a, b) => a.ms.compareTo(b.ms));
+  return out;
+}
+
+/// LRC (or plain) text as plain lyrics: timings and tag lines dropped.
+String plainLyrics(String raw) => raw
+    .split(RegExp(r'\r?\n'))
+    .where((l) => !RegExp(r'^\s*\[(ar|ti|al|by|offset|length|re|ve|au|#):', caseSensitive: false).hasMatch(l))
+    .map((l) => l.replaceAll(RegExp(r'\[[^\]]*\]'), '').trim())
+    .join('\n')
+    .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+    .trim();
 
 /// The song name and artist to look lyrics up by: video junk dropped
 /// ("(Official Video)", "[Lyrics]", "ft. …"). With [split] (a file name or
@@ -125,11 +251,11 @@ String? lyricsText(Map<dynamic, dynamic> r) {
 
 /// The best of LRCLIB's search results for [song] by [artist] of about
 /// [secs] seconds (0 = unknown), or null when none is a good match.
-String? pickLyrics(List<Map<dynamic, dynamic>> results, String song, String artist, int secs) {
+Map<dynamic, dynamic>? pickLyrics(List<Map<dynamic, dynamic>> results, String song, String artist, int secs) {
   final want = normSong(song);
   final who = normSong(artist);
   if (want.isEmpty) return null;
-  String? best;
+  Map<dynamic, dynamic>? best;
   var bestScore = 0;
   for (final r in results) {
     final text = lyricsText(r);
@@ -164,10 +290,11 @@ String? pickLyrics(List<Map<dynamic, dynamic>> results, String song, String arti
         score -= 15;
       }
     }
+    if (r['syncedLyrics'] is String && '${r['syncedLyrics']}'.trim().isNotEmpty) score += 3;
     if (r['plainLyrics'] is String) score += 2;
     if (score > bestScore) {
       bestScore = score;
-      best = text;
+      best = r;
     }
   }
   // Name alone (no artist known) is enough; a wrong artist isn't.

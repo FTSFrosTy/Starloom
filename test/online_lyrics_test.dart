@@ -41,10 +41,34 @@ void main() {
       {'trackName': 'Party By Myself', 'artistName': 'Juice WRLD', 'duration': 180, 'plainLyrics': 'right'},
       {'trackName': 'Other Song', 'artistName': 'Juice WRLD', 'duration': 180, 'plainLyrics': 'nope'},
     ];
-    expect(pickLyrics(results, 'Party By Myself', 'Juice WRLD', 181), 'right');
+    expect(pickLyrics(results, 'Party By Myself', 'Juice WRLD', 181)?['plainLyrics'], 'right');
     expect(pickLyrics(results, 'Not Here', 'Juice WRLD', 181), isNull);
     expect(pickLyrics([results.first], 'Party By Myself', 'Juice WRLD', 0), isNull);
-    expect(pickLyrics([results.first], 'Party By Myself', '', 0), 'wrong');
+    expect(pickLyrics([results.first], 'Party By Myself', '', 0)?['plainLyrics'], 'wrong');
+  });
+
+  test('parseLrc reads timings, several per line, and offsets', () {
+    final lines = parseLrc('[ar:Someone]\n[offset:+500]\n[00:01.50]one\n[00:03.00][00:10.25]two\nplain\n[01:02]three');
+    expect(lines.map((l) => l.text).toList(), ['one', 'two', 'two', 'three']);
+    expect(lines.map((l) => l.ms).toList(), [1000, 2500, 9750, 61500]);
+    expect(parseLrc('no timings here'), isEmpty);
+  });
+
+  test('plainLyrics drops tags and timings', () {
+    expect(plainLyrics('[ti:Song]\n[00:01.00] hello\n[00:02.00]world'), 'hello\nworld');
+  });
+
+  test('foundFrom keeps synced lyrics when there are enough lines', () {
+    final f = foundFrom({'plainLyrics': 'a\nb\nc', 'syncedLyrics': '[00:01.00]a\n[00:02.00]b\n[00:03.00]c'});
+    expect(f?.text, 'a\nb\nc');
+    expect(f?.synced, isNotNull);
+    expect(foundFrom({'plainLyrics': 'a'})?.synced, isNull);
+  });
+
+  test('filename fallback query splits Artist - Song', () {
+    final q = lyricsQuery('Juice WRLD - Lucid Dreams (Official Audio)', '', split: true);
+    expect(q.song, 'Lucid Dreams');
+    expect(q.artist, 'Juice WRLD');
   });
 
   test('videoOf only knows YouTube songs', () {

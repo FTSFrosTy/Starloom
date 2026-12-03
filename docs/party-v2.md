@@ -239,8 +239,10 @@ Swaps for refused videos happen at most once (solo `_swapped`, party `_ytFromSwa
   Nothing is downloaded from YouTube except the thumbnail. Songs are saved in `youtube_songs.json` and
   resolved through `Library.extraLookup`, so the queue survives restarts.
 - Blocked videos (101/150) swap once for your own copy or another upload, else they're skipped.
-- Lyrics: files without lyrics and YouTube songs look up LRCLIB (lrclib.net, free, no key) by the cleaned
-  song name and artist, preferring the closest length. Shown as plain lyrics with a credit line.
+- Lyrics (lib/services/online_lyrics.dart): every song without its own lyrics (files, imports, party songs,
+  YouTube songs) looks up LRCLIB (lrclib.net, free, no key) by the cleaned song name and artist, then by the
+  file name, preferring the closest length. Synced lyrics (LRCLIB or a .lrc file) follow the song and lines
+  can be tapped to seek; results are cached in lyrics_cache.json (misses retried after 3 days).
 - No ads: only with YouTube Premium. Settings › YouTube › Sign in to YouTube opens Google's own sign-in in
   the same webview storage as the player. Google can refuse sign-in in embedded browsers; on iPhone,
   Apple's tracking protection may keep the sign-in away from the embedded player. No ad blocking.

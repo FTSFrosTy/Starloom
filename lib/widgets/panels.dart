@@ -202,7 +202,9 @@ void showQueue(BuildContext context) {
 // Lyrics
 // ---------------------------------------------------------------------------
 
-/// Lyrics embedded in the file's tags (or a matching .lrc next to it).
+/// Lyrics for any song: the file's own (a matching .lrc or its tags), else
+/// found online by the song's name and artist (LRCLIB). Synced lyrics
+/// follow along with the song; tap a line to jump there.
 class LyricsView extends StatefulWidget {
   const LyricsView({super.key, required this.song, this.boxed = true});
 
@@ -213,29 +215,35 @@ class LyricsView extends StatefulWidget {
   State<LyricsView> createState() => _LyricsViewState();
 }
 
-class _LyricsViewState extends State<LyricsView> {
-  late Future<({String text, String? source})?> _text = _load(widget.song);
+typedef _Lyrics = ({String text, List<LrcLine> lines, String? source});
 
-  /// The file's own lyrics (.lrc or tags), else lyrics found online by
-  /// the song's name and artist. YouTube songs only have the online ones.
-  static Future<({String text, String? source})?> _load(Song s) async {
-    if (!s.id.startsWith('yt:')) {
+class _LyricsViewState extends State<LyricsView> {
+  late Future<_Lyrics?> _text = _load(widget.song);
+
+  static Future<_Lyrics?> _load(Song s) async {
+    if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
       final own = await loadLyrics(s.path);
-      if (own != null) return (text: own, source: null);
+      if (own != null) {
+        final text = plainLyrics(own);
+        if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
+      }
     }
     final found = await OnlineLyrics.instance.find(s);
-    return found == null ? null : (text: found.text, source: found.source);
+    if (found == null) return null;
+    return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
   }
 
   @override
   void didUpdateWidget(LyricsView old) {
     super.didUpdateWidget(old);
-    if (old.song.path != widget.song.path || old.song.id != widget.song.id) _text = _load(widget.song);
+    if (old.song.path != widget.song.path || old.song.id != widget.song.id || old.song.title != widget.song.title) {
+      _text = _load(widget.song);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<({String text, String? source})?>(
+    return FutureBuilder<_Lyrics?>(
       future: _text,
       builder: (context, snap) {
         final waiting = snap.connectionState != ConnectionState.done;
@@ -244,6 +252,7 @@ class _LyricsViewState extends State<LyricsView> {
         if (waiting) {
           body = Center(child: Text('Looking for lyrics…', style: TextStyle(color: Clay.ash, fontSize: 14)));
         } else if (found == null) {
+          final s = widget.song;
           body = Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.lyrics_outlined, color: Clay.ash, size: 40),
@@ -251,22 +260,20 @@ class _LyricsViewState extends State<LyricsView> {
               Text('No lyrics found for this song.', style: Clay.book(18), textAlign: TextAlign.center),
               const SizedBox(height: 4),
               Text(
-                widget.song.id.startsWith('yt:')
-                    ? 'Searched by "${widget.song.title}"${widget.song.artist.isEmpty ? '' : ' by ${widget.song.artist}'}.'
-                    : 'Drop a .lrc with the same name next to the file.',
+                'Looked up "${s.title}"${s.artist.isEmpty ? '' : ' by ${s.artist}'}. '
+                '${s.id.startsWith('yt:') ? '' : 'Fixing the song\'s name or artist, or a .lrc file next to it, helps.'}',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Clay.ash, fontSize: 12),
               ),
             ]),
           );
+        } else if (found.lines.length >= 3) {
+          body = _SyncedLyrics(song: widget.song, lines: found.lines, source: found.source);
         } else {
           body = SingleChildScrollView(
             child: Column(children: [
               Text(found.text, textAlign: TextAlign.center, style: TextStyle(color: Clay.bone, fontSize: 17, height: 1.6, fontWeight: FontWeight.w600)),
-              if (found.source != null) ...[
-                const SizedBox(height: 18),
-                Text('Lyrics from ${found.source}', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
-              ],
+              if (found.source != null) _credit(found.source!),
             ]),
           );
         }
@@ -283,6 +290,97 @@ class _LyricsViewState extends State<LyricsView> {
   }
 }
 
+Widget _credit(String source) => Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Text('Lyrics from $source', style: TextStyle(color: Clay.ash, fontSize: 11.5)),
+    );
+
+/// Synced lyrics: the line being sung is lit and kept in view.
+class _SyncedLyrics extends StatefulWidget {
+  const _SyncedLyrics({required this.song, required this.lines, required this.source});
+
+  final Song song;
+  final List<LrcLine> lines;
+  final String? source;
+
+  @override
+  State<_SyncedLyrics> createState() => _SyncedLyricsState();
+}
+
+class _SyncedLyricsState extends State<_SyncedLyrics> {
+  final _scroll = ScrollController();
+  late final List<GlobalKey> _keys = List.generate(widget.lines.length, (_) => GlobalKey());
+  int _shown = -1;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  int _lineAt(int ms) {
+    var i = -1;
+    for (var j = 0; j < widget.lines.length; j++) {
+      if (widget.lines[j].ms <= ms + 250) {
+        i = j;
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+
+  void _follow(int i) {
+    if (i == _shown || i < 0) return;
+    _shown = i;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _keys[i].currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(ctx, alignment: 0.4, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = AppScope.of(context).player;
+    return StreamBuilder<Duration>(
+      stream: player.positionStream,
+      builder: (context, snap) {
+        final live = player.current?.id == widget.song.id;
+        final at = live ? _lineAt((snap.data ?? player.position).inMilliseconds) : -1;
+        if (live) _follow(at);
+        return SingleChildScrollView(
+          controller: _scroll,
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Column(children: [
+            for (var i = 0; i < widget.lines.length; i++)
+              GestureDetector(
+                key: _keys[i],
+                behavior: HitTestBehavior.opaque,
+                onTap: live ? () => player.seek(Duration(milliseconds: widget.lines[i].ms)) : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 200),
+                    style: TextStyle(
+                      color: !live || i == at ? Clay.bone : Clay.bone.withValues(alpha: i < at ? 0.38 : 0.55),
+                      fontSize: i == at ? 19 : 17,
+                      height: 1.45,
+                      fontWeight: i == at ? FontWeight.w800 : FontWeight.w600,
+                    ),
+                    child: Text(widget.lines[i].text.isEmpty ? '♪' : widget.lines[i].text, textAlign: TextAlign.center),
+                  ),
+                ),
+              ),
+            if (widget.source != null) _credit(widget.source!),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+/// The raw lyrics in a file (a matching .lrc, else its tags), or null.
 /// Top-level so the isolate only captures the path.
 Future<String?> loadLyrics(String path) => Isolate.run(() {
       String? raw;
@@ -296,8 +394,7 @@ Future<String?> loadLyrics(String path) => Isolate.run(() {
         } catch (_) {}
       }
       if (raw == null || raw.trim().isEmpty) return null;
-      // Drop LRC timestamps like [01:23.45] and tag lines like [ar:...].
-      return raw.split(RegExp(r'\r?\n')).map((l) => l.replaceAll(RegExp(r'\[[^\]]*\]'), '').trim()).join('\n').trim();
+      return raw.trim();
     });
 
 // ---------------------------------------------------------------------------
