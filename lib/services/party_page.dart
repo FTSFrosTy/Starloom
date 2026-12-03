@@ -131,6 +131,7 @@ button.sm{margin:0;padding:10px 16px;font-size:15px;border-radius:14px;flex:none
 </div>
 <div class="card">
 <h2>Add a song or YouTube video</h2>
+<button id="ytgo" style="width:100%;margin:0 0 10px;background:#c4302b;color:#fff">▶ Add a YouTube video</button>
 <input id="q" type="search" placeholder="Song name, or paste a YouTube link" autocomplete="off" enterkeyhint="search" style="margin-top:0">
 <div class="lbl" style="margin-top:8px">Search the host’s music and YouTube, or paste a link from YouTube.</div>
 <div class="list" id="res"></div>
@@ -207,6 +208,10 @@ function fmt(ms){if(!ms)return '';const s=Math.round(ms/1000);return Math.floor(
 let qSeq=0,qTimer=0,ytSeq=0;
 const ytLink=/(?:youtube\\.com\\/(?:watch\\?(?:[^#\\s]*&)?v=|embed\\/|shorts\\/|live\\/|v\\/)|youtu\\.be\\/)([A-Za-z0-9_-]{11})/;
 \$('q').oninput=()=>{clearTimeout(qTimer);qTimer=setTimeout(search,300)};
+\$('ytgo').onclick=async()=>{const q=\$('q');const t=q.value.trim();
+if(t){if(/youtu\\.?be/i.test(t))search(true);else ytSearch(t);return}
+try{const c=((await navigator.clipboard.readText())||'').trim();if(/youtu\\.?be/i.test(c)){q.value=c;search(true);return}}catch(e){}
+q.placeholder='Type a song to search YouTube, or paste a YouTube link';q.focus()};
 \$('q').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(qTimer);search(true);\$('q').blur()}};
 function addBtn(label,body,okText){const b=el('button','sm',label);b.onclick=async()=>{b.disabled=true;b.textContent='…';let j2;try{j2=await post('/request',Object.assign({by:who()},body))}catch(e){j2={ok:false,error:'Couldn’t reach the host.'}}
 if(done(j2)){b.textContent=j2.pending?'Asked':okText}else{b.disabled=false;b.textContent=label}};return b}

@@ -234,9 +234,14 @@ class _PartySheetState extends State<_PartySheet> {
             },
           ),
         ClayButton(
-          label: 'Add a song or YouTube link',
+          label: 'Add a song',
           icon: Icons.queue_music_rounded,
           onTap: () => showPartyRequests(context),
+        ),
+        ClayButton(
+          label: 'Add a YouTube video',
+          icon: Icons.smart_display_rounded,
+          onTap: () => showPartyRequests(context, youtube: true),
         ),
         ClayButton(label: 'End party', icon: Icons.stop_circle_outlined, onTap: () => _confirmEnd(p)),
       ]),
@@ -314,6 +319,12 @@ class _PartySheetState extends State<_PartySheet> {
             icon: Icons.queue_music_rounded,
             onTap: () => showPartyRequests(context),
           ),
+          ClayButton(
+            label: 'Add a YouTube video',
+            icon: Icons.smart_display_rounded,
+            color: Clay.candle,
+            onTap: () => showPartyRequests(context, youtube: true),
+          ),
           ClayButton(label: 'Leave party', icon: Icons.logout_rounded, onTap: p.leave),
         ]),
       ];
@@ -390,7 +401,11 @@ class PartyBanner extends StatelessWidget {
                     Icon(Icons.celebration_rounded, size: 18, color: Clay.candle),
                     const SizedBox(width: 8),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 230),
+                      // Narrow screens: the text gives way so the buttons
+                      // (YouTube first) always fit.
+                      constraints: BoxConstraints(
+                        maxWidth: (MediaQuery.sizeOf(context).width - 70 - actions.length * 96).clamp(40.0, 230.0),
+                      ),
                       child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: Clay.book(14, color: Clay.bone)),
                     ),
                     const SizedBox(width: 6),
