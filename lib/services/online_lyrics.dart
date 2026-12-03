@@ -71,7 +71,7 @@ class OnlineLyrics {
     unawaited(find(s).then((_) {}, onError: (_) {}));
   }
 
-  Future<FoundLyrics?> find(Song s) {
+  Future<FoundLyrics?> find(Song s, {bool background = false}) {
     final key = keyFor(s);
     if (_cache.containsKey(key)) return Future.value(_cache[key]);
     final saved = _fromDisk(key);
@@ -82,13 +82,20 @@ class OnlineLyrics {
     final already = _pending[key];
     if (already != null) return already;
     // One lookup at a time (they share the hidden browser).
-    _foreground++;
-    final run = _queue.then((_) => _findAny(s));
+    if (!background) _foreground++;
+    final run = _queue.then((_) async {
+      _bgRun = background;
+      try {
+        return await _findAny(s);
+      } finally {
+        _bgRun = false;
+      }
+    });
     _queue = run.then((_) {}, onError: (_) {});
     return _pending[key] = run.then((r) {
       // A miss because the site couldn't be reached isn't remembered.
       if (r.lyrics == null && r.netTrouble) {
-        _troubled.add(key);
+        if (!background) _troubled.add(key);
       } else {
         _troubled.remove(key);
       }
@@ -100,7 +107,7 @@ class OnlineLyrics {
       return r.lyrics;
     }).whenComplete(() {
       _pending.remove(key);
-      _foreground--;
+      if (!background) _foreground--;
     });
   }
 
@@ -205,7 +212,7 @@ class OnlineLyrics {
           _publish(waiting: false);
         }
         try {
-          await find(s);
+          await find(s, background: true);
         } catch (_) {}
         // Unreachable this time: it's looked at again on the next pass.
         await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -237,13 +244,22 @@ class OnlineLyrics {
   /// Waits for Genius's turn. False while Genius is paused.
   Future<bool> _geniusTurn() async {
     if (geniusBusy) return false;
+    // A background lookup steps aside when you open a song's lyrics; it's
+    // done again later.
+    if (_bgRun && _foreground > 0) return false;
     final now = DateTime.now();
+    // The song you're looking at goes quicker than the background fill-in.
+    final gap = _bgRun ? _geniusGap : const Duration(milliseconds: 700);
     final start = _nextGenius.isAfter(now) ? _nextGenius : now;
-    _nextGenius = start.add(_geniusGap);
+    _nextGenius = start.add(gap);
     final wait = start.difference(now);
     if (wait > Duration.zero) await Future<void>.delayed(wait);
+    if (_bgRun && _foreground > 0) return false;
     return !geniusBusy;
   }
+
+  /// Whether the lookup running now is the background fill-in's.
+  bool _bgRun = false;
 
   void _geniusAnswered(int status) {
     if (status == 429 || status == 503) {
@@ -385,21 +401,17 @@ class OnlineLyrics {
       final q = queries[i];
       if (q.artist.isEmpty || looksLikeUploader(q.artist)) queries[i] = (song: q.song, artist: fallbackArtist);
     }
-    // Genius is asked at the same time; LRCLIB wins when it has the song
-    // (its lyrics can follow along).
-    final genius = _geniusAll(s);
+    // LRCLIB first (a quarter second, and its lyrics can follow along),
+    // then Genius.
     try {
       for (final q in queries) {
         final r = await _lookup(q, secs);
-        if (r != null) {
-          unawaited(genius.then((_) {}, onError: (_) {}));
-          return r;
-        }
+        if (r != null) return r;
       }
     } catch (e) {
       _note('LRCLIB lookup error: $e');
     }
-    final g = await genius.catchError((Object e) {
+    final g = await _geniusAll(s).catchError((Object e) {
       _note('Genius lookup error: $e');
       return null;
     });
