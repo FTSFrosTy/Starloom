@@ -83,6 +83,11 @@ class OnlineLyrics {
     _queue = run.then((_) {}, onError: (_) {});
     return _pending[key] ??= run.then((r) {
       // A miss because the site couldn't be reached isn't remembered.
+      if (r.lyrics == null && r.netTrouble) {
+        _troubled.add(key);
+      } else {
+        _troubled.remove(key);
+      }
       if (r.lyrics != null || !r.netTrouble) {
         _cache[key] = r.lyrics;
         _remember(key, r.lyrics);
@@ -90,6 +95,12 @@ class OnlineLyrics {
       return r.lyrics;
     }).whenComplete(() => _pending.remove(key));
   }
+
+  final Set<String> _troubled = {};
+
+  /// Whether the last lookup of [s] found nothing only because a lyrics
+  /// site couldn't be reached or was busy (worth trying again soon).
+  bool hadTrouble(Song s) => _troubled.contains(keyFor(s));
 
   /// Lyrics you pasted in yourself for [s] (kept like found ones).
   void saveOwn(Song s, String text) {

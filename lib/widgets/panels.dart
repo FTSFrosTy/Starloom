@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -230,6 +231,13 @@ typedef _Lyrics = ({String text, List<LrcLine> lines, String? source});
 
 class _LyricsViewState extends State<LyricsView> {
   late Future<_Lyrics?> _text = _load(widget.song);
+  Timer? _retry;
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
 
   static Future<_Lyrics?> _load(Song s) async {
     if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
@@ -239,7 +247,9 @@ class _LyricsViewState extends State<LyricsView> {
         if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
       }
     }
-    final found = await OnlineLyrics.instance.find(s).timeout(const Duration(seconds: 150), onTimeout: () => null);
+    // No timeout here: the lookup itself gives up in time, and giving up
+    // early showed "No lyrics" for songs that were found a moment later.
+    final found = await OnlineLyrics.instance.find(s);
     if (found == null) return null;
     return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
   }
@@ -248,6 +258,8 @@ class _LyricsViewState extends State<LyricsView> {
   void didUpdateWidget(LyricsView old) {
     super.didUpdateWidget(old);
     if (old.song.path != widget.song.path || old.song.id != widget.song.id || old.song.title != widget.song.title) {
+      _retry?.cancel();
+      _retry = null;
       _text = _load(widget.song);
     }
   }
@@ -262,6 +274,27 @@ class _LyricsViewState extends State<LyricsView> {
         final Widget body;
         if (waiting) {
           body = Center(child: Text('Looking for lyrics…', style: TextStyle(color: Clay.ash, fontSize: 14)));
+        } else if (found == null && OnlineLyrics.instance.hadTrouble(widget.song)) {
+          // The sites were busy or unreachable: try again by itself.
+          final s = widget.song;
+          _retry ??= Timer(const Duration(seconds: 45), () {
+            _retry = null;
+            if (mounted && s.id == widget.song.id) setState(() => _text = _load(s));
+          });
+          body = Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.lyrics_outlined, color: Clay.ash, size: 40),
+              const SizedBox(height: 8),
+              Text('The lyrics sites are busy right now.', style: Clay.book(18), textAlign: TextAlign.center),
+              const SizedBox(height: 4),
+              Text('Trying again in a moment…', style: TextStyle(color: Clay.ash, fontSize: 13)),
+              TextButton.icon(
+                onPressed: () => setState(() => _text = _load(s)),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Try now'),
+              ),
+            ]),
+          );
         } else if (found == null) {
           final s = widget.song;
           body = Center(
