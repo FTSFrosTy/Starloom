@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/models.dart' show Song;
@@ -78,10 +79,13 @@ class OnlineLyrics {
       _cache[key] = saved.lyrics;
       return Future.value(saved.lyrics);
     }
+    final already = _pending[key];
+    if (already != null) return already;
     // One lookup at a time (they share the hidden browser).
+    _foreground++;
     final run = _queue.then((_) => _findAny(s));
     _queue = run.then((_) {}, onError: (_) {});
-    return _pending[key] ??= run.then((r) {
+    return _pending[key] = run.then((r) {
       // A miss because the site couldn't be reached isn't remembered.
       if (r.lyrics == null && r.netTrouble) {
         _troubled.add(key);
@@ -92,8 +96,164 @@ class OnlineLyrics {
         _cache[key] = r.lyrics;
         _remember(key, r.lyrics);
       }
+      _countKey(key, r.lyrics != null, r.lyrics == null && r.netTrouble);
       return r.lyrics;
-    }).whenComplete(() => _pending.remove(key));
+    }).whenComplete(() {
+      _pending.remove(key);
+      _foreground--;
+    });
+  }
+
+  /// Lookups asked for by the app right now (the playing song, the Lyrics
+  /// tab). The background fill-in waits while there are any.
+  int _foreground = 0;
+
+  // ---------------------------------------------------------------------
+  // Background fill-in: every song in the library, a few at a time
+  // ---------------------------------------------------------------------
+
+  /// How far the background fill-in has got: songs with lyrics (their own
+  /// or found online), songs looked at, and songs in the library.
+  final ValueNotifier<({int found, int checked, int total, bool waiting})> progress =
+      ValueNotifier((found: 0, checked: 0, total: 0, waiting: false));
+
+  final Map<String, bool> _status = {}; // key → has lyrics (checked songs)
+  Set<String> _allKeys = {};
+
+  void _countKey(String key, bool found, bool trouble) {
+    if (!_allKeys.contains(key)) return;
+    if (trouble) {
+      _status.remove(key);
+    } else {
+      _status[key] = found;
+    }
+    _publish();
+  }
+
+  void _publish({bool? waiting}) {
+    progress.value = (
+      found: _status.values.where((v) => v).length,
+      checked: _status.length,
+      total: _allKeys.length,
+      waiting: waiting ?? progress.value.waiting,
+    );
+  }
+
+  bool _filling = false;
+  bool _refill = false;
+  List<Song> Function()? _songs;
+  Future<String?> Function(Song)? _own;
+
+  /// Looks up lyrics for every song in [songs] in the background, slowly
+  /// enough that the lyrics sites don't turn Starloom away, pausing while
+  /// the app needs a lookup itself. [own] gives a song's own lyrics (a
+  /// .lrc file or its tags), so those aren't looked up. Results are saved,
+  /// so each song is only looked up once. Call again when the library
+  /// changes.
+  void fillLibrary(List<Song> Function() songs, Future<String?> Function(Song) own) {
+    _songs = songs;
+    _own = own;
+    if (_filling) {
+      _refill = true;
+      return;
+    }
+    _filling = true;
+    unawaited(_fill().whenComplete(() => _filling = false));
+  }
+
+  Future<void> _fill() async {
+    do {
+      _refill = false;
+      final list = <String, Song>{};
+      for (final s in _songs!()) {
+        if (s.title.trim().isEmpty) continue;
+        list.putIfAbsent(keyFor(s), () => s);
+      }
+      _allKeys = list.keys.toSet();
+      _status.removeWhere((k, _) => !_allKeys.contains(k));
+      for (final e in list.entries) {
+        if (_status.containsKey(e.key)) continue;
+        final saved = _cache.containsKey(e.key) ? (lyrics: _cache[e.key]) : _fromDisk(e.key);
+        if (saved != null) _status[e.key] = saved.lyrics != null;
+      }
+      _publish();
+      for (final e in list.entries) {
+        if (_refill) break;
+        if (_status.containsKey(e.key)) continue;
+        final s = e.value;
+        // Its own lyrics count, and aren't looked up.
+        if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
+          String? own;
+          try {
+            own = await _own!(s);
+          } catch (_) {}
+          if (own != null && own.trim().isNotEmpty) {
+            _status[e.key] = true;
+            _publish();
+            continue;
+          }
+        }
+        // The app's own lookups go first.
+        while (_foreground > 0) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        // Genius said "too many requests": wait out the pause.
+        final cool = _geniusCoolUntil;
+        if (cool != null && DateTime.now().isBefore(cool)) {
+          _publish(waiting: true);
+          await Future<void>.delayed(cool.difference(DateTime.now()) + const Duration(seconds: 2));
+          _publish(waiting: false);
+        }
+        try {
+          await find(s);
+        } catch (_) {}
+        // Unreachable this time: it's looked at again on the next pass.
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      // Songs that hit a busy site get another go after a pause.
+      if (!_refill && _status.length < _allKeys.length) {
+        await Future<void>.delayed(const Duration(minutes: 2));
+        _refill = true;
+      }
+    } while (_refill);
+  }
+
+  // ---------------------------------------------------------------------
+  // Genius politeness: a few seconds between requests, and a pause that
+  // grows each time it answers "too many requests" (429)
+  // ---------------------------------------------------------------------
+
+  DateTime _nextGenius = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _geniusCoolUntil;
+  int _geniusStrikes = 0;
+  static const _geniusGap = Duration(milliseconds: 2500);
+
+  /// Whether Genius has asked Starloom to slow down and the pause is on.
+  bool get geniusBusy {
+    final c = _geniusCoolUntil;
+    return c != null && DateTime.now().isBefore(c);
+  }
+
+  /// Waits for Genius's turn. False while Genius is paused.
+  Future<bool> _geniusTurn() async {
+    if (geniusBusy) return false;
+    final now = DateTime.now();
+    final start = _nextGenius.isAfter(now) ? _nextGenius : now;
+    _nextGenius = start.add(_geniusGap);
+    final wait = start.difference(now);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    return !geniusBusy;
+  }
+
+  void _geniusAnswered(int status) {
+    if (status == 429 || status == 503) {
+      _geniusStrikes++;
+      final secs = min(30 * 60, 60 * pow(2, _geniusStrikes - 1).toInt());
+      _geniusCoolUntil = DateTime.now().add(Duration(seconds: secs));
+      _note('Genius said slow down ($status); pausing Genius for ${secs}s');
+    } else if (status == 200 || status == 404) {
+      _geniusStrikes = 0;
+    }
   }
 
   final Set<String> _troubled = {};
@@ -147,7 +307,8 @@ class OnlineLyrics {
       _trouble = true;
       _note('lookup failed: $e');
     }
-    if (r == null && _trouble) {
+    // (Genius pausing us isn't fixed by the browser: it already uses it.)
+    if (r == null && _trouble && !geniusBusy) {
       _note('direct requests had trouble for "${s.title}"; trying the built-in browser');
       _trouble = false;
       _viaBrowser = true;
@@ -250,6 +411,10 @@ class OnlineLyrics {
   Future<FoundLyrics?> _geniusAll(Song s) async {
     final tries = geniusQueries(s.title, s.artist, s.stem);
     for (final (i, q) in tries.take(4).indexed) {
+      if (geniusBusy) {
+        _trouble = true;
+        return null;
+      }
       final r = await _genius(q, titleToo: i == 0);
       if (r != null) return r;
     }
@@ -395,6 +560,11 @@ class OnlineLyrics {
   Timer? _idle;
 
   Future<Object?> _getInBrowser(Uri uri, {bool text = false}) async {
+    final genius = uri.host == 'genius.com';
+    if (genius && !await _geniusTurn()) {
+      _trouble = true;
+      return null;
+    }
     // Kept open between lookups (quicker), closed after 3 idle minutes.
     _idle?.cancel();
     _idle = Timer(const Duration(minutes: 3), () => unawaited(_closeBrowser()));
@@ -417,6 +587,7 @@ class OnlineLyrics {
         return null;
       }
       final status = (v[0] as num?)?.toInt() ?? 0;
+      if (genius) _geniusAnswered(status);
       if (status == 404) return null;
       if (status != 200) {
         _trouble = true;

@@ -277,7 +277,7 @@ class _LyricsViewState extends State<LyricsView> {
         } else if (found == null && OnlineLyrics.instance.hadTrouble(widget.song)) {
           // The sites were busy or unreachable: try again by itself.
           final s = widget.song;
-          _retry ??= Timer(const Duration(seconds: 45), () {
+          _retry ??= Timer(const Duration(seconds: 30), () {
             _retry = null;
             if (mounted && s.id == widget.song.id) setState(() => _text = _load(s));
           });

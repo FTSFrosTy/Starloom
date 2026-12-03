@@ -166,6 +166,14 @@ Future<void> _start() async {
 
     player.currentId.addListener(prefetchLyrics);
     prefetchLyrics();
+    // Then every other song, slowly, in the background.
+    Timer? refill;
+    void fillLyrics() => OnlineLyrics.instance.fillLibrary(() => library.songs, (s) => loadLyrics(s.path));
+    library.addListener(() {
+      refill?.cancel();
+      refill = Timer(const Duration(seconds: 20), fillLyrics);
+    });
+    refill = Timer(const Duration(seconds: 15), fillLyrics);
     await session.restore();
     await sync.init();
     await connect.init();

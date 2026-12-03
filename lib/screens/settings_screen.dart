@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/online_lyrics.dart';
 import '../services/app_scope.dart';
 import '../services/updater.dart';
 import '../services/youtube_account.dart';
@@ -460,6 +461,20 @@ class _UpdateCheckState extends State<_UpdateCheck> {
             ),
             const SizedBox(height: 6),
             Text(note, style: Clay.book(15)),
+            const SizedBox(height: 4),
+            ValueListenableBuilder(
+              valueListenable: OnlineLyrics.instance.progress,
+              builder: (context, p, _) {
+                if (p.total == 0) return const SizedBox.shrink();
+                final left = p.total - p.checked;
+                final tail = left <= 0
+                    ? ''
+                    : p.waiting
+                        ? ' · Genius asked for a short break, carrying on soon'
+                        : ' · finding the rest ($left to go)';
+                return Text('Lyrics: ${p.found} of ${p.total} songs$tail', style: TextStyle(color: Clay.ash, fontSize: 13));
+              },
+            ),
             if (u.busy && u.progress != null) ...[
               const SizedBox(height: 8),
               LinearProgressIndicator(value: u.progress, minHeight: 6, color: Clay.candle),
