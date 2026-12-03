@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
 import '../models/models.dart' show Song;
+import 'youtube_account.dart' show starloomWebEnvironment;
 import 'youtube_search.dart' show guessSong, normSong;
 
 /// Lyrics found online for a song that has none of its own. [synced] is
@@ -57,11 +60,75 @@ class OnlineLyrics {
       _cache[key] = saved.lyrics;
       return Future.value(saved.lyrics);
     }
-    return _pending[key] ??= _find(s).then((r) {
-      _cache[key] = r;
-      _remember(key, r);
-      return r;
+    // One lookup at a time (they share the hidden browser).
+    final run = _queue.then((_) => _findAny(s));
+    _queue = run.then((_) {}, onError: (_) {});
+    return _pending[key] ??= run.then((r) {
+      // A miss because the site couldn't be reached isn't remembered.
+      if (r.lyrics != null || !r.netTrouble) {
+        _cache[key] = r.lyrics;
+        _remember(key, r.lyrics);
+      }
+      return r.lyrics;
     }).whenComplete(() => _pending.remove(key));
+  }
+
+  /// Forget a song's result so it's looked up again (Retry).
+  void forget(Song s) {
+    final key = keyFor(s);
+    _cache.remove(key);
+    _disk.remove(key);
+  }
+
+  Future<void> _queue = Future.value();
+
+  /// The network trouble of the current lookup (timeouts, refused, …).
+  bool _trouble = false;
+
+  /// Looks up with Starloom's own web requests; if those can't reach the
+  /// site, the same lookup again through the built-in browser (Edge's
+  /// engine on Windows), which reaches it like any browser would.
+  Future<({FoundLyrics? lyrics, bool netTrouble})> _findAny(Song s) async {
+    _trouble = false;
+    _viaBrowser = false;
+    FoundLyrics? r;
+    try {
+      r = await _find(s).timeout(const Duration(seconds: 20), onTimeout: () {
+        _trouble = true;
+        return null;
+      });
+    } catch (e) {
+      _trouble = true;
+      _note('lookup failed: $e');
+    }
+    if (r == null && _trouble) {
+      _note('direct requests had trouble for "${s.title}"; trying the built-in browser');
+      _trouble = false;
+      _viaBrowser = true;
+      try {
+        r = await _find(s).timeout(const Duration(seconds: 30), onTimeout: () {
+          _trouble = true;
+          return null;
+        });
+      } catch (e) {
+        _trouble = true;
+        _note('browser lookup failed: $e');
+      } finally {
+        _viaBrowser = false;
+        unawaited(_closeBrowser());
+      }
+    }
+    return (lyrics: r, netTrouble: r == null && _trouble);
+  }
+
+  /// A line in lyrics.log next to the app's data, to see what went wrong.
+  void _note(String text) {
+    final f = _file;
+    if (f == null) return;
+    try {
+      File('${f.parent.path}${Platform.pathSeparator}lyrics.log')
+          .writeAsStringSync('${DateTime.now()}  $text\n', mode: FileMode.append);
+    } catch (_) {}
   }
 
   ({FoundLyrics? lyrics})? _fromDisk(String key) {
@@ -142,21 +209,107 @@ class OnlineLyrics {
     return null;
   }
 
+  bool _viaBrowser = false;
+
   Future<Object?> _get(String path, Map<String, String> params) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    final uri = Uri.https('lrclib.net', path, params);
+    if (_viaBrowser) return _getInBrowser(uri);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..userAgent = 'Starloom/1.0 (music player)';
     try {
-      final req = await client.getUrl(Uri.https('lrclib.net', path, params));
-      final res = await req.close().timeout(const Duration(seconds: 12));
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
+      if (res.statusCode == 404) return null;
       if (res.statusCode != 200) {
-        await res.drain<void>();
+        _trouble = true;
+        _note('HTTP ${res.statusCode} for $path');
         return null;
       }
-      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 12));
       return jsonDecode(body);
-    } catch (_) {
+    } catch (e) {
+      _trouble = true;
+      _note('request failed for $path: $e');
       return null;
     } finally {
       client.close(force: true);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // The same requests through a hidden browser page on lrclib.net
+  // ---------------------------------------------------------------------
+
+  HeadlessInAppWebView? _browser;
+  InAppWebViewController? _page;
+  Completer<void>? _pageReady;
+
+  Future<InAppWebViewController?> _openBrowser() async {
+    if (_page != null) return _page;
+    final ready = _pageReady ??= Completer<void>();
+    if (_browser == null) {
+      final env = await starloomWebEnvironment();
+      _browser = HeadlessInAppWebView(
+        webViewEnvironment: env,
+        initialUrlRequest: URLRequest(url: WebUri('https://lrclib.net/robots.txt')),
+        initialSettings: InAppWebViewSettings(javaScriptEnabled: true, isInspectable: false),
+        onLoadStop: (c, url) {
+          _page = c;
+          if (!ready.isCompleted) ready.complete();
+        },
+        onReceivedError: (c, req, err) {
+          if (req.isForMainFrame == true && !ready.isCompleted) ready.completeError(err.description);
+        },
+      );
+      await _browser!.run();
+    }
+    await ready.future.timeout(const Duration(seconds: 15));
+    return _page;
+  }
+
+  Future<void> _closeBrowser() async {
+    final b = _browser;
+    _browser = null;
+    _page = null;
+    _pageReady = null;
+    try {
+      await b?.dispose();
+    } catch (_) {}
+  }
+
+  Future<Object?> _getInBrowser(Uri uri) async {
+    try {
+      final page = await _openBrowser();
+      if (page == null) {
+        _trouble = true;
+        return null;
+      }
+      final r = await page
+          .callAsyncJavaScript(
+            functionBody: 'const r = await fetch(url, {headers: {"Accept": "application/json"}}); return [r.status, await r.text()];',
+            arguments: {'url': uri.toString()},
+          )
+          .timeout(const Duration(seconds: 12));
+      final v = r?.value;
+      if (v is! List || v.length < 2) {
+        _trouble = true;
+        _note('browser request gave nothing for ${uri.path}: ${r?.error}');
+        return null;
+      }
+      final status = (v[0] as num?)?.toInt() ?? 0;
+      if (status == 404) return null;
+      if (status != 200) {
+        _trouble = true;
+        _note('browser HTTP $status for ${uri.path}');
+        return null;
+      }
+      return jsonDecode('${v[1]}');
+    } catch (e) {
+      _trouble = true;
+      _note('browser request failed for ${uri.path}: $e');
+      return null;
     }
   }
 }
@@ -253,7 +406,8 @@ String? lyricsText(Map<dynamic, dynamic> r) {
 /// [secs] seconds (0 = unknown), or null when none is a good match.
 Map<dynamic, dynamic>? pickLyrics(List<Map<dynamic, dynamic>> results, String song, String artist, int secs) {
   final want = normSong(song);
-  final who = normSong(artist);
+  var who = normSong(artist);
+  if (const {'unknown', 'unknownartist', 'various', 'variousartists', 'artist'}.contains(who)) who = '';
   if (want.isEmpty) return null;
   Map<dynamic, dynamic>? best;
   var bestScore = 0;
@@ -276,7 +430,7 @@ Map<dynamic, dynamic>? pickLyrics(List<Map<dynamic, dynamic>> results, String so
       } else if (by.contains(who) || who.contains(by)) {
         score += 25;
       } else {
-        score -= 30;
+        score -= 20;
       }
     }
     final d = (r['duration'] as num?)?.round() ?? 0;

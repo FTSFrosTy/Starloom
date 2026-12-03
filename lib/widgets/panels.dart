@@ -222,13 +222,13 @@ class _LyricsViewState extends State<LyricsView> {
 
   static Future<_Lyrics?> _load(Song s) async {
     if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
-      final own = await loadLyrics(s.path);
+      final own = await loadLyrics(s.path).timeout(const Duration(seconds: 6), onTimeout: () => null);
       if (own != null) {
         final text = plainLyrics(own);
         if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
       }
     }
-    final found = await OnlineLyrics.instance.find(s);
+    final found = await OnlineLyrics.instance.find(s).timeout(const Duration(seconds: 70), onTimeout: () => null);
     if (found == null) return null;
     return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
   }
@@ -259,6 +259,14 @@ class _LyricsViewState extends State<LyricsView> {
               const SizedBox(height: 8),
               Text('No lyrics found for this song.', style: Clay.book(18), textAlign: TextAlign.center),
               const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  OnlineLyrics.instance.forget(s);
+                  _text = _load(s);
+                }),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Try again'),
+              ),
               Text(
                 'Looked up "${s.title}"${s.artist.isEmpty ? '' : ' by ${s.artist}'}. '
                 '${s.id.startsWith('yt:') ? '' : 'Fixing the song\'s name or artist, or a .lrc file next to it, helps.'}',

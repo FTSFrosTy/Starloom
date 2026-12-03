@@ -47,6 +47,23 @@ void main() {
     expect(pickLyrics([results.first], 'Party By Myself', '', 0)?['plainLyrics'], 'wrong');
   });
 
+  test('pickLyrics with real LRCLIB results and loose tags', () {
+    final hope = [
+      {'trackName': 'Hope I Did It', 'artistName': 'Yahyen', 'duration': 171, 'plainLyrics': 'Uh', 'syncedLyrics': '[00:00.58] Uh'},
+    ];
+    expect(pickLyrics(hope, 'Hope I Did It', 'Yahyen', 171), isNotNull);
+    expect(pickLyrics(hope, 'Hope I Did It', '', 0), isNotNull);
+    expect(pickLyrics(hope, 'Hope I Did It', 'Unknown Artist', 0), isNotNull);
+    // Wrong artist tag, but the same length: still the song.
+    expect(pickLyrics(hope, 'Hope I Did It', 'Some Uploader', 172), isNotNull);
+    final party = [
+      {'trackName': 'Party by myself', 'artistName': 'Juice Wrld', 'duration': 200, 'plainLyrics': 'Oh-oh-oh'},
+      {'trackName': 'Party By Myself', 'artistName': 'Juice WRLD', 'duration': 198.56, 'plainLyrics': 'Oh-oh-oh'},
+    ];
+    expect(pickLyrics(party, 'Party By Myself', 'Juice WRLD', 199), isNotNull);
+    expect(pickLyrics([{'trackName': 'Sad!', 'artistName': 'XXXTentacion', 'duration': 167, 'plainLyrics': 'Yeah'}], 'SAD!', 'XXXTENTACION', 0), isNotNull);
+  });
+
   test('parseLrc reads timings, several per line, and offsets', () {
     final lines = parseLrc('[ar:Someone]\n[offset:+500]\n[00:01.50]one\n[00:03.00][00:10.25]two\nplain\n[01:02]three');
     expect(lines.map((l) => l.text).toList(), ['one', 'two', 'two', 'three']);
