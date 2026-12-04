@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
+import '../widgets/clay.dart' show StopMotion;
+
 /// The music's pulse.
 ///
 /// * [bass] / [energy]: smoothed loudness for the scenery (windows, lamps,
@@ -47,8 +49,35 @@ class Beat {
   StreamSubscription<FftFrame>? _sub;
   DateTime _last = DateTime.now();
 
+  Player? _player;
+
+  /// Listens to the spectrum only while the app is on screen: with no
+  /// listener mpv's FFT stops completely, so the visualizer costs nothing
+  /// while a game (or anything else) is in front.
   void attach(Player player) {
+    _player = player;
+    final on = StopMotion.instance.onScreen;
+    on.removeListener(_follow);
+    on.addListener(_follow);
     _sub?.cancel();
+    _sub = null;
+    _follow();
+  }
+
+  void _follow() {
+    final player = _player;
+    if (player == null) return;
+    if (!StopMotion.instance.onScreen.value) {
+      _sub?.cancel();
+      _sub = null;
+      _bassT = 0;
+      _energyT = 0;
+      bass = 0;
+      energy = 0;
+      drive = 0;
+      return;
+    }
+    if (_sub != null) return;
     _sub = player.stream.fft.listen((f) {
       final d = f.bands;
       if (d.isEmpty) return;

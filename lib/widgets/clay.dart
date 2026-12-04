@@ -45,6 +45,12 @@ class StopMotion implements Listenable {
 
   bool get _visible => _state == AppLifecycleState.resumed || (_keepWhenUnfocused && _state == AppLifecycleState.inactive);
 
+  /// True while the window is in front (or, with "Animate in the
+  /// background" on, visible behind another window). The visualizer,
+  /// particles and the beat analysis all stop while it's false, so a game
+  /// in front costs nothing. The music keeps playing.
+  final ValueNotifier<bool> onScreen = ValueNotifier<bool>(true);
+
   @override
   void addListener(VoidCallback listener) {
     _listeners.add(listener);
@@ -58,6 +64,7 @@ class StopMotion implements Listenable {
   }
 
   void _sync() {
+    onScreen.value = _visible;
     final shouldRun = _enabled && _visible && _listeners.isNotEmpty;
     if (shouldRun && _timer == null) {
       _timer = Timer.periodic(const Duration(microseconds: 83333), (_) {

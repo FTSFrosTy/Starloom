@@ -80,13 +80,15 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
   String? _lastSong;
   Offset? _lastMouse;
 
-  bool get _motion => StopMotion.instance.enabled;
+  // Off while the window is behind a game etc. (see StopMotion.onScreen).
+  bool get _motion => StopMotion.instance.enabled && StopMotion.instance.onScreen.value;
 
   @override
   void initState() {
     super.initState();
     widget.player.addListener(_wake);
     widget.player.currentId.addListener(_songChanged);
+    StopMotion.instance.onScreen.addListener(_screen);
     _lastSong = widget.player.currentId.value;
     _wake();
   }
@@ -95,6 +97,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
   void dispose() {
     widget.player.removeListener(_wake);
     widget.player.currentId.removeListener(_songChanged);
+    StopMotion.instance.onScreen.removeListener(_screen);
     _ticker.dispose();
     _repaint.dispose();
     super.dispose();
@@ -104,6 +107,16 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     if (!_ticker.isActive && _motion && (widget.player.playing || _busy)) {
       _last = Duration.zero;
       _ticker.start();
+    }
+  }
+
+  /// Gone from view: stop at once (no fade-out frames). Back: pick up again.
+  void _screen() {
+    if (StopMotion.instance.onScreen.value) {
+      _wake();
+    } else if (_ticker.isActive) {
+      _ticker.stop();
+      _repaint.value++;
     }
   }
 
@@ -390,7 +403,7 @@ class _BeatGlowState extends State<BeatGlow> with SingleTickerProviderStateMixin
   late final Ticker _ticker = createTicker((_) {
     Beat.instance.step();
     _level.value = widget.player.playing ? Beat.instance.bass.clamp(0.0, 1.0) : _level.value * 0.9;
-    if (!widget.player.playing && _level.value < 0.01) _ticker.stop();
+    if (!StopMotion.instance.onScreen.value || (!widget.player.playing && _level.value < 0.01)) _ticker.stop();
   });
   final _level = ValueNotifier<double>(0);
 
@@ -398,16 +411,20 @@ class _BeatGlowState extends State<BeatGlow> with SingleTickerProviderStateMixin
   void initState() {
     super.initState();
     widget.player.addListener(_sync);
+    StopMotion.instance.onScreen.addListener(_sync);
     _sync();
   }
 
   void _sync() {
-    if (widget.player.playing && StopMotion.instance.enabled && !_ticker.isActive) _ticker.start();
+    final on = StopMotion.instance.onScreen.value;
+    if (!on && _ticker.isActive) _ticker.stop();
+    if (on && widget.player.playing && StopMotion.instance.enabled && !_ticker.isActive) _ticker.start();
   }
 
   @override
   void dispose() {
     widget.player.removeListener(_sync);
+    StopMotion.instance.onScreen.removeListener(_sync);
     _ticker.dispose();
     _level.dispose();
     super.dispose();

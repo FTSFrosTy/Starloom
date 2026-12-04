@@ -246,7 +246,7 @@ class SettingsScreen extends StatelessWidget {
                     activeThumbColor: Clay.candle,
                     title: Text('Animate in the background', style: TextStyle(color: Clay.bone)),
                     subtitle: Text(
-                      'Keep everything moving when another window is in front. Off pauses the wobble to save power. (Minimized always pauses.)',
+                      'Keep everything moving when another window is in front. Off pauses the visualizer, particles and wobble so games get the power. Music keeps playing. (Minimized always pauses.)',
                       style: TextStyle(color: Clay.ash, fontSize: 12.5),
                     ),
                     value: scope.prefs.animateUnfocused,

@@ -50,7 +50,26 @@ class _ThemeVisualizerState extends State<ThemeVisualizer> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _sub = widget.player.stream.fft.listen(_onFrame);
+    StopMotion.instance.onScreen.addListener(_screen);
+    _screen();
+  }
+
+  /// Only listen (and animate) while the window is on screen: with no
+  /// listener mpv stops its FFT, so a game in front costs nothing.
+  void _screen() {
+    if (StopMotion.instance.onScreen.value) {
+      _sub ??= widget.player.stream.fft.listen(_onFrame);
+      _start();
+    } else {
+      _sub?.cancel();
+      _sub = null;
+      if (_ticker.isActive) _ticker.stop();
+    }
+  }
+
+  void _start() {
+    if (_ticker.isActive || !StopMotion.instance.onScreen.value) return;
+    _last = Duration.zero;
     _ticker.start();
   }
 
@@ -67,10 +86,11 @@ class _ThemeVisualizerState extends State<ThemeVisualizer> with SingleTickerProv
       target[i] = (math.pow(v.clamp(0.0, 1.0), 0.7).toDouble() * (1 + i * 0.04)).clamp(0.0, 1.0);
     }
     bassTarget = d.length >= 3 ? (d[0] + d[1] + d[2]) / 3 : d[0];
+    _start();
   }
 
   void _tick(Duration now) {
-    final dt = ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    final dt = _last == Duration.zero ? 1 / 60 : ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
     _last = now;
     time += dt;
     var active = false;
@@ -100,11 +120,16 @@ class _ThemeVisualizerState extends State<ThemeVisualizer> with SingleTickerProv
       s.life -= dt * 0.85;
     }
     sparks.removeWhere((s) => s.life <= 0);
-    if (active || sparks.isNotEmpty) repaint.value++;
+    if (active || sparks.isNotEmpty) {
+      repaint.value++;
+    } else if ((bass - bassTarget).abs() < 0.001) {
+      _ticker.stop(); // settled and silent: wait for the next spectrum frame
+    }
   }
 
   @override
   void dispose() {
+    StopMotion.instance.onScreen.removeListener(_screen);
     _ticker.dispose();
     _sub?.cancel();
     repaint.dispose();
