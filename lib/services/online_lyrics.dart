@@ -374,8 +374,8 @@ class OnlineLyrics {
     return (lyrics: (text: t, synced: e['s'] is String ? e['s'] as String : null, source: '${e['src'] ?? 'LRCLIB'}'));
   }
 
-  void _remember(String key, FoundLyrics? r) {
-    final at = DateTime.now().millisecondsSinceEpoch;
+  void _remember(String key, FoundLyrics? r, {int? at}) {
+    at ??= DateTime.now().millisecondsSinceEpoch;
     _disk[key] = r == null ? {'none': true, 'at': at} : {'t': r.text, if (r.synced != null) 's': r.synced, 'src': r.source, 'at': at};
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(seconds: 3), () async {
@@ -388,6 +388,33 @@ class OnlineLyrics {
         await tmp.rename(f.path);
       } catch (_) {}
     });
+  }
+
+  /// Sync: every song with lyrics found (or added by you), keyed by song
+  /// name and artist, so it means the same on the PC and the phone.
+  Map<String, Object?> exportFound() => {
+        for (final e in _disk.entries)
+          if (e.value is Map && (e.value as Map)['t'] is String) e.key: e.value,
+      };
+
+  /// Sync: takes lyrics from the other device. Lyrics beat "nothing found",
+  /// and between two, the newer one wins (so lyrics you add travel).
+  /// Returns how many songs changed.
+  int importFound(Map<String, Object?> remote) {
+    var n = 0;
+    remote.forEach((key, v) {
+      if (v is! Map || v['t'] is! String) return;
+      final mine = _disk[key];
+      final mineHas = mine is Map && mine['t'] is String;
+      final rAt = (v['at'] as num?)?.toInt() ?? 0;
+      final mAt = mine is Map ? ((mine['at'] as num?)?.toInt() ?? 0) : 0;
+      if (mineHas && rAt <= mAt) return;
+      final r = (text: v['t'] as String, synced: v['s'] is String ? v['s'] as String : null, source: '${v['src'] ?? 'LRCLIB'}');
+      _cache[key] = r;
+      _remember(key, r, at: rAt > 0 ? rAt : null);
+      n++;
+    });
+    return n;
   }
 
   Future<FoundLyrics?> _find(Song s) async {

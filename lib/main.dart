@@ -193,8 +193,9 @@ Future<void> _start() async {
       return known.text;
     }
 
+    // The phone loads it too, for timing synced from the PC.
+    await AutoLyrics.instance.init(File(library.artDir).parent.path);
     if (AutoLyrics.instance.supported) {
-      await AutoLyrics.instance.init(File(library.artDir).parent.path);
       void fillTiming() => AutoLyrics.instance.fill(() => library.songs, plainFor);
       Timer? retime;
       // At most once every 45 s (the lyrics fill-in changes often).

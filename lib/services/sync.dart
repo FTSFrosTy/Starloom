@@ -8,7 +8,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
+import 'auto_lyrics.dart';
 import 'library.dart';
+import 'online_lyrics.dart';
 import 'player_service.dart';
 import 'playlists.dart';
 import 'storage.dart';
@@ -193,6 +195,13 @@ class SyncService extends ChangeNotifier {
       'liked': [for (final id in _user.liked) toKey(id)],
       'likesModifiedMs': _user.likesModifiedMs,
       'likeEvents': {for (final e in _user.likeEvents.entries) toKey(e.key): e.value},
+      // Lyrics found or added (keyed by song name + artist) and timing made
+      // on the PC (keyed by song file). Older Starloom ignores these.
+      'lyrics': OnlineLyrics.instance.exportFound(),
+      'lyricTiming': {
+        for (final e in AutoLyrics.instance.exportTimed().entries)
+          if (keyById[e.key] != null) 'key:${keyById[e.key]}': e.value,
+      },
     };
   }
 
@@ -260,6 +269,24 @@ class SyncService extends ChangeNotifier {
         for (var i = 0; i < liked.length; i++)
           if (!_user.likeEvents.containsKey(liked[i])) liked[i]: max(1, rLikesMs - i),
       });
+    }
+    try {
+      _applyLyrics(remote, toLocal);
+    } catch (_) {} // lyrics never stop playlists and likes from syncing
+  }
+
+  void _applyLyrics(Map<String, Object?> remote, String Function(String) toLocal) {
+    final found = remote['lyrics'];
+    if (found is Map) OnlineLyrics.instance.importFound(found.cast<String, Object?>());
+    final timing = remote['lyricTiming'];
+    if (timing is Map) {
+      final mine = <String, Object?>{};
+      timing.forEach((k, v) {
+        if (k is! String) return;
+        final id = toLocal(k);
+        if (!id.startsWith('key:')) mine[id] = v; // only songs this device has
+      });
+      AutoLyrics.instance.importTimed(mine);
     }
   }
 
@@ -875,7 +902,7 @@ class SyncService extends ChangeNotifier {
   Future<String?> syncNow({bool quiet = false}) async {
     if (!paired || busy) return null;
     busy = true;
-    if (!quiet) _setStatus('Syncing playlists and likes…');
+    if (!quiet) _setStatus('Syncing playlists, likes and lyrics…');
     try {
       await reachPc();
       final remote = (await _call('GET', '/state', timeout: const Duration(seconds: 12)) as Map).cast<String, Object?>();

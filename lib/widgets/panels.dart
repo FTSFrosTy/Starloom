@@ -396,7 +396,7 @@ class _PlainOrAutoTimedState extends State<_PlainOrAutoTimed> {
             source: widget.source,
             footer: Column(children: [
               const SizedBox(height: 6),
-              Text('Timing made by Starloom on this PC', style: small),
+              Text(auto.supported ? 'Timing made by Starloom on this PC' : 'Timing made by Starloom on your PC', style: small),
               link('Show plain lyrics', () => auto.setWantsPlain(s, true)),
             ]),
           );

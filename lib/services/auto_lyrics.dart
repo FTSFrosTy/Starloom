@@ -105,6 +105,30 @@ class AutoLyrics extends ChangeNotifier {
   String get _exe => p.join(p.dirname(Platform.resolvedExecutable), 'whisper', 'whisper-cli.exe');
   File get _model => File(p.join(_dir!, 'models', _modelName));
 
+  /// Sync: songs timed on this PC (id → {fp, lrc, m, …}).
+  Map<String, Object?> exportTimed() => {
+        for (final e in _done.entries)
+          if (e.value is Map && (e.value as Map)['lrc'] is String) e.key: e.value,
+      };
+
+  /// Sync: takes timing made on the other device for songs this device
+  /// hasn't timed itself. [remote] is already keyed by this device's ids.
+  int importTimed(Map<String, Object?> remote) {
+    var n = 0;
+    remote.forEach((id, v) {
+      if (v is! Map || v['lrc'] is! String) return;
+      final mine = _done[id];
+      if (mine is Map && mine['lrc'] is String) return;
+      _done[id] = Map<String, Object?>.from(v);
+      n++;
+    });
+    if (n > 0) {
+      _save();
+      notifyListeners();
+    }
+    return n;
+  }
+
   // ---------------------------------------------------------------------
   // What the lyrics view asks
   // ---------------------------------------------------------------------
