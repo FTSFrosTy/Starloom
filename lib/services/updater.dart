@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
+import '../widgets/nav.dart';
 import 'auto_lyrics.dart';
 import 'party.dart';
 import 'storage.dart';
@@ -555,8 +556,10 @@ class _PillButton extends StatelessWidget {
 /// "What's new" + how to update: the Update button on PC, SideStore or
 /// Sideloadly steps on iPhone.
 void showUpdateSheet(BuildContext context, {bool justInstalled = false}) {
+  // The update pill sits above the app's navigator: use the root one, or
+  // the sheet throws instead of opening.
   showModalBottomSheet<void>(
-    context: context,
+    context: Nav.root.currentContext ?? context,
     useRootNavigator: true,
     isScrollControlled: true,
     builder: (sheet) => SizedBox(
