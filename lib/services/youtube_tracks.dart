@@ -305,7 +305,10 @@ class YouTubeTracks extends ChangeNotifier {
     if (player == null || s == null || videoOf(s) == null) return;
     // Songs on the long silent track: end at the video's real length.
     if (s.durationMs > 0 && s.path.endsWith('silence-long.wav') && player.position.inMilliseconds >= s.durationMs) {
-      if (player.index < player.queue.length - 1 || player.loop.name == 'playlist') {
+      if (player.loop.name == 'file') {
+        // Repeat one: start the video over, like any other song.
+        unawaited(player.seek(Duration.zero));
+      } else if (player.index < player.queue.length - 1 || player.loop.name == 'playlist') {
         unawaited(player.next());
       } else {
         unawaited(player.player.pause());
