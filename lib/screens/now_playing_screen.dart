@@ -278,8 +278,10 @@ void showSleepTimer(BuildContext context, PlayerService player) {
             },
           );
       final on = player.sleepAt != null || player.sleepAfterSong;
+      // Scrolls when it doesn't fit (small phones, or with "Turn off").
       return SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Text(
@@ -294,7 +296,8 @@ void showSleepTimer(BuildContext context, PlayerService player) {
           for (final m in [5, 15, 30, 45, 60]) opt('$m minutes', () => player.setSleepTimer(Duration(minutes: m))),
           opt('End of this song', () => player.setSleepTimer(null, endOfSong: true)),
           if (on) opt('Turn off', () => player.setSleepTimer(null)),
-        ]),
+          ]),
+        ),
       );
     },
   );
