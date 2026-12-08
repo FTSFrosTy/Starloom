@@ -95,8 +95,9 @@ class HomeScreen extends StatelessWidget {
         final uniqueTiles = [for (final t in tiles) if (seen.add(t.title)) t].take(wide ? 8 : 6).toList();
 
         final albums = lib.albums;
-        final recentAlbums = List<Album>.of(albums)
-          ..sort((a, b) => b.songs.map((s) => s.modifiedMs).reduce((x, y) => x > y ? x : y).compareTo(a.songs.map((s) => s.modifiedMs).reduce((x, y) => x > y ? x : y)));
+        // Newest file in each album, worked out once (not on every compare).
+        final newest = {for (final a in albums) a: a.songs.fold<int>(0, (m, s) => s.modifiedMs > m ? s.modifiedMs : m)};
+        final recentAlbums = List<Album>.of(albums)..sort((a, b) => newest[b]!.compareTo(newest[a]!));
 
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
