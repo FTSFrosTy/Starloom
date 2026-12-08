@@ -293,4 +293,74 @@ void main() {
       await tester.pump(const Duration(minutes: 5));
     });
   }
+
+  for (final (name, size) in [('phone', const Size(390, 844)), ('PC', const Size(1400, 900))]) {
+    testWidgets('everyday actions work on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final app = await tester.runAsync(scope);
+      await tester.pumpWidget(app!);
+      await tester.pump(const Duration(milliseconds: 500));
+      Future<void> settle() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+
+      // Library search.
+      await tester.tap(find.text('Library').first, warnIfMissed: false);
+      await settle();
+      final search = find.widgetWithText(TextField, 'Search songs, artists, albums');
+      if (search.evaluate().isNotEmpty) {
+        await tester.enterText(search, 'juice');
+        await settle();
+        expect(find.text('Song 0'), findsWidgets);
+        expect(find.text('Song 1'), findsNothing); // 999leaksmusic
+        await tester.enterText(search, 'zzzz');
+        await settle();
+        expect(find.textContaining('Nothing matches'), findsWidgets);
+        await tester.enterText(search, '');
+        await settle();
+        ok('library search');
+      }
+
+      // Song actions: like it, then add it to a playlist it's already in.
+      final s1 = app.library.byId('m::s1')!;
+      showSongActions(Nav.root.currentContext!, s1);
+      await settle();
+      await tester.tap(find.text('Like'));
+      await settle();
+      expect(app.user.isLiked(s1.id), isTrue);
+      showSongActions(Nav.root.currentContext!, s1);
+      await settle();
+      expect(find.text('Remove from Liked Songs'), findsOneWidget);
+      await tester.tap(find.text('Add to playlist…'));
+      await settle();
+      await tester.tap(find.text('Trip 3').last);
+      await settle();
+      expect(find.text('Already in Trip 3'), findsOneWidget);
+      expect(app.playlists.byId('p1')!.songIds.where((id) => id == s1.id).length, 1);
+      ok('song actions');
+
+      // A playlist: search inside it, then reorder mode.
+      Nav.root.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: PlaylistScreen(playlistId: 'p1'))));
+      await settle();
+      await tester.enterText(find.widgetWithText(TextField, 'Search in Trip 3'), 'song 2');
+      await settle();
+      expect(find.text('Song 2'), findsWidgets);
+      expect(find.text('Song 1'), findsNothing);
+      ok('playlist search');
+      await tester.tap(find.descendant(of: find.byType(PlaylistScreen), matching: find.byType(PopupMenuButton<String>)).first);
+      await settle();
+      await tester.tap(find.text('Reorder songs'));
+      await settle();
+      ok('reorder mode');
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
 }
