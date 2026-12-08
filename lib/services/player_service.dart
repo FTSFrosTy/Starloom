@@ -428,10 +428,13 @@ class PlayerService extends ChangeNotifier {
     if (current == null) return playSongs([s], 0);
     final at = player.state.playback.playlist.index + 1 + queuedAhead;
     queuedAhead++;
-    if (at >= queue.length) {
-      await player.add(_media(s));
-    } else {
+    // insert() checks against mpv's own count (our [queue] can lag a
+    // moment behind when several songs are queued in a row, which used to
+    // send some of them to the end of the list instead).
+    try {
       await player.insert(at, _media(s));
+    } on RangeError {
+      await player.add(_media(s));
     }
   }
 
