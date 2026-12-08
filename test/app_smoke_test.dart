@@ -8,6 +8,7 @@ import 'package:starloom/main.dart';
 import 'package:starloom/screens/collection_screens.dart';
 import 'package:starloom/screens/home_shell.dart';
 import 'package:starloom/screens/import_screen.dart';
+import 'package:starloom/screens/share_screen.dart';
 import 'package:starloom/screens/sync_screen.dart';
 import 'package:starloom/screens/watch_screen.dart';
 import 'package:starloom/screens/now_playing_screen.dart';
@@ -19,6 +20,7 @@ import 'package:starloom/services/library.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/playlists.dart';
+import 'package:starloom/services/share.dart';
 import 'package:starloom/services/sync.dart';
 import 'package:starloom/services/user_data.dart';
 import 'package:starloom/services/watch_bridge.dart';
@@ -291,6 +293,18 @@ void main() {
       await page('liked songs', const LikedScreen());
       await page('import', const ImportScreen());
       await page('sync', const SyncScreen());
+      await page('phone to phone', const ShareScreen());
+      app.sync.share
+        ..sessionCode = '123456'
+        ..sessionScope = ShareScope.friend
+        ..visitors.add(ShareVisitor('Jacob\'s really long friend iPhone name here', '10.0.0.9', DateTime.now()))
+        ..linked.add(LinkedPhone(id: 'p2', name: 'Phone 2 with a long name that keeps going', token: 't' * 40, lastSyncMs: 1));
+      await page('phone to phone (sharing)', const ShareScreen());
+      app.sync.share
+        ..sessionCode = null
+        ..sessionScope = null
+        ..visitors.clear()
+        ..linked.clear();
       await page('watch', const WatchScreen());
       await check('song actions', () => showSongActions(ctx(), s3));
       await check('add to playlist', () => showAddToPlaylist(ctx(), [s3]));

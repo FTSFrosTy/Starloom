@@ -21,7 +21,7 @@ pb "Add :LSSupportsOpeningDocumentsInPlace bool true"
 
 # Sync with Starloom on your PC over home Wi-Fi.
 pb "Delete :NSLocalNetworkUsageDescription"
-pb "Add :NSLocalNetworkUsageDescription string Starloom connects to Starloom on your PC and to speakers like Google Home to sync and play your music."
+pb "Add :NSLocalNetworkUsageDescription string Starloom connects to Starloom on your PC or other phones on the same Wi-Fi, and to speakers like Google Home, to sync, share and play your music."
 # Finding Google Cast speakers / TVs with Bonjour.
 pb "Delete :NSBonjourServices"
 pb "Add :NSBonjourServices array"

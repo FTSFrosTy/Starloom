@@ -13,6 +13,7 @@ import 'library.dart';
 import 'online_lyrics.dart';
 import 'player_service.dart';
 import 'playlists.dart';
+import 'share.dart';
 import 'storage.dart';
 import 'user_data.dart';
 
@@ -55,6 +56,15 @@ class SyncService extends ChangeNotifier {
   final PlaylistStore _playlists;
   final UserData _user;
   final PlayerService _player;
+
+  Library get library => _library;
+  PlaylistStore get playlists => _playlists;
+  UserData get user => _user;
+  PlayerService get player => _player;
+  Storage get storage => _storage;
+
+  /// Phone-to-phone sharing (your own phones, or a friend's).
+  late final ShareService share = ShareService(this);
 
   // ---- settings ----
   bool hostEnabled = false; // PC side
@@ -132,6 +142,7 @@ class SyncService extends ChangeNotifier {
     if (isHostPlatform && hostEnabled) await startHost();
     // Once songs arrive and get scanned, fill in synced playlist entries.
     _library.addListener(_resolve);
+    await share.init();
   }
 
   void _resolve() {
@@ -207,6 +218,12 @@ class SyncService extends ChangeNotifier {
 
   /// Merge [remote] into this device: newer playlist wins, deletions stick,
   /// newer likes list wins. Song keys become local ids where we have the file.
+  /// Playlists, likes and lyrics in a form another device understands.
+  Map<String, Object?> exportState() => _localState();
+
+  /// Merges another device's [exportState] into this one.
+  Future<void> mergeState(Map<String, Object?> remote) => _applyMerged(remote);
+
   Future<void> _applyMerged(Map<String, Object?> remote) async {
     // Keep a copy of likes and playlists from before the merge.
     await _storage.snapshot('before-sync');
@@ -289,6 +306,8 @@ class SyncService extends ChangeNotifier {
       AutoLyrics.instance.importTimed(mine);
     }
   }
+
+  List<RemoteSong> myLibrary() => _myLibrary();
 
   List<RemoteSong> _myLibrary() => [
         for (final s in _library.songs)
@@ -414,7 +433,7 @@ class SyncService extends ChangeNotifier {
       // Lets a phone find this PC by asking around the Wi-Fi. Says nothing
       // private: just that Starloom is here and whether sync is on.
       if (req.uri.path == '/ping') {
-        await _json(res, {'app': 'starloom', 'name': Platform.localHostname, 'host': isHostPlatform && hostEnabled});
+        await _json(res, {'app': 'starloom', 'name': Platform.localHostname, 'host': isHostPlatform && hostEnabled, ...share.pingInfo()});
         return;
       }
       final given = req.headers.value('x-starloom-code') ?? req.uri.queryParameters['code'];
@@ -422,6 +441,11 @@ class SyncService extends ChangeNotifier {
       if (_lockedOut(from)) {
         res.statusCode = HttpStatus.tooManyRequests;
         await res.close();
+        return;
+      }
+      // Phone-to-phone sharing checks its own code.
+      if (req.uri.path.startsWith('/share/')) {
+        await share.handle(req, from);
         return;
       }
       final authed = given != null &&
@@ -480,6 +504,9 @@ class SyncService extends ChangeNotifier {
     if ((_blockedUntil[from] ?? 0) > now) return true;
     return _allBlockedUntil > now && from != peerAddress;
   }
+
+  bool lockedOut(String from) => _lockedOut(from);
+  void noteBadCode(String from) => _badCode(from);
 
   void _badCode(String from) {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -551,7 +578,10 @@ class SyncService extends ChangeNotifier {
   /// A song arriving from the phone. Written to a hidden ".part" file and
   /// only renamed once every byte is here, so a dropped Wi-Fi never leaves
   /// a broken half-song in the library.
-  Future<void> _receiveFile(HttpRequest req, HttpResponse res) async {
+  Future<void> _receiveFile(HttpRequest req, HttpResponse res) => receiveFile(req, res);
+
+  /// Saves an incoming song into [into] (default: [inboxDir]).
+  Future<void> receiveFile(HttpRequest req, HttpResponse res, {Directory? into}) async {
     final name = p.basename(req.uri.queryParameters['name'] ?? 'song.mp3');
     if (name.isEmpty || name.startsWith('.')) {
       await req.drain<void>();
@@ -560,7 +590,8 @@ class SyncService extends ChangeNotifier {
       return;
     }
     final expected = req.contentLength;
-    final dir = await inboxDir();
+    final dir = into ?? await inboxDir();
+    if (!await dir.exists()) await dir.create(recursive: true);
     final same = File(p.join(dir.path, name));
     if (expected >= 0 && await same.exists() && await same.length() == expected) {
       // Already here from an earlier send.
@@ -607,6 +638,8 @@ class SyncService extends ChangeNotifier {
   }
 
   /// [name] in [dir], or "name (2).mp3" etc. if that's taken.
+  static Future<File> freeName(Directory dir, String name) => _freeName(dir, name);
+
   static Future<File> _freeName(Directory dir, String name) async {
     var f = File(p.join(dir.path, name));
     final base = p.basenameWithoutExtension(name), ext = p.extension(name);
@@ -689,6 +722,8 @@ class SyncService extends ChangeNotifier {
 
   /// Why the PC can't be used right now, for the status line.
   String? pcProblem;
+
+  static Future<bool> portOpen(String ip) => _portOpen(ip);
 
   static Future<bool> _portOpen(String ip) async {
     try {

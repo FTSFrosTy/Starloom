@@ -1,0 +1,170 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:starloom/services/library.dart';
+import 'package:starloom/services/player_service.dart';
+import 'package:starloom/services/playlists.dart';
+import 'package:starloom/services/share.dart';
+import 'package:starloom/services/sync.dart';
+import 'package:starloom/services/user_data.dart';
+
+import 'helpers/fakes.dart';
+
+/// FakeStorage that also takes (and drops) the before-sync backup.
+class _Storage extends FakeStorage {
+  _Storage([super.files]);
+
+  @override
+  Future<void> snapshot(String reason) async {}
+}
+
+void main() {
+  group('who may do what', () {
+    test('a live share code gives its scope, a linked token means my own phone', () {
+      final tokens = ['a' * 40];
+      expect(ShareAccess.scopeFor(given: '123456', sessionCode: '123456', sessionScope: ShareScope.friend, tokens: tokens), ShareScope.friend);
+      expect(ShareAccess.scopeFor(given: '123456', sessionCode: '123456', sessionScope: ShareScope.mine, tokens: tokens), ShareScope.mine);
+      expect(ShareAccess.scopeFor(given: 'a' * 40, sessionCode: null, sessionScope: null, tokens: tokens), ShareScope.mine);
+      // Wrong, empty, or sharing stopped: nothing.
+      expect(ShareAccess.scopeFor(given: '654321', sessionCode: '123456', sessionScope: ShareScope.friend, tokens: tokens), isNull);
+      expect(ShareAccess.scopeFor(given: '', sessionCode: '', sessionScope: ShareScope.friend, tokens: tokens), isNull);
+      expect(ShareAccess.scopeFor(given: null, sessionCode: '123456', sessionScope: ShareScope.friend, tokens: tokens), isNull);
+      expect(ShareAccess.scopeFor(given: '123456', sessionCode: null, sessionScope: null, tokens: tokens), isNull);
+    });
+
+    test('a friend can only look, play and copy', () {
+      for (final (m, path) in [('GET', '/share/hello'), ('GET', '/share/library'), ('GET', '/share/playlists'), ('GET', '/share/file'), ('HEAD', '/share/file')]) {
+        expect(ShareAccess.allowed(ShareScope.friend, m, path), isTrue, reason: '$m $path');
+        expect(ShareAccess.allowed(ShareScope.mine, m, path), isTrue, reason: '$m $path');
+      }
+      for (final (m, path) in [('GET', '/share/state'), ('POST', '/share/state'), ('PUT', '/share/file'), ('POST', '/share/link'), ('POST', '/share/unlink')]) {
+        expect(ShareAccess.allowed(ShareScope.friend, m, path), isFalse, reason: '$m $path');
+        expect(ShareAccess.allowed(ShareScope.mine, m, path), isTrue, reason: '$m $path');
+      }
+      expect(ShareAccess.allowed(ShareScope.mine, 'DELETE', '/share/file'), isFalse);
+      expect(ShareAccess.allowed(ShareScope.mine, 'GET', '/share/../state'), isFalse);
+    });
+  });
+
+  test('a friend\'s playlist keeps its order and marks songs to copy', () {
+    final plan = planPlaylistImport(['a|1', 'b|2', 'a|1', 'c|3'], {'b|2': 'm::b'});
+    expect(plan.songIds, ['key:a|1', 'm::b', 'key:c|3']);
+    expect(plan.missing, ['a|1', 'c|3']);
+  });
+
+  test('phone names make safe folder names', () {
+    expect(safeFolderName('Jacob\'s iPhone'), 'Jacob\'s iPhone');
+    expect(safeFolderName('../../etc'), 'Friend');
+    expect(safeFolderName('a/b:c'), 'a b c');
+    expect(safeFolderName('   '), 'Friend');
+    expect(safeFolderName('x' * 80).length, 40);
+  });
+
+  test('linked phones load back and bad entries are dropped', () {
+    final l = LinkedPhone.fromJson(LinkedPhone(id: 'p', name: 'Phone 2', token: 't' * 40, address: '10.0.0.2', lastSyncMs: 5).toJson())!;
+    expect((l.id, l.name, l.token, l.address, l.lastSyncMs), ('p', 'Phone 2', 't' * 40, '10.0.0.2', 5));
+    expect(LinkedPhone.fromJson({'id': 'p', 'token': 'short'}), isNull);
+    expect(LinkedPhone.fromJson('nope'), isNull);
+  });
+
+  group('two phones on one Wi-Fi (loopback)', () {
+    late Directory tmp;
+    late SyncService host, guest;
+
+    Future<SyncService> device(_Storage storage) async {
+      final library = Library(storage);
+      final playlists = PlaylistStore(storage);
+      final user = UserData(storage);
+      await library.init();
+      await playlists.init();
+      await user.init();
+      return SyncService(storage, library, playlists, user, PlayerService(library));
+    }
+
+    setUpAll(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      HttpOverrides.global = null; // real sockets on 127.0.0.1
+      tmp = Directory.systemTemp.createTempSync('starloom_share');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (call) async => tmp.path,
+      );
+    });
+
+    setUp(() async {
+      final file = File('${tmp.path}/music/Lucid.mp3')..createSync(recursive: true);
+      file.writeAsBytesSync(List.generate(300000, (i) => i % 251));
+      host = await device(_Storage({
+        'sources.json': [
+          {'id': 'm', 'kind': 'picked', 'label': 'Music', 'path': '${tmp.path}/music'},
+        ],
+        'library.json': [song('m::Lucid.mp3', title: 'Lucid Dreams', artist: 'Juice WRLD', path: file.path, size: 300000).toJson()],
+        'playlists.json': {
+          'playlists': [
+            {'id': 'p1', 'name': 'Trip 3', 'songIds': ['m::Lucid.mp3'], 'createdMs': 1, 'modifiedMs': 1},
+          ],
+          'dedupedV1': true,
+        },
+      }));
+      guest = await device(_Storage());
+      await host.share.init();
+      await guest.share.init();
+    });
+
+    tearDown(() async {
+      await host.share.stopSharing();
+      await host.releaseServer('link');
+      await guest.releaseServer('link');
+    });
+
+    test('a friend can browse, stream and copy, but not change anything', () async {
+      await host.share.startSharing(ShareScope.friend);
+      final code = host.share.sessionCode!;
+      final songs = await guest.share.library('127.0.0.1', code);
+      expect(songs.map((s) => s.fileName), ['Lucid.mp3']);
+      final lists = await guest.share.sharedPlaylists('127.0.0.1', code);
+      expect(lists.single.name, 'Trip 3');
+      expect(lists.single.keys, [songs.single.key]);
+      expect(host.share.visitors, isEmpty); // only hello names a visitor
+
+      final into = Directory('${tmp.path}/copied')..createSync();
+      expect(await guest.share.copyFrom('127.0.0.1', code, songs, into), isNull);
+      expect(guest.share.status, 'Copied 1 of 1 songs from the other phone');
+      expect(File('${into.path}/Lucid.mp3').readAsBytesSync(), File('${tmp.path}/music/Lucid.mp3').readAsBytesSync());
+
+      final wrong = code == '000000' ? '111111' : '000000';
+      await expectLater(guest.share.library('127.0.0.1', wrong), throwsA(isA<SyncError>().having((e) => e.kind, 'kind', 'wrong-code')));
+      // A friend's code can't link (which would let it merge playlists).
+      await expectLater(
+        guest.share.link(FoundPhone(address: '127.0.0.1', name: 'x', id: host.share.deviceId, scope: ShareScope.mine, code: code)),
+        throwsA(isA<SyncError>()),
+      );
+      expect(host.share.linked, isEmpty);
+
+      await host.share.stopSharing();
+      await expectLater(guest.share.library('127.0.0.1', code), throwsA(isA<SyncError>()));
+    });
+
+    test('my own phones link once, then merge playlists both ways', () async {
+      await host.share.startSharing(ShareScope.mine);
+      final code = host.share.sessionCode!;
+      final l = await guest.share.link(FoundPhone(address: '127.0.0.1', name: 'Phone 1', id: host.share.deviceId, scope: ShareScope.mine, code: code));
+      expect(host.share.linked.single.token, l.token);
+      expect(l.token.length, 40);
+      await host.share.stopSharing(); // the link outlives the code
+      await host.holdServer('link');
+
+      await guest.playlists.create('From phone 2');
+      expect(await guest.share.syncWith(l), isNull);
+      expect(guest.playlists.playlists.map((p) => p.name), containsAll(['Trip 3', 'From phone 2']));
+      expect(host.playlists.playlists.map((p) => p.name), containsAll(['Trip 3', 'From phone 2']));
+      // The guest doesn't have the song yet: it waits as a placeholder.
+      expect(guest.playlists.playlists.firstWhere((p) => p.name == 'Trip 3').songIds.single, startsWith('key:'));
+
+      await guest.share.unlink(l);
+      expect(guest.share.linked, isEmpty);
+      expect(host.share.linked, isEmpty);
+    });
+  });
+}

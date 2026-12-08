@@ -10,6 +10,7 @@ import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
 import 'home_shell.dart';
+import 'share_screen.dart';
 
 /// PC: turn on syncing and show the address + pairing code.
 /// Phone: pair with the PC, then sync, copy songs, or stream the PC library.
@@ -82,6 +83,26 @@ class _SyncScreenState extends State<SyncScreen> {
         children: [
           const ScreenHeader(title: 'Sync'),
           if (sync.isHostPlatform) _host(sync) else _phone(sync),
+          _card([
+            Row(children: [
+              Icon(Icons.phonelink_rounded, color: Clay.candle),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Phone to phone', style: Clay.title(22))),
+            ]),
+            const SizedBox(height: 6),
+            Text(
+              'Sync your own phones with each other, or let a friend on the same Wi-Fi play and copy your songs and playlists.',
+              style: Clay.book(14.5),
+            ),
+            const SizedBox(height: 10),
+            ClayButton(
+              label: 'Open phone to phone',
+              icon: Icons.phonelink_rounded,
+              color: Clay.pumpkin,
+              seed: 1310,
+              onTap: () => Nav.push(const ShareScreen()),
+            ),
+          ], 1309),
         ],
       ),
     );
