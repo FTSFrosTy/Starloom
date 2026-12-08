@@ -12,6 +12,8 @@ import '../services/youtube_search.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
+import '../widgets/trippy.dart';
+import '../widgets/visualizer.dart';
 import '../widgets/youtube_panel.dart';
 import '../widgets/youtube_picker.dart';
 import 'home_shell.dart';
@@ -207,7 +209,13 @@ class SettingsScreen extends StatelessWidget {
                               clipBehavior: Clip.antiAlias,
                               child: t.plate != null
                                   ? Image.asset(t.plate!, fit: BoxFit.cover, cacheWidth: 300)
-                                  : Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44)),
+                                  : t.id == kMoonlit.id
+                                      ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
+                                      // Painted-set themes show off their visualizer.
+                                      : Padding(
+                                          padding: const EdgeInsets.fromLTRB(6, 40, 6, 8),
+                                          child: CustomPaint(size: Size.infinite, painter: VisPainter(VisSim.preview(), t)),
+                                        ),
                             ),
                             const SizedBox(height: 6),
                             Row(children: [
@@ -222,8 +230,33 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 6),
-                  child: Text('Moonlit is the original. The others are real 3D clay sets, built and lit in Blender.', style: Clay.book(14)),
+                  child: Text(
+                      'Moonlit is the original. Gothic Town, Ghost Town, Snow Village and Harvest are real 3D clay sets, built and lit in Blender. '
+                      'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles.',
+                      style: Clay.book(14)),
                 ),
+                const SizedBox(height: 8),
+                Text('Visualizer', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text('Tap the visualizer on the player for full screen. Trippy ones are mirrored, colourful light shows.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (id, label) in [
+                    (VisChoice.theme, 'Match theme'),
+                    for (final v in VisStyle.values) (v.name, v.label),
+                  ])
+                    ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
+                ]),
+                const SizedBox(height: 8),
+                Text('Trippy', style: TextStyle(color: Clay.ash, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (id, label) in [
+                    (VisChoice.random, 'Random'),
+                    for (final t in Trippy.values) (t.name, t.label),
+                  ])
+                    ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
+                ]),
                 ListenableBuilder(
                   listenable: scope.covers,
                   builder: (context, _) => SwitchListTile(

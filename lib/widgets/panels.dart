@@ -1248,7 +1248,7 @@ class _NowPlayingTab extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 8),
-            ThemeVisualizer(player: player.player, height: 110),
+            ThemeVisualizer(player: player.player, height: 110, expandable: true),
             if (artist != null) ...[
               const SizedBox(height: 12),
               _AboutArtist(artist: artist),

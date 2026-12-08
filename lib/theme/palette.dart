@@ -16,25 +16,30 @@ enum BackdropKind {
 /// How the theme's music visualizer is built (see ThemeVisualizer).
 enum VisStyle {
   /// Wax candles on a shelf, flames leap with each band.
-  candles,
+  candles('Candles'),
 
   /// Oil lanterns swinging on a sagging rope.
-  lanterns,
+  lanterns('Lanterns'),
 
   /// Glowing icicles under a snowy eave.
-  icicles,
+  icicles('Icicles'),
 
   /// Singing jack-o'-lanterns that hop.
-  pumpkins,
+  pumpkins('Pumpkins'),
 
   /// A brass music-box comb plucked by a pinned drum.
-  musicBox,
+  musicBox('Music box'),
 
   /// Glowing clay jellyfish that pulse and trail tentacles.
-  jellyfish,
+  jellyfish('Jellyfish'),
 
   /// Glow-mushrooms that grow and puff spores.
-  mushrooms,
+  mushrooms('Mushrooms');
+
+  const VisStyle(this.label);
+  final String label;
+
+  static VisStyle? byName(String? name) => VisStyle.values.where((v) => v.name == name).firstOrNull;
 }
 
 /// What the music-reactive motes over the app look like (see UiFx).

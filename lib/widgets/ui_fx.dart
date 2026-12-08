@@ -61,8 +61,9 @@ class MoteMotion {
       };
 }
 
-class _Mote {
-  _Mote(this.x, this.y, this.vx, this.vy, this.size, this.seed, this.z);
+/// One drifting particle.
+class Mote {
+  Mote(this.x, this.y, this.vx, this.vy, this.size, this.seed, this.z);
   double x, y, vx, vy, size;
   double spin = 0;
   final int seed;
@@ -92,7 +93,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_tick);
   final _repaint = ValueNotifier<int>(0);
   final _rnd = math.Random();
-  final List<_Mote> _motes = [];
+  final List<Mote> _motes = [];
   final List<_Burst> _bursts = [];
   final List<_Crumb> _trail = [];
   Duration _last = Duration.zero;
@@ -185,7 +186,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     }
   }
 
-  _Mote _spawn(Size size, {bool anywhere = false}) {
+  Mote _spawn(Size size, {bool anywhere = false}) {
     final motion = MoteMotion.of(Clay.current.motes);
     final falls = motion.falls;
     final sideways = motion.sideways;
@@ -202,7 +203,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     final vx = sideways ? drift : (_rnd.nextDouble() - 0.5) * 10 * big;
     final vy = falls ? drift : (sideways ? (_rnd.nextDouble() - 0.5) * 5 : -drift);
     final sz = (motion.sizeMin + _rnd.nextDouble() * motion.sizeRange) * big * (0.55 + z * 0.9);
-    return _Mote(x, y, vx, vy, sz, _rnd.nextInt(1 << 20), z);
+    return Mote(x, y, vx, vy, sz, _rnd.nextInt(1 << 20), z);
   }
 
   void _tick(Duration now) {
@@ -293,7 +294,6 @@ class _FxPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final theme = Clay.current.id;
     final style = Clay.current.motes;
     // The song's own bass (not your volume), like the particles' speed.
     final bass = Beat.instance.drive.clamp(0.0, 1.0);
@@ -325,92 +325,7 @@ class _FxPainter extends CustomPainter {
     }
 
     // Motes.
-    if (s._show > 0.01) {
-      final glowPaint = Paint()..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
-      final body = Paint();
-      final streak = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
-      // Motion streak: where the mote was over the last ~40 ms.
-      void trail(_Mote m, Color c, double a, double width) {
-        final len = math.sqrt(m.dx * m.dx + m.dy * m.dy) * 0.04;
-        if (len < width * 1.5) return;
-        final at = Offset(m.x, m.y);
-        final from = at - Offset(m.dx, m.dy) * 0.04;
-        streak
-          ..strokeWidth = width
-          ..shader = ui.Gradient.linear(from, at, [c.withValues(alpha: 0), c.withValues(alpha: a)]);
-        canvas.drawLine(from, at, streak);
-      }
-
-      for (final m in s._motes) {
-        final tw = 0.6 + 0.4 * math.sin(m.seed * 0.37 + m.spin * 2.3);
-        // Far motes are dim, close ones bright; everything brightens on the bass.
-        final depth = (0.35 + 0.55 * m.z).clamp(0.0, 1.0);
-        final a = (s._show * tw * depth * (0.75 + 0.35 * bass + 0.04 * speed)).clamp(0.0, 1.0);
-        final at = Offset(m.x, m.y);
-        switch (style) {
-          case MoteStyle.snow:
-            body.color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.9);
-            trail(m, const Color(0xFFFFFFFF), a * 0.6, m.size * 1.6);
-            canvas.drawCircle(at, m.size * 1.2, body);
-          case MoteStyle.leaves:
-            canvas.save();
-            canvas.translate(m.x, m.y);
-            canvas.rotate(m.spin + m.seed);
-            body.color = (m.seed.isEven ? Clay.pumpkin : Clay.rose).withValues(alpha: a * 0.85);
-            canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: m.size * 2.2, height: m.size * (1.0 + 0.4 * math.sin(m.spin * 3))), body);
-            canvas.restore();
-          case MoteStyle.dust:
-            body.color = Clay.bone.withValues(alpha: a * 0.45);
-            trail(m, Clay.bone, a * 0.3, m.size * 1.4);
-            canvas.drawCircle(at, m.size, body);
-          case MoteStyle.notes:
-            // Paper music notes with a faint brass glow.
-            final c = m.seed % 3 == 0 ? Clay.bone : accent;
-            final halo = m.size * 4;
-            glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.22), c.withValues(alpha: 0)]);
-            canvas.drawCircle(at, halo, glowPaint);
-            trail(m, c, a * 0.4, m.size * 0.9);
-            drawClayNote(canvas, at, m.size * 1.1, m.spin * 0.7 + m.seed, c.withValues(alpha: a * 0.9));
-          case MoteStyle.bubbles:
-            // Thin glassy rings with a highlight; they wobble as they rise.
-            final c = Color.lerp(Clay.ghost, const Color(0xFFFFFFFF), 0.45)!;
-            final r = m.size * (1.5 + 0.12 * math.sin(m.spin * 4));
-            trail(m, c, a * 0.25, m.size * 0.8);
-            body
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 0.7 + 0.5 * m.z
-              ..color = c.withValues(alpha: a * 0.7);
-            canvas.drawCircle(at, r, body);
-            body
-              ..style = PaintingStyle.fill
-              ..color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.75);
-            canvas.drawCircle(at + Offset(-r * 0.38, -r * 0.38), r * 0.26, body);
-          case MoteStyle.spores:
-            // Glowing spores, green and violet, softer than embers.
-            final c = m.seed.isEven ? accent : Clay.pumpkin;
-            final hot = Color.lerp(c, const Color(0xFFFFFFFF), 0.55)!;
-            final halo = m.size * (3 + 1.5 * m.z);
-            glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.35), c.withValues(alpha: 0)]);
-            canvas.drawCircle(at, halo, glowPaint);
-            trail(m, hot, a * 0.6, m.size * 1.2);
-            body.color = hot.withValues(alpha: a * 0.9);
-            canvas.drawCircle(at, m.size * 0.7, body);
-          case MoteStyle.embers:
-            // Embers / fireflies: soft halo, a streak when they rush, a hot core.
-            final c = theme == 'moonlit' && m.seed % 3 == 0 ? Clay.ghost : accent;
-            final hot = Color.lerp(c, const Color(0xFFFFF6D8), 0.5)!;
-            final halo = m.size * (4 + 2 * m.z);
-            glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.4), c.withValues(alpha: 0)]);
-            canvas.drawCircle(at, halo, glowPaint);
-            trail(m, hot, a * 0.85, m.size * 1.5);
-            body.color = hot.withValues(alpha: a);
-            canvas.drawCircle(at, m.size * 0.85, body);
-        }
-      }
-    }
+    paintMotes(canvas, style, s._motes, show: s._show, bass: bass, speed: speed);
 
     // Song-change clay splat: squashed ring + crumbs, stepped at 24 fps.
     for (final b in s._bursts) {
@@ -524,4 +439,97 @@ class _GlowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlowPainter old) => false;
+}
+
+/// Draws [motes] in [style]: [show] fades them in and out, [bass] (0..1)
+/// brightens them, [speed] is how hard they're rushing. Apart from UiFx so
+/// it can be previewed and tested.
+void paintMotes(Canvas canvas, MoteStyle style, Iterable<Mote> motes, {required double show, required double bass, double speed = 1}) {
+  if (show <= 0.01) return;
+  final theme = Clay.current.id;
+  final accent = Clay.candle;
+  final glowPaint = Paint()..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
+  final body = Paint();
+  final streak = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
+  // Motion streak: where the mote was over the last ~40 ms.
+  void trail(Mote m, Color c, double a, double width) {
+    final len = math.sqrt(m.dx * m.dx + m.dy * m.dy) * 0.04;
+    if (len < width * 1.5) return;
+    final at = Offset(m.x, m.y);
+    final from = at - Offset(m.dx, m.dy) * 0.04;
+    streak
+      ..strokeWidth = width
+      ..shader = ui.Gradient.linear(from, at, [c.withValues(alpha: 0), c.withValues(alpha: a)]);
+    canvas.drawLine(from, at, streak);
+  }
+
+  for (final m in motes) {
+    final tw = 0.6 + 0.4 * math.sin(m.seed * 0.37 + m.spin * 2.3);
+    // Far motes are dim, close ones bright; everything brightens on the bass.
+    final depth = (0.35 + 0.55 * m.z).clamp(0.0, 1.0);
+    final a = (show * tw * depth * (0.75 + 0.35 * bass + 0.04 * speed)).clamp(0.0, 1.0);
+    final at = Offset(m.x, m.y);
+    switch (style) {
+      case MoteStyle.snow:
+        body.color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.9);
+        trail(m, const Color(0xFFFFFFFF), a * 0.6, m.size * 1.6);
+        canvas.drawCircle(at, m.size * 1.2, body);
+      case MoteStyle.leaves:
+        canvas.save();
+        canvas.translate(m.x, m.y);
+        canvas.rotate(m.spin + m.seed);
+        body.color = (m.seed.isEven ? Clay.pumpkin : Clay.rose).withValues(alpha: a * 0.85);
+        canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: m.size * 2.2, height: m.size * (1.0 + 0.4 * math.sin(m.spin * 3))), body);
+        canvas.restore();
+      case MoteStyle.dust:
+        body.color = Clay.bone.withValues(alpha: a * 0.45);
+        trail(m, Clay.bone, a * 0.3, m.size * 1.4);
+        canvas.drawCircle(at, m.size, body);
+      case MoteStyle.notes:
+        // Paper music notes with a faint brass glow.
+        final c = m.seed % 3 == 0 ? Clay.bone : accent;
+        final halo = m.size * 4;
+        glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.22), c.withValues(alpha: 0)]);
+        canvas.drawCircle(at, halo, glowPaint);
+        trail(m, c, a * 0.4, m.size * 0.9);
+        drawClayNote(canvas, at, m.size * 1.1, m.spin * 0.7 + m.seed, c.withValues(alpha: a * 0.9));
+      case MoteStyle.bubbles:
+        // Thin glassy rings with a highlight; they wobble as they rise.
+        final c = Color.lerp(Clay.ghost, const Color(0xFFFFFFFF), 0.45)!;
+        final r = m.size * (1.5 + 0.12 * math.sin(m.spin * 4));
+        trail(m, c, a * 0.25, m.size * 0.8);
+        body
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.7 + 0.5 * m.z
+          ..color = c.withValues(alpha: a * 0.7);
+        canvas.drawCircle(at, r, body);
+        body
+          ..style = PaintingStyle.fill
+          ..color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.75);
+        canvas.drawCircle(at + Offset(-r * 0.38, -r * 0.38), r * 0.26, body);
+      case MoteStyle.spores:
+        // Glowing spores, green and violet, softer than embers.
+        final c = m.seed.isEven ? accent : Clay.pumpkin;
+        final hot = Color.lerp(c, const Color(0xFFFFFFFF), 0.55)!;
+        final halo = m.size * (3 + 1.5 * m.z);
+        glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.35), c.withValues(alpha: 0)]);
+        canvas.drawCircle(at, halo, glowPaint);
+        trail(m, hot, a * 0.6, m.size * 1.2);
+        body.color = hot.withValues(alpha: a * 0.9);
+        canvas.drawCircle(at, m.size * 0.7, body);
+      case MoteStyle.embers:
+        // Embers / fireflies: soft halo, a streak when they rush, a hot core.
+        final c = theme == 'moonlit' && m.seed % 3 == 0 ? Clay.ghost : accent;
+        final hot = Color.lerp(c, const Color(0xFFFFF6D8), 0.5)!;
+        final halo = m.size * (4 + 2 * m.z);
+        glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.4), c.withValues(alpha: 0)]);
+        canvas.drawCircle(at, halo, glowPaint);
+        trail(m, hot, a * 0.85, m.size * 1.5);
+        body.color = hot.withValues(alpha: a);
+        canvas.drawCircle(at, m.size * 0.85, body);
+    }
+  }
 }

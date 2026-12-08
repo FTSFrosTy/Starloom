@@ -8,6 +8,7 @@ import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
 import '../theme/palette.dart';
 import 'clay.dart';
+import 'trippy.dart';
 
 /// Music visualizer that matches the theme, built like little clay props:
 /// candles (Moonlit, Gothic Town), swinging oil lanterns (Ghost Town),
@@ -18,14 +19,83 @@ import 'clay.dart';
 /// Motion is smooth (springs, fast rise / slow fall) while outlines still
 /// "boil" on the 12 fps stop-motion beat, so it moves cleanly but looks
 /// hand-made. Only runs while it's on screen.
-class ThemeVisualizer extends StatefulWidget {
-  const ThemeVisualizer({super.key, required this.player, this.height = 120});
+class ThemeVisualizer extends StatelessWidget {
+  const ThemeVisualizer({super.key, required this.player, this.height = 120, this.expandable = false});
 
   final Player player;
   final double height;
 
+  /// Tap (or the corner button) opens the full-screen visualizer.
+  final bool expandable;
+
+  void _open(BuildContext context) => openTrippy(
+        context,
+        player,
+        start: Trippy.byName(VisChoice.fullscreen.value),
+        onChoice: (t) {
+          VisChoice.fullscreen.value = t?.name ?? VisChoice.random;
+          VisChoice.onChange?.call();
+        },
+      );
+
   @override
-  State<ThemeVisualizer> createState() => _ThemeVisualizerState();
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<String>(
+      valueListenable: VisChoice.strip,
+      builder: (context, choice, _) {
+        final trippy = Trippy.byName(choice);
+        Widget vis = trippy != null || choice == VisChoice.random
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: TrippyView(key: const ValueKey('trippy'), player: player, preset: trippy, maxPixels: 480),
+              )
+            : _ClayVisualizer(player: player, style: VisStyle.byName(choice));
+        vis = SizedBox(height: height, width: double.infinity, child: vis);
+        if (!expandable) return vis;
+        return Stack(children: [
+          GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _open(context), child: vis),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: IconButton(
+              tooltip: 'Full-screen visualizer',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _open(context),
+              icon: Icon(Icons.open_in_full_rounded, size: 18, color: Clay.bone.withValues(alpha: 0.6)),
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+/// Which visualizer shows where. Kept in the app's settings (AppPrefs).
+class VisChoice {
+  static const theme = 'theme';
+  static const random = 'random';
+
+  /// The small visualizer: [theme] (the theme's own), a [VisStyle] name,
+  /// a [Trippy] name or [random].
+  static final strip = ValueNotifier<String>(theme);
+
+  /// The full-screen visualizer: a [Trippy] name or [random].
+  static final fullscreen = ValueNotifier<String>(random);
+
+  /// Called after either changes, to save it.
+  static VoidCallback? onChange;
+}
+
+class _ClayVisualizer extends StatefulWidget {
+  const _ClayVisualizer({required this.player, this.style});
+
+  final Player player;
+
+  /// Null = the theme's own.
+  final VisStyle? style;
+
+  @override
+  State<_ClayVisualizer> createState() => _ThemeVisualizerState();
 }
 
 class VisSpark {
@@ -53,6 +123,21 @@ class VisSim {
   double spin = 0;
 
   static const maxSparks = 70;
+
+  /// A still frame mid-song, for theme previews.
+  factory VisSim.preview() {
+    final sim = VisSim(random: math.Random(5));
+    const shape = [0.85, 0.7, 0.55, 0.65, 0.45, 0.5, 0.35, 0.4, 0.25];
+    for (var i = 0; i < n; i++) {
+      sim.level[i] = shape[i];
+      sim.target[i] = shape[i];
+      sim.peak[i] = math.min(1.0, shape[i] + 0.1);
+    }
+    sim.bass = sim.bassTarget = 0.6;
+    sim.time = 1.7;
+    sim.spin = 2.0;
+    return sim;
+  }
 
   /// Bins the spectrum into [n] props (louder bands rise faster).
   void feed(List<double> d) {
@@ -107,7 +192,7 @@ class VisSim {
   bool get settled => (bass - bassTarget).abs() < 0.001;
 }
 
-class _ThemeVisualizerState extends State<ThemeVisualizer> with SingleTickerProviderStateMixin {
+class _ThemeVisualizerState extends State<_ClayVisualizer> with SingleTickerProviderStateMixin {
   final sim = VisSim();
   final repaint = ValueNotifier<int>(0);
   StreamSubscription<FftFrame>? _sub;
@@ -167,20 +252,19 @@ class _ThemeVisualizerState extends State<ThemeVisualizer> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: widget.height,
-      width: double.infinity,
-      child: RepaintBoundary(child: CustomPaint(painter: VisPainter(sim, Clay.current, repaint: repaint))),
-    );
+    return RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: VisPainter(sim, Clay.current, style: widget.style, repaint: repaint)));
   }
 }
 
 /// Draws a [VisSim] in the style of [theme].
 class VisPainter extends CustomPainter {
-  VisPainter(this.s, this.theme, {super.repaint});
+  VisPainter(this.s, this.theme, {this.style, super.repaint});
 
   final VisSim s;
   final StarTheme theme;
+
+  /// Overrides the theme's own visualizer.
+  final VisStyle? style;
 
   static const _deep = Color(0xFFD9441A);
   static const _orange = Color(0xFFFF8A1F);
@@ -191,7 +275,7 @@ class VisPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    switch (theme.vis) {
+    switch (style ?? theme.vis) {
       case VisStyle.candles:
         _candles(canvas, size);
       case VisStyle.lanterns:
@@ -509,9 +593,13 @@ class VisPainter extends CustomPainter {
         final front = math.cos(a);
         if (front < 0.05) continue;
         final y = drumMid + math.sin(a) * drumR * 0.82;
-        final r = (1.1 + 1.3 * front) * k;
-        pin.color = Color.lerp(const Color(0xFF5A3E18), const Color(0xFFFFF0C0), front * 0.9)!;
-        canvas.drawCircle(Offset(x + clayNoise(i, k, 3) * slot * 0.12, y), r, pin);
+        final r = (0.7 + 0.9 * front) * k;
+        final at = Offset(x + clayNoise(i, k, 3) * slot * 0.12, y);
+        // A steel pin: dark shadow below, lit cap on top.
+        pin.color = const Color(0xFF2A1A08).withValues(alpha: 0.5 * front);
+        canvas.drawCircle(at.translate(0, r * 0.6), r, pin);
+        pin.color = Color.lerp(const Color(0xFF6A5A40), const Color(0xFFE8E4D8), front)!;
+        canvas.drawCircle(at, r, pin);
       }
     }
 
@@ -818,7 +906,7 @@ class VisPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(VisPainter old) => old.theme.id != theme.id || old.s != s;
+  bool shouldRepaint(VisPainter old) => old.theme.id != theme.id || old.s != s || old.style != style;
 }
 
 /// A little paper eighth note (head, stem, flag).

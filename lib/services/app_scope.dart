@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/panels.dart';
+import '../widgets/visualizer.dart' show VisChoice;
 import 'eq.dart';
 import 'library.dart';
 import 'player_service.dart';
@@ -32,6 +33,11 @@ class AppPrefs extends ChangeNotifier {
   bool shuffle = false;
   String loop = 'off';
 
+  /// Which visualizer the strip shows and which the full screen starts on
+  /// (see VisChoice).
+  String visualizer = VisChoice.theme;
+  String fullVisualizer = VisChoice.random;
+
   /// PC side panels (Your Library collapsed, right panel open + tab).
   Map<String, Object?> panels = const {};
 
@@ -49,7 +55,16 @@ class AppPrefs extends ChangeNotifier {
       shuffle = (raw['shuffle'] as bool?) ?? false;
       loop = (raw['loop'] as String?) ?? 'off';
       panels = ((raw['panels'] as Map?) ?? const {}).cast<String, Object?>();
+      visualizer = (raw['visualizer'] as String?) ?? visualizer;
+      fullVisualizer = (raw['fullVisualizer'] as String?) ?? fullVisualizer;
     }
+    VisChoice.strip.value = visualizer;
+    VisChoice.fullscreen.value = fullVisualizer;
+    VisChoice.onChange = () {
+      visualizer = VisChoice.strip.value;
+      fullVisualizer = VisChoice.fullscreen.value;
+      _storage.write('prefs.json', _json());
+    };
     StopMotion.instance.enabled = !reduceMotion;
     StopMotion.instance.keepWhenUnfocused = animateUnfocused;
     Clay.current = theme;
@@ -65,6 +80,8 @@ class AppPrefs extends ChangeNotifier {
         'shuffle': shuffle,
         'loop': loop,
         'panels': panels,
+        'visualizer': visualizer,
+        'fullVisualizer': fullVisualizer,
       };
 
   /// Restores the PC panels and keeps them saved as they change.
@@ -118,6 +135,13 @@ class AppPrefs extends ChangeNotifier {
   Future<void> setTheme(String id) {
     themeId = id;
     Clay.current = theme;
+    return _save();
+  }
+
+  /// The small visualizer: 'theme', a clay style or a trippy one.
+  Future<void> setVisualizer(String v) {
+    visualizer = v;
+    VisChoice.strip.value = v;
     return _save();
   }
 
