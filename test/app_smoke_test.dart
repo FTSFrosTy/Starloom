@@ -127,12 +127,15 @@ void main() {
   for (final (name, size) in [
     ('phone', const Size(390, 844)),
     ('small phone', const Size(320, 568)),
+    ('small phone with big text', const Size(320, 568)),
     ('PC', const Size(1400, 900)),
     ('small PC window', const Size(900, 600)),
   ]) {
     testWidgets('every tab draws on a $name', skip: noFonts, (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      if (name.contains('big text')) tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final app = await tester.runAsync(scope);
       await tester.pumpWidget(app!);
@@ -151,6 +154,8 @@ void main() {
     testWidgets('a playlist and the player draw on a $name', skip: noFonts, (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      if (name.contains('big text')) tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final app = await tester.runAsync(scope);
       // Something playing, without mpv: the queue as the player keeps it.
@@ -228,10 +233,17 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
   });
 
-  for (final (name, size) in [('phone', const Size(390, 844)), ('small phone', const Size(320, 568)), ('PC', const Size(1400, 900))]) {
+  for (final (name, size) in [
+    ('phone', const Size(390, 844)),
+    ('small phone', const Size(320, 568)),
+    ('small phone with big text', const Size(320, 568)),
+    ('PC', const Size(1400, 900)),
+  ]) {
     testWidgets('other screens and sheets draw on a $name', skip: noFonts, (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      if (name.contains('big text')) tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final app = await tester.runAsync(scope);
       final player = app!.player;
