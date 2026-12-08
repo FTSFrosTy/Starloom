@@ -233,9 +233,16 @@ class _NavBar extends StatelessWidget {
                       children: [
                         Icon(tabs[i].$1, color: i == tab ? Clay.candle : Clay.ash, size: 24),
                         const SizedBox(height: 2),
-                        Text(
-                          tabs[i].$2,
-                          style: TextStyle(fontSize: 11, color: i == tab ? Clay.candle : Clay.ash, fontWeight: FontWeight.w600),
+                        // One line, never split mid-word ("Playlis ts").
+                        MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: 1.3,
+                          child: Text(
+                            tabs[i].$2,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.fade,
+                            style: TextStyle(fontSize: 11, color: i == tab ? Clay.candle : Clay.ash, fontWeight: FontWeight.w600),
+                          ),
                         ),
                       ],
                     ),
@@ -268,6 +275,8 @@ class MiniPlayer extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
           child: Squish(
             onTap: () => openNowPlaying(context),
+            // It holds its own buttons (cast, like, play).
+            mergeSemantics: false,
             child: ClayBox(
               color: Clay.plum,
               seed: 202,
@@ -520,6 +529,10 @@ class _ScrubberState extends State<Scrubber> {
           value: frac.clamp(0.0, 1.0),
           thickness: widget.compact ? 20 : 32,
           seed: 17,
+          label: 'Song position',
+          valueText: (v) => '${formatDuration(Duration(milliseconds: (v * totalMs).round()))} of ${formatDuration(total)}',
+          // VoiceOver: each swipe moves 10 seconds.
+          step: totalMs > 0 ? (10000 / totalMs).clamp(0.0, 1.0) : 0.05,
           onChanged: (v) => setState(() => _drag = v),
           onChangeEnd: (v) {
             setState(() => _drag = null);
@@ -575,6 +588,7 @@ class VolumeSlider extends StatelessWidget {
           thickness: 22,
           color: Clay.ghost,
           seed: 71,
+          label: 'Volume',
           onChanged: (x) => player.setVolume(x * 100),
           onChangeEnd: (x) {
             if (player.output == null) prefs.rememberVolume(x * 100);
@@ -628,7 +642,9 @@ class ScreenHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ClayTitle(title),
+                // Big headings stay big without eating the screen at the
+                // iPhone's largest text sizes.
+                MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: ClayTitle(title)),
                 if (subtitle != null) Text(subtitle!, style: Clay.book(15)),
               ],
             ),

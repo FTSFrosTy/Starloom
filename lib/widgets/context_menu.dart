@@ -85,6 +85,9 @@ class RightClick extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
+      // Right-click only: without this, VoiceOver found an extra, empty
+      // "button" around every row that did nothing when tapped.
+      excludeFromSemantics: true,
       onSecondaryTapUp: (d) => onMenu(d.globalPosition),
       child: child,
     );

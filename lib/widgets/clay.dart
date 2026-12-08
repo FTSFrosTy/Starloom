@@ -470,7 +470,7 @@ class _SculptPainter extends BoxPainter {
 
 /// Squishes like soft clay when pressed.
 class Squish extends StatefulWidget {
-  const Squish({super.key, required this.child, this.onTap, this.onLongPress, this.enabled = true});
+  const Squish({super.key, required this.child, this.onTap, this.onLongPress, this.enabled = true, this.mergeSemantics = true});
 
   /// A light tick on every press (set from the user's settings).
   static bool haptics = true;
@@ -479,6 +479,10 @@ class Squish extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final bool enabled;
+
+  /// VoiceOver reads the whole piece as one button ("Trip 3, Playlist").
+  /// Turn off when the child has buttons of its own (the mini player).
+  final bool mergeSemantics;
 
   @override
   State<Squish> createState() => _SquishState();
@@ -529,7 +533,7 @@ class _SquishState extends State<Squish> with SingleTickerProviderStateMixin {
     );
     if (!active) return gesture;
     // PC: lift and tilt a touch under the mouse, like picking up clay.
-    return MouseRegion(
+    final lifted = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -545,6 +549,7 @@ class _SquishState extends State<Squish> with SingleTickerProviderStateMixin {
         ),
       ),
     );
+    return widget.mergeSemantics ? MergeSemantics(child: Semantics(button: true, child: lifted)) : lifted;
   }
 }
 
@@ -576,6 +581,8 @@ class ClayIconButton extends StatelessWidget {
     Widget w = Squish(
       onTap: onTap,
       enabled: onTap != null,
+      // The tooltip below names it for VoiceOver.
+      mergeSemantics: false,
       child: SizedBox(
         width: size,
         height: size,
@@ -683,7 +690,19 @@ class ClaySlider extends StatefulWidget {
     this.thickness = 36,
     this.centerZero = false,
     this.seed = 9,
+    this.label,
+    this.valueText,
+    this.step = 0.05,
   });
+
+  /// What VoiceOver calls it ("Volume", "Bass boost").
+  final String? label;
+
+  /// How VoiceOver reads a value (0..1), e.g. "+3 dB". Defaults to a percent.
+  final String Function(double value)? valueText;
+
+  /// How far one VoiceOver swipe up/down moves it (0..1).
+  final double step;
 
   final double value;
   final ValueChanged<double> onChanged;
@@ -727,8 +746,27 @@ class _ClaySliderState extends State<ClaySlider> {
         widget.onChangeEnd?.call(p == null ? widget.value : _valueAt(p, size));
       }
 
-      return GestureDetector(
+      String text(double v) => widget.valueText?.call(v) ?? '${(v * 100).round()}%';
+      void nudge(double by) {
+        final v = (widget.value + by).clamp(0.0, 1.0);
+        widget.onChanged(v);
+        widget.onChangeEnd?.call(v);
+      }
+
+      final up = (widget.value + widget.step).clamp(0.0, 1.0);
+      final down = (widget.value - widget.step).clamp(0.0, 1.0);
+      return Semantics(
+        container: true,
+        slider: true,
+        label: widget.label,
+        value: text(widget.value),
+        increasedValue: text(up),
+        decreasedValue: text(down),
+        onIncrease: () => nudge(widget.step),
+        onDecrease: () => nudge(-widget.step),
+        child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         onTapDown: (d) {
           setState(() => _dragging = true);
           update(d.localPosition);
@@ -777,6 +815,7 @@ class _ClaySliderState extends State<ClaySlider> {
             ),
           ),
         ),
+      ),
       );
     });
   }
@@ -1012,4 +1051,11 @@ class _ProgressLinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ProgressLinePainter old) => old.value != value || old.color != color || old.height != height;
+}
+
+/// Room to leave under the last row of a list in a bottom sheet, so it can
+/// scroll clear of the iPhone home bar, or of the keyboard while it's up.
+double sheetBottomSpace(BuildContext context) {
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  return math.max(keyboard, MediaQuery.viewPaddingOf(context).bottom);
 }

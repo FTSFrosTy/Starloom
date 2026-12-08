@@ -4,6 +4,7 @@ import '../models/models.dart';
 import '../services/app_scope.dart';
 import '../services/playlists.dart';
 import '../theme/palette.dart';
+import 'clay.dart';
 import 'cover.dart';
 
 /// "Fix" a song an import couldn't find: pick the right file from the best
@@ -81,6 +82,7 @@ Future<void> showFixMissing(BuildContext context, Playlist pl, MissingEntry entr
             const SizedBox(height: 6),
             Expanded(
               child: ListView(
+                padding: EdgeInsets.only(bottom: sheetBottomSpace(sheet)),
                 children: [
                   if (words.isEmpty) ...[
                     if (guesses.isEmpty)

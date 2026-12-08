@@ -49,6 +49,11 @@ class _SongTileState extends State<SongTile> {
         // Hover lifts a soft lump of clay under the row.
         color: _hover ? Clay.bone.withValues(alpha: 0.07) : Colors.transparent,
         shape: _rowShape(song.id.hashCode),
+        // VoiceOver reads the row as "title, artist · album" and taps it; the
+        // like and more buttons stay separate.
+        child: Semantics(
+        button: true,
+        label: '${song.title}, ${song.subtitle}',
         child: InkWell(
         customBorder: _rowShape(song.id.hashCode),
         onTap: widget.onTap,
@@ -67,7 +72,7 @@ class _SongTileState extends State<SongTile> {
                       : Text('$leadingNumber', textAlign: TextAlign.center, style: TextStyle(color: Clay.ash, fontSize: 14)),
                 )
               else
-                Stack(alignment: Alignment.center, children: [
+                ExcludeSemantics(child: Stack(alignment: Alignment.center, children: [
                   Cover(artKey: song.artKey, seedText: song.album.isNotEmpty ? song.album : song.artist.isNotEmpty ? song.artist : song.title, size: 46),
                   if (_hover)
                     Container(
@@ -79,11 +84,13 @@ class _SongTileState extends State<SongTile> {
                       ),
                       child: Icon(Icons.play_arrow_rounded, color: Clay.bone, size: 26),
                     ),
-                ]),
+                ])),
               const SizedBox(width: 14),
               Expanded(
                 flex: 3,
-                child: ValueListenableBuilder<String?>(
+                // Rows have a fixed height (fast scrolling in big libraries), so
+                // the iPhone's largest text sizes are capped here to still fit.
+                child: ExcludeSemantics(child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.5, child: ValueListenableBuilder<String?>(
                   valueListenable: scope.player.currentId,
                   builder: (context, currentId, _) {
                     final isCurrent = currentId == song.id;
@@ -113,7 +120,7 @@ class _SongTileState extends State<SongTile> {
                       ],
                     );
                   },
-                ),
+                ))),
               ),
               if (table)
                 Expanded(
@@ -171,6 +178,7 @@ class _SongTileState extends State<SongTile> {
           ),
         );
         }),
+      ),
       ),
       ),
     ),

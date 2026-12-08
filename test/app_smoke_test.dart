@@ -130,6 +130,7 @@ void main() {
     ('phone', const Size(390, 844)),
     ('small phone', const Size(320, 568)),
     ('small phone with big text', const Size(320, 568)),
+    ('phone with the largest text', const Size(393, 852)),
     ('PC', const Size(1400, 900)),
     ('small PC window', const Size(900, 600)),
   ]) {
@@ -137,6 +138,7 @@ void main() {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       if (name.contains('big text')) tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      if (name.contains('largest text')) tester.platformDispatcher.textScaleFactorTestValue = 2.0;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final app = await tester.runAsync(scope);
@@ -157,6 +159,7 @@ void main() {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       if (name.contains('big text')) tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      if (name.contains('largest text')) tester.platformDispatcher.textScaleFactorTestValue = 2.0;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final app = await tester.runAsync(scope);
@@ -245,12 +248,14 @@ void main() {
     ('phone', const Size(390, 844)),
     ('small phone', const Size(320, 568)),
     ('small phone with big text', const Size(320, 568)),
+    ('phone with the largest text', const Size(393, 852)),
     ('PC', const Size(1400, 900)),
   ]) {
     testWidgets('other screens and sheets draw on a $name', skip: noFonts, (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       if (name.contains('big text')) tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      if (name.contains('largest text')) tester.platformDispatcher.textScaleFactorTestValue = 2.0;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final app = await tester.runAsync(scope);
@@ -391,4 +396,92 @@ void main() {
       await tester.pump(const Duration(minutes: 5));
     });
   }
+
+  // iPhone: the last row of a sheet's list can scroll clear of the home bar,
+  // and of the keyboard while you type in the sheet's search box.
+  for (final keyboard in [0.0, 336.0]) {
+    testWidgets('sheet lists end above the ${keyboard > 0 ? 'keyboard' : 'home bar'} on an iPhone', skip: noFonts, (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = FakeViewPadding(top: 59, bottom: keyboard > 0 ? 0 : 34);
+      tester.view.viewPadding = const FakeViewPadding(top: 59, bottom: 34);
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      addTearDown(tester.view.reset);
+      final app = await tester.runAsync(scope);
+      await tester.pumpWidget(app!);
+      await tester.pump(const Duration(milliseconds: 500));
+      final clearOf = 852 - (keyboard > 0 ? keyboard : 34);
+
+      showSongPicker(tester.element(find.byType(HomeShell)), app.playlists.byId('p1')!);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final list = find.descendant(of: find.byType(BottomSheet), matching: find.byType(ListView)).first;
+      await tester.drag(list, const Offset(0, -5000));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final last = find.text(app.library.sorted(app.prefs.sort).last.title);
+      expect(last, findsOneWidget);
+      expect(tester.getRect(last).bottom, lessThanOrEqualTo(clearOf), reason: 'last song in the picker');
+      expect(tester.takeException(), isNull);
+      Navigator.pop(tester.element(find.byType(BottomSheet)));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+
+      if (keyboard == 0) {
+        final player = app.player;
+        player.queue = [...app.library.songs];
+        player.index = 0;
+        player.currentId.value = player.queue.first.id;
+        showQueue(tester.element(find.byType(HomeShell)));
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        final q = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first;
+        await tester.drag(q, const Offset(0, -5000));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        final lastRow = find.descendant(of: find.byType(BottomSheet), matching: find.text(player.queue.last.title));
+        expect(lastRow, findsOneWidget);
+        expect(tester.getRect(lastRow).bottom, lessThanOrEqualTo(clearOf), reason: 'last song in the queue');
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+
+  // VoiceOver: everything you can tap on the main phone screens has a name.
+  testWidgets('every button has a name for VoiceOver', skip: noFonts, (tester) async {
+    final semantics = tester.ensureSemantics();
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = await tester.runAsync(scope);
+    final player = app!.player;
+    player.queue = [for (final id in ['m::s3', 'm::s1', 'm::s2']) app.library.byId(id)!];
+    player.index = 0;
+    player.duration = const Duration(minutes: 3);
+    player.currentId.value = 'm::s3';
+    await tester.pumpWidget(app);
+    await tester.pump(const Duration(milliseconds: 500));
+    for (final tab in ['Home', 'Library', 'Playlists', 'EQ', 'Settings']) {
+      await tester.tap(find.text(tab).first, warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 600));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline), reason: tab);
+    }
+    openNowPlaying(tester.element(find.byType(HomeShell)));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline), reason: 'Now Playing');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 5));
+    semantics.dispose();
+  });
 }

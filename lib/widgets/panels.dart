@@ -132,6 +132,8 @@ class _QueueListState extends State<QueueList> {
                   : ReorderableListView.builder(
                       buildDefaultDragHandles: false,
                       scrollController: _scroll,
+                      // In the phone's queue sheet: clear of the iPhone home bar.
+                      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
                       itemCount: rows,
                       // Nothing can be dropped above the playing song.
                       onReorder: (from, to) => player.moveInQueue(start + from, start + (to < 1 ? 1 : to)),
@@ -179,7 +181,8 @@ class _QueueListState extends State<QueueList> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    // Fixed-height rows: cap the iPhone's largest text sizes.
+                    child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.4, child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(
                         s.title,
                         maxLines: 1,
@@ -191,7 +194,7 @@ class _QueueListState extends State<QueueList> {
                         ),
                       ),
                       Text(s.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 12)),
-                    ]),
+                    ])),
                   ),
                   if (isCur)
                     Padding(padding: const EdgeInsets.only(right: 6), child: PlayingBars(color: Clay.candle))

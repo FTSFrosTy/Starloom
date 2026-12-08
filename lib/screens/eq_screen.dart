@@ -28,10 +28,13 @@ class EqScreen extends StatelessWidget {
                     title: 'Equalizer',
                     subtitle: s.enabled ? s.presetName : 'Off',
                     trailing: [
-                      Switch(
-                        value: s.enabled,
-                        activeThumbColor: Clay.candle,
-                        onChanged: eq.setEnabled,
+                      Semantics(
+                        label: 'Equalizer',
+                        child: Switch(
+                          value: s.enabled,
+                          activeThumbColor: Clay.candle,
+                          onChanged: eq.setEnabled,
+                        ),
                       ),
                     ],
                   ),
@@ -94,6 +97,9 @@ class EqScreen extends StatelessWidget {
                                           seed: 800 + i,
                                           color: Color.lerp(Clay.pumpkin, Clay.ghost, i / 9)!,
                                           value: (s.bands[i] - kBandMin) / (kBandMax - kBandMin),
+                                          label: '${kEqLabels[i]} band',
+                                          valueText: (v) => '${_db(_snap(kBandMin + v * (kBandMax - kBandMin)))} dB',
+                                          step: 1 / (kBandMax - kBandMin),
                                           onChanged: (v) => eq.setBand(i, _snap(kBandMin + v * (kBandMax - kBandMin))),
                                         ),
                                       ),
@@ -129,7 +135,8 @@ class EqScreen extends StatelessWidget {
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 4, 12, 0),
-                      child: Row(children: [
+                      // VoiceOver reads the switch with its name and description.
+                      child: MergeSemantics(child: Row(children: [
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text('Hi-hat tamer', style: Clay.title(19)),
@@ -137,7 +144,7 @@ class EqScreen extends StatelessWidget {
                           ]),
                         ),
                         Switch(value: s.hatsOn, activeThumbColor: Clay.candle, onChanged: eq.setHatsOn),
-                      ]),
+                      ])),
                     ),
                     AnimatedSize(
                       duration: const Duration(milliseconds: 180),
@@ -227,6 +234,12 @@ class _KnobRow extends StatelessWidget {
               seed: seed,
               thickness: 34,
               centerZero: centerZero && min < 0,
+              label: label,
+              valueText: (v) {
+                final x = EqScreen._snap(min + v * (max - min));
+                return unit == '%' ? '${x.round()}%' : '${EqScreen._db(x)} dB';
+              },
+              step: (unit == '%' ? 5 : 1) / (max - min),
               onChanged: (v) => onChanged(EqScreen._snap(min + v * (max - min))),
             ),
           ),

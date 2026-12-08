@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/screens/now_playing_screen.dart';
 
@@ -40,5 +41,30 @@ void main() {
     await tester.drag(area, const Offset(-30, 0));
     await tester.pumpAndSettle();
     expect(log, ['next', 'previous']);
+  });
+
+  testWidgets('VoiceOver gets Next song and Previous song actions', (tester) async {
+    final handle = tester.ensureSemantics();
+    final log = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SwipeToSkip(
+          onNext: () async => log.add('next'),
+          onPrevious: () async => log.add('previous'),
+          child: const SizedBox(width: 300, height: 300, child: Text('cover')),
+        ),
+      ),
+    ));
+    final node = tester.getSemantics(find.byType(SwipeToSkip));
+    final owner = tester.binding.pipelineOwner.semanticsOwner!;
+    for (final (label, want) in [('Next song', 'next'), ('Previous song', 'previous')]) {
+      final action = node.getSemanticsData().customSemanticsActionIds!
+          .map(CustomSemanticsAction.getAction)
+          .firstWhere((a) => a!.label == label)!;
+      owner.performAction(node.id, SemanticsAction.customAction, CustomSemanticsAction.getIdentifier(action));
+      await tester.pump();
+      expect(log.last, want);
+    }
+    handle.dispose();
   });
 }

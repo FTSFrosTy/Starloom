@@ -90,7 +90,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Row(children: [
+                // Very large text (iPhone accessibility sizes): slide instead
+                // of running off the edge.
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
                   for (final v in _View.values) ...[
                     _Chip(
                       label: switch (v) { _View.songs => 'Songs', _View.albums => 'Albums', _View.artists => 'Artists' },
@@ -101,6 +105,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     const SizedBox(width: 8),
                   ],
                 ]),
+                ),
               ),
             ],
             Expanded(

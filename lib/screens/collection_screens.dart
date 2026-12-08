@@ -561,6 +561,7 @@ Future<void> showSongPicker(BuildContext context, Playlist pl) {
               const SizedBox(height: 6),
               Expanded(
                 child: ListView.builder(
+                  padding: EdgeInsets.only(bottom: sheetBottomSpace(sheet)),
                   itemExtent: 60,
                   itemCount: songs.length,
                   itemBuilder: (context, i) {
@@ -626,7 +627,9 @@ class AlbumCard extends StatelessWidget {
         onMenu: (at) => songsMenu(context, at, album.songs, albumArtist: album.artist),
         child: Squish(
         onTap: () => Nav.push(AlbumScreen(albumKey: album.key)),
-        child: Column(
+        // Cards sit in fixed-height rows and grids: cap the iPhone's largest
+        // text sizes so the names still fit under the cover.
+        child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Cover(artKey: album.artKey, seedText: album.name, size: size),
@@ -634,7 +637,7 @@ class AlbumCard extends StatelessWidget {
             Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700, fontSize: 13.5)),
             Text(album.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 12)),
           ],
-        ),
+        )),
       ),
       ),
     );

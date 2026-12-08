@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
 
@@ -164,7 +165,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           const SizedBox(height: 10),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: ThemeVisualizer(player: player.player, height: 110, expandable: true),
+                            // Tapping it opens the full-screen visualizer.
+                            child: Semantics(
+                              container: true,
+                              label: 'Visualizer',
+                              child: ThemeVisualizer(player: player.player, height: 110, expandable: true),
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Scrubber(player: player)),
@@ -435,8 +441,16 @@ class _SwipeToSkipState extends State<SwipeToSkip> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    return GestureDetector(
+    // VoiceOver can't swipe the record: offer Next / Previous song in its
+    // actions rotor instead.
+    return Semantics(
+      customSemanticsActions: {
+        _nextAction: () => unawaited(widget.onNext()),
+        _previousAction: () => unawaited(widget.onPrevious()),
+      },
+      child: GestureDetector(
       behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
       onHorizontalDragStart: (_) => setState(() => _dragging = true),
       onHorizontalDragUpdate: (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(-width / 2, width / 2)),
       onHorizontalDragCancel: () => setState(() {
@@ -459,6 +473,10 @@ class _SwipeToSkipState extends State<SwipeToSkip> {
         transform: Matrix4.translationValues(_dx * 0.5, 0, 0),
         child: Opacity(opacity: (1 - _dx.abs() / width).clamp(0.4, 1.0), child: widget.child),
       ),
+    ),
     );
   }
 }
+
+const _nextAction = CustomSemanticsAction(label: 'Next song');
+const _previousAction = CustomSemanticsAction(label: 'Previous song');
