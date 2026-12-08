@@ -24,6 +24,8 @@ import 'now_playing_screen.dart';
 import 'playlists_screen.dart';
 import 'settings_screen.dart';
 
+export '../models/models.dart' show songCount;
+
 /// Wide windows (PC) get the sidebar + bottom player bar layout.
 bool isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= 860;
 
@@ -637,8 +639,6 @@ class ScreenHeader extends StatelessWidget {
     );
   }
 }
-
-String songCount(int n) => n == 1 ? '1 song' : '$n songs';
 
 String totalLength(Iterable<Song> songs) {
   final ms = songs.fold<int>(0, (a, s) => a + s.durationMs);

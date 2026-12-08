@@ -307,6 +307,9 @@ class Playlist {
       );
 }
 
+/// "1 song", "12 songs".
+String songCount(int n) => n == 1 ? '1 song' : '$n songs';
+
 String formatDuration(Duration d) {
   final total = d.inSeconds;
   final h = total ~/ 3600;

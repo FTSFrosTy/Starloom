@@ -295,7 +295,7 @@ Future<void> showAddToPlaylist(BuildContext context, List<Song> songs) {
               ListTile(
                 leading: Icon(Icons.queue_music_rounded, color: Clay.ghost),
                 title: Text(pl.name, style: TextStyle(color: Clay.bone)),
-                subtitle: Text('${pl.songIds.length} songs', style: TextStyle(color: Clay.ash)),
+                subtitle: Text(songCount(pl.songIds.length), style: TextStyle(color: Clay.ash)),
                 onTap: () async {
                   Navigator.pop(sheet);
                   final added = await store.addSongs(pl, ids);

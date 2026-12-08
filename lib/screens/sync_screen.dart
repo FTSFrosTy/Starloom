@@ -344,7 +344,7 @@ class _SyncScreenState extends State<SyncScreen> {
           )
         else ...[
           _songAction(
-            '${_missingHere!.length} songs are on the PC but not here',
+            '${songCount(_missingHere!.length)} ${_missingHere!.length == 1 ? 'is' : 'are'} on the PC but not here',
             'Copy to iPhone',
             Icons.download_rounded,
             busy || _missingHere!.isEmpty
@@ -358,7 +358,7 @@ class _SyncScreenState extends State<SyncScreen> {
           ),
           const SizedBox(height: 10),
           _songAction(
-            '${_missingThere!.length} songs are here but not on the PC',
+            '${songCount(_missingThere!.length)} ${_missingThere!.length == 1 ? 'is' : 'are'} here but not on the PC',
             'Send to PC',
             Icons.upload_rounded,
             busy || _missingThere!.isEmpty

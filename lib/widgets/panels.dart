@@ -54,7 +54,7 @@ Future<void> saveQueueAsPlaylist(BuildContext context) async {
   if (name == null || name.trim().isEmpty) return;
   await scope.playlists.create(name.trim(), songIds: [for (final s in q) s.id]);
   if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Saved ${q.length} songs to "${name.trim()}"')));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Saved ${songCount(q.length)} to "${name.trim()}"')));
   }
 }
 
@@ -329,7 +329,7 @@ class _LyricsViewState extends State<LyricsView> {
             ]),
           );
         } else if (found.lines.length >= 3) {
-          body = _SyncedLyrics(song: widget.song, lines: found.lines, source: found.source);
+          body = _SyncedLyrics(key: ObjectKey(found.lines), song: widget.song, lines: found.lines, source: found.source);
         } else {
           body = _PlainOrAutoTimed(song: widget.song, text: found.text, source: found.source);
         }
@@ -679,7 +679,7 @@ class _LibraryPanelState extends State<LibraryPanel> {
         kind: _Filter.playlists,
         key: 'playlist:${pl.id}',
         title: pl.name,
-        subtitle: 'Playlist · ${pl.songIds.length} songs',
+        subtitle: 'Playlist · ${songCount(pl.songIds.length)}',
         pinned: pl.pinned,
         cover: (size) => Mosaic(artKeys: [for (final s in songs) ?s.artKey], seedText: pl.name, size: size),
         open: () => _go(2, PlaylistScreen(playlistId: pl.id)),
@@ -704,7 +704,7 @@ class _LibraryPanelState extends State<LibraryPanel> {
         kind: _Filter.artists,
         key: 'artist:${ar.name}',
         title: ar.name,
-        subtitle: 'Artist · ${ar.songs.length} songs',
+        subtitle: 'Artist · ${songCount(ar.songs.length)}',
         cover: (size) => Cover(artKey: ar.artKey, seedText: ar.name, size: size, radius: size / 2),
         open: () => _go(1, ArtistScreen(name: ar.name)),
         menu: (ctx, at) => songsMenu(ctx, at, ar.songs, title: ar.name),

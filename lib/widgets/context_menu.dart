@@ -123,6 +123,6 @@ Future<void> exportM3u(BuildContext context, String name, List<Song> songs) asyn
   }
   await File(loc.path).writeAsString(b.toString());
   if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Saved ${songs.length} songs to ${loc.path}')));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Saved ${songCount(songs.length)} to ${loc.path}')));
   }
 }

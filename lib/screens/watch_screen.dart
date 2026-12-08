@@ -76,7 +76,7 @@ class _WatchScreenState extends State<WatchScreen> {
                     Row(children: [
                       const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                       const SizedBox(width: 10),
-                      Expanded(child: Text('${w.pending} songs still copying', style: TextStyle(color: Clay.candle))),
+                      Expanded(child: Text('${songCount(w.pending)} still copying', style: TextStyle(color: Clay.candle))),
                       TextButton(onPressed: w.cancelPending, child: Text('Stop', style: TextStyle(color: Clay.ash))),
                     ]),
                   ],
