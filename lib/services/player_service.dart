@@ -284,6 +284,7 @@ class PlayerService extends ChangeNotifier {
     final at = shuffled ? Random().nextInt(songs.length) : start.clamp(0, songs.length - 1);
     final list = shuffle ? shuffledFrom(songs, at) : songs;
     queuedAhead = 0;
+    _opens++;
     await player.openAll(list.map(_media).toList(), index: shuffle ? 0 : at, play: true);
     notifyListeners();
   }
@@ -296,6 +297,7 @@ class PlayerService extends ChangeNotifier {
     _context = context == null || context.isEmpty ? List.of(songs) : context;
     final at = index.clamp(0, songs.length - 1);
     _restoredId = songs[at].id;
+    _opens++;
     await player.openAll(songs.map(_media).toList(), index: at, play: false);
     // The file has to be open before mpv can seek in it.
     for (var i = 0; i < 40 && duration == Duration.zero; i++) {
@@ -493,13 +495,20 @@ class PlayerService extends ChangeNotifier {
     partyGuest = null;
     loop = _loopBeforeParty ?? loop;
     _loopBeforeParty = null;
+    // Leaving because you picked your own music: that list is being opened
+    // right now, so only clear the host's stream if nothing new came in.
+    final streaming = current?.path.startsWith('http') ?? false;
+    final opens = _opens;
     await player.setLoop(loop);
-    if (current?.path.startsWith('http') ?? false) {
+    if (streaming && opens == _opens) {
       await player.pause();
-      await player.clearPlaylist(keepCurrent: false);
+      if (opens == _opens) await player.clearPlaylist(keepCurrent: false);
     }
     notifyListeners();
   }
+
+  /// Counts lists opened, so a late clean-up never wipes a newer one.
+  int _opens = 0;
 
   /// Starts the host's song (streamed), optionally at a spot.
   Future<void> playPartySong(Song s, {required bool play, String? from}) async {
@@ -507,6 +516,7 @@ class PlayerService extends ChangeNotifier {
     playingFrom = from;
     queuedAhead = 0;
     _context = [s];
+    _opens++;
     await player.openAll([_media(s)], play: play, index: 0);
   }
 
