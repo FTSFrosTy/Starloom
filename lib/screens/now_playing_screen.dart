@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
 
 import '../models/models.dart' show Song;
@@ -91,7 +93,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             flex: 5,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
-                              child: AnimatedSwitcher(
+                              child: SwipeToSkip(
+                                onNext: player.next,
+                                onPrevious: player.previousSong,
+                                child: AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
                                 child: _lyrics && song != null && !side
                                     ? LyricsView(key: ValueKey('ly-${song.id}'), song: song)
@@ -105,6 +110,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                         ),
                                       ),
                                       ),
+                              ),
                               ),
                             ),
                           ),
@@ -396,5 +402,63 @@ class _SideColumn extends StatelessWidget {
             : const QueueList(compact: true),
       ),
     ]);
+  }
+}
+
+/// Which way a sideways swipe on the cover or lyrics goes: 1 = next song,
+/// -1 = the song before, 0 = not far or fast enough (springs back).
+int swipeDirection(double dx, double velocity) {
+  if (dx < -70 || velocity < -650) return 1;
+  if (dx > 70 || velocity > 650) return -1;
+  return 0;
+}
+
+/// Swipe left on the spinning record or the lyrics for the next song,
+/// right for the one before. The content follows your finger a little and
+/// springs back. Only sideways drags count, so scrolling the lyrics and
+/// swiping down to close still work.
+class SwipeToSkip extends StatefulWidget {
+  const SwipeToSkip({super.key, required this.child, required this.onNext, required this.onPrevious});
+
+  final Widget child;
+  final Future<void> Function() onNext;
+  final Future<void> Function() onPrevious;
+
+  @override
+  State<SwipeToSkip> createState() => _SwipeToSkipState();
+}
+
+class _SwipeToSkipState extends State<SwipeToSkip> {
+  double _dx = 0;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => setState(() => _dragging = true),
+      onHorizontalDragUpdate: (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(-width / 2, width / 2)),
+      onHorizontalDragCancel: () => setState(() {
+        _dragging = false;
+        _dx = 0;
+      }),
+      onHorizontalDragEnd: (d) {
+        final go = swipeDirection(_dx, d.primaryVelocity ?? 0);
+        setState(() {
+          _dragging = false;
+          _dx = 0;
+        });
+        if (go == 0) return;
+        if (Squish.haptics) HapticFeedback.selectionClick();
+        unawaited(go > 0 ? widget.onNext() : widget.onPrevious());
+      },
+      child: AnimatedContainer(
+        duration: _dragging ? Duration.zero : const Duration(milliseconds: 220),
+        curve: Curves.easeOutBack,
+        transform: Matrix4.translationValues(_dx * 0.5, 0, 0),
+        child: Opacity(opacity: (1 - _dx.abs() / width).clamp(0.4, 1.0), child: widget.child),
+      ),
+    );
   }
 }

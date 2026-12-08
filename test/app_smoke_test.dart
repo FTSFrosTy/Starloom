@@ -197,6 +197,12 @@ void main() {
       }
       expect(find.byType(NowPlayingScreen), findsOneWidget);
       ok('Now Playing');
+      // Swiping down on the record still closes it (sideways skips songs).
+      await tester.fling(find.byType(SwipeToSkip), const Offset(0, 300), 1500);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byType(NowPlayingScreen), findsNothing, reason: 'swipe down to close on a $name');
 
       await tester.pumpWidget(const SizedBox());
       // Lyrics lookups back off for a few minutes; let their timers run out.

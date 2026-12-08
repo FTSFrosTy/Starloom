@@ -355,6 +355,19 @@ class PlayerService extends ChangeNotifier {
     }
   }
 
+  /// Straight to the song before (swiping the cover): unlike [previous],
+  /// never just restarts the current song.
+  Future<void> previousSong() async {
+    if (inParty) return _hostDecides();
+    if (index > 0) {
+      await player.jump(index - 1);
+    } else if (loop == Loop.playlist && queue.length > 1) {
+      await player.jump(queue.length - 1);
+    } else {
+      await seek(Duration.zero);
+    }
+  }
+
   Future<void> seek(Duration d) {
     if (inParty) {
       _hostDecides();
