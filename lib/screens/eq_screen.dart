@@ -132,7 +132,7 @@ class EqScreen extends StatelessWidget {
                       child: Row(children: [
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text('Hi-hat tamer', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700, fontSize: 15)),
+                            Text('Hi-hat tamer', style: Clay.title(19)),
                             Text('Turns down the sizzle where hi-hats and cymbals sit.', style: Clay.book(13.5)),
                           ]),
                         ),
