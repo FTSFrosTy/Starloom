@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/main.dart';
+import 'package:starloom/screens/collection_screens.dart';
 import 'package:starloom/screens/home_shell.dart';
+import 'package:starloom/screens/import_screen.dart';
+import 'package:starloom/screens/sync_screen.dart';
+import 'package:starloom/screens/watch_screen.dart';
 import 'package:starloom/screens/now_playing_screen.dart';
 import 'package:starloom/services/app_scope.dart';
 import 'package:starloom/services/connect.dart';
@@ -18,7 +22,11 @@ import 'package:starloom/services/sync.dart';
 import 'package:starloom/services/user_data.dart';
 import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
+import 'package:starloom/widgets/devices.dart';
 import 'package:starloom/widgets/nav.dart';
+import 'package:starloom/widgets/panels.dart';
+import 'package:starloom/widgets/party.dart';
+import 'package:starloom/widgets/song_tile.dart';
 
 import 'helpers/fakes.dart';
 
@@ -219,4 +227,58 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 5));
   });
+
+  for (final (name, size) in [('phone', const Size(390, 844)), ('small phone', const Size(320, 568)), ('PC', const Size(1400, 900))]) {
+    testWidgets('other screens and sheets draw on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final app = await tester.runAsync(scope);
+      final player = app!.player;
+      final s3 = app.library.byId('m::s3')!;
+      player.queue = [s3, app.library.byId('m::s1')!];
+      player.index = 0;
+      player.currentId.value = s3.id;
+      await tester.pumpWidget(app);
+      await tester.pump(const Duration(milliseconds: 500));
+      BuildContext ctx() => Nav.root.currentContext!;
+
+      Future<void> settle() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      Future<void> check(String what, void Function() open) async {
+        open();
+        await settle();
+        expect(tester.takeException(), isNull, reason: '$what on a $name');
+        Nav.root.currentState!.pop();
+        await settle();
+        expect(tester.takeException(), isNull, reason: 'closing $what on a $name');
+      }
+
+      Future<void> page(String what, Widget screen) =>
+          check(what, () => Nav.root.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(body: screen))));
+
+      await page('album', AlbumScreen(albumKey: s3.albumKey));
+      await page('artist', ArtistScreen(name: s3.mainArtist));
+      await page('liked songs', const LikedScreen());
+      await page('import', const ImportScreen());
+      await page('sync', const SyncScreen());
+      await page('watch', const WatchScreen());
+      await check('song actions', () => showSongActions(ctx(), s3));
+      await check('add to playlist', () => showAddToPlaylist(ctx(), [s3]));
+      await check('sleep timer', () => showSleepTimer(ctx(), player));
+      player.sleepAfterSong = true; // one more row: "Turn off"
+      await check('sleep timer (on)', () => showSleepTimer(ctx(), player));
+      player.sleepAfterSong = false;
+      await check('devices', () => showDevices(ctx()));
+      await check('party', () => showParty(ctx()));
+      await check('queue', () => showQueue(ctx()));
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
 }
