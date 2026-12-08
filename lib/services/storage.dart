@@ -85,7 +85,7 @@ class Storage {
 
   Directory get _backupDir => Directory(p.join(_dir.path, 'backups'));
 
-  /// Copies [backedUp] into backups/<time>-<reason>/. Keeps the newest 20.
+  /// Copies [backedUp] into `backups/<time>-<reason>/`. Keeps the newest 20.
   /// Never throws: a failed backup must not stop the app.
   Future<void> snapshot(String reason) async {
     try {
