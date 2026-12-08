@@ -843,7 +843,12 @@ class _ClayTitleState extends State<ClayTitle> with SingleTickerProviderStateMix
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
-            child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: word),
+            // A word wider than the screen (big text, small phone) shrinks
+            // to fit instead of spilling past the edge.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: word),
+            ),
           ));
           word = <Widget>[];
         }

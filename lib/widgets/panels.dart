@@ -103,11 +103,22 @@ class _QueueListState extends State<QueueList> {
               padding: EdgeInsets.fromLTRB(widget.compact ? 4 : 20, 0, 4, 6),
               child: Row(children: [
                 Expanded(child: Text('Queue', style: Clay.title(widget.compact ? 20 : 26))),
-                if (left > 0) Text('$left to go', style: TextStyle(color: Clay.ash, fontSize: 12)),
-                if (player.queuedAhead > 0)
-                  TextButton(onPressed: player.clearQueued, child: Text('Clear queue', style: TextStyle(color: Clay.candle, fontSize: 12.5)))
-                else if (player.index < q.length - 1)
-                  TextButton(onPressed: player.clearUpNext, child: Text('Clear up next', style: TextStyle(color: Clay.candle, fontSize: 12.5))),
+                // Shrinks a little on narrow screens / big text instead of
+                // pushing the row past the edge.
+                Flexible(
+                  flex: 3,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (left > 0) Text('$left to go', style: TextStyle(color: Clay.ash, fontSize: 12)),
+                      if (player.queuedAhead > 0)
+                        TextButton(onPressed: player.clearQueued, child: Text('Clear queue', style: TextStyle(color: Clay.candle, fontSize: 12.5)))
+                      else if (player.index < q.length - 1)
+                        TextButton(onPressed: player.clearUpNext, child: Text('Clear up next', style: TextStyle(color: Clay.candle, fontSize: 12.5))),
+                    ]),
+                  ),
+                ),
                 IconButton(
                   tooltip: 'Save queue as playlist',
                   icon: Icon(Icons.playlist_add_rounded, color: Clay.ash, size: 20),
