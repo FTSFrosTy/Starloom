@@ -47,4 +47,12 @@ void main() {
   test('old release bodies without notes parse to nothing', () {
     expect(Updater.parseNotes('Build 40 · 8536900'), isEmpty);
   });
+
+  test('SideStore link adds the source from the latest release', () {
+    final u = Updater.sideStoreAddSource;
+    expect(u.scheme, 'sidestore');
+    expect(u.host, 'source');
+    expect(u.queryParameters['url'], Updater.sourceUrl);
+    expect(Updater.sourceUrl, endsWith('/releases/latest/download/starloom-source.json'));
+  });
 }

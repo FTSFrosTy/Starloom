@@ -3,7 +3,8 @@ name: Build iPhone
 # The iPhone app (.ipa with the Apple Watch app inside) is no longer built on
 # every push, so PC updates come out faster. Run it from Actions > Build iPhone
 # > Run workflow. It always saves the .ipa as a run artifact (14 days).
-# Tick "publish" to also put it on the `latest` release as Starloom.ipa.
+# Tick "publish" to also put it on the `latest` release as Starloom.ipa,
+# plus Starloom-SideStore.ipa and starloom-source.json for SideStore updates.
 
 on:
   workflow_dispatch:
@@ -63,7 +64,11 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build
-        run: flutter build ios --release --no-codesign --dart-define=STARLOOM_BUILD=${{ steps.num.outputs.build }}
+        # The build number goes into the app's Info.plist too, so SideStore
+        # can tell one build from the next and offer updates.
+        run: |
+          n=${{ steps.num.outputs.build }}
+          flutter build ios --release --no-codesign --build-name "0.5.$n" --build-number "$n" --dart-define=STARLOOM_BUILD=$n
 
       - name: Build Apple Watch app
         run: bash tool/watch/build_watch.sh
@@ -75,12 +80,30 @@ jobs:
           mkdir Payload
           cp -R Runner.app Payload/
           zip -qry Starloom.ipa Payload
-          ls -lh Starloom.ipa
+          # SideStore can't sign a watch app inside the iPhone app, so its
+          # copy leaves the watch app out (the watch has its own installer).
+          rm -rf Payload/Runner.app/Watch
+          zip -qry Starloom-SideStore.ipa Payload
+          ls -lh Starloom.ipa Starloom-SideStore.ipa
+
+      # The SideStore source: tells SideStore on the phone which build is newest.
+      - name: Write the SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view latest --json body --jq .body 2>/dev/null \
+            | awk '/^### Build /{n++} n==1' | grep '^- ' | head -12 > notes.txt || true
+          python3 tool/ios/sidestore_source.py build/ios/iphoneos/Starloom-SideStore.ipa \
+            ${{ steps.num.outputs.build }} build/ios/iphoneos/starloom-source.json notes.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: Starloom-iPhone
-          path: build/ios/iphoneos/Starloom.ipa
+          path: |
+            build/ios/iphoneos/Starloom.ipa
+            build/ios/iphoneos/Starloom-SideStore.ipa
+            build/ios/iphoneos/starloom-source.json
           retention-days: 14
 
   publish:
@@ -105,7 +128,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           BUILD: ${{ needs.ios.outputs.build }}
         run: |
-          gh release upload latest out/Starloom.ipa --clobber
+          gh release upload latest out/Starloom.ipa out/Starloom-SideStore.ipa out/starloom-source.json --clobber
           gh release view latest --json body --jq .body > body.md
           python3 - <<'PY'
           import os, re

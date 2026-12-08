@@ -2,7 +2,7 @@ name: Build Starloom
 
 # Every push to main builds and publishes the PC app only, so the in-app
 # Update pill gets new builds fast. The iPhone .ipa is built on request by
-# ios.yml ("Build iPhone"); publishing here keeps the .ipa that is already
+# ios.yml ("Build iPhone"); publishing here keeps the .ipa (and SideStore files) already
 # on the `latest` release.
 
 on:
@@ -157,6 +157,10 @@ jobs:
         run: |
           mkdir -p keep
           gh release download latest -p Starloom.ipa -D keep || echo "No Starloom.ipa on the current release."
+          # SideStore's copy and its source file go with it.
+          if [ -f keep/Starloom.ipa ]; then
+            gh release download latest -p Starloom-SideStore.ipa -p starloom-source.json -D keep || echo "No SideStore files on the current release."
+          fi
           ls -lh keep
 
       # The app reads these notes: "Build N" tells it a new build is out, and
@@ -188,6 +192,9 @@ jobs:
           find out -type f -exec mv -n {} out/ \;
           files="out/Starloom-Setup.exe out/Starloom-Windows-portable.zip"
           if [ -f keep/Starloom.ipa ]; then mv keep/Starloom.ipa out/; files="out/Starloom.ipa $files"; fi
+          for f in Starloom-SideStore.ipa starloom-source.json; do
+            if [ -f "keep/$f" ]; then mv "keep/$f" out/; files="out/$f $files"; fi
+          done
           ls -lh out
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest $files \

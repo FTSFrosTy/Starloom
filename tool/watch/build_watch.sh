@@ -31,6 +31,13 @@ RUNNER="../build/ios/iphoneos/Runner.app"
 rm -rf "$RUNNER/Watch"
 mkdir -p "$RUNNER/Watch"
 cp -R "$APP" "$RUNNER/Watch/"
+# iOS expects the watch app to carry the same version as the iPhone app.
+for k in CFBundleShortVersionString CFBundleVersion; do
+  v=$(/usr/libexec/PlistBuddy -c "Print :$k" "$RUNNER/Info.plist")
+  for p in "$RUNNER/Watch/StarloomWatch.app/Info.plist" "$RUNNER/Watch/StarloomWatch.app/PlugIns/StarloomComplication.appex/Info.plist"; do
+    /usr/libexec/PlistBuddy -c "Set :$k $v" "$p"
+  done
+done
 echo "Embedded watch app:"
 ls -la "$RUNNER/Watch"
 /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$RUNNER/Info.plist"

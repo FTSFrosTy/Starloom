@@ -25,7 +25,9 @@ Apple only lets App Store apps install themselves, so on iPhone you install Star
    - **Settings → General → VPN & Device Management** → tap your Apple ID → **Trust**.
 5. Open Starloom, then **Settings → Add folder** and pick a folder with music, or copy songs in from your PC.
 
-**Updates and the 7-day limit:** with a free Apple ID, apps you install yourself stop opening after 7 days. Starloom tells you when it's close ("Reinstall within 2 days") and when a new build is on GitHub ("Build N is ready", with what changed). To update or renew, do steps 1 to 3 again with the newest `Starloom.ipa`. Reinstalling over the old app **keeps your songs, playlists and likes**. Don't delete the app first, because that removes them.
+**Easier updates, no PC each time:** set up **SideStore** once and it updates and renews Starloom right on the phone. See **[sidestore.md](sidestore.md)**.
+
+**Updates and the 7-day limit (Sideloadly):** with a free Apple ID, apps you install yourself stop opening after 7 days. Starloom tells you when it's close ("Reinstall within 2 days") and when a new build is on GitHub ("Build N is ready", with what changed). To update or renew, do steps 1 to 3 again with the newest `Starloom.ipa`. Reinstalling over the old app **keeps your songs, playlists and likes**. Don't delete the app first, because that removes them.
 
 ## Listening parties
 

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
@@ -26,8 +27,9 @@ class ReleaseNote {
 ///   against GitHub's size and SHA-256, and runs it quietly. The installer
 ///   closes Starloom, updates it in place (same library) and reopens it.
 /// - **iPhone**: a sideloaded app can't install itself, so it shows what's
-///   new and how to reinstall the .ipa with Sideloadly. It also warns before
-///   a free Apple ID signature runs out (7 days).
+///   new and sends you to SideStore (which updates it on the phone, from the
+///   `starloom-source.json` on the same release), or to Sideloadly on a PC.
+///   It also warns before a free Apple ID signature runs out (7 days).
 class Updater extends ChangeNotifier {
   Updater._();
   static final instance = Updater._();
@@ -41,6 +43,16 @@ class Updater extends ChangeNotifier {
   static const ipaUrl = 'https://github.com/$repo/releases/latest/download/Starloom.ipa';
   static const setupUrl = 'https://github.com/$repo/releases/latest/download/Starloom-Setup.exe';
   static const guideUrl = 'https://github.com/$repo/blob/main/docs/INSTALL.md';
+  static const sideStoreGuideUrl = 'https://github.com/$repo/blob/main/docs/sidestore.md';
+
+  /// The SideStore source: lists the newest iPhone build (written by ios.yml).
+  static const sourceUrl = 'https://github.com/$repo/releases/latest/download/starloom-source.json';
+
+  /// Opens SideStore and asks it to add Starloom's source (one time).
+  static Uri get sideStoreAddSource => Uri.parse('sidestore://source?url=${Uri.encodeComponent(sourceUrl)}');
+
+  /// Just opens SideStore (its My Apps tab shows Starloom's Update button).
+  static final sideStoreOpen = Uri.parse('sidestore://');
   static const _api = 'https://api.github.com/repos/$repo/releases/tags/latest';
 
   /// Newest build on GitHub, once checked.
@@ -80,7 +92,7 @@ class Updater extends ChangeNotifier {
 
   bool get supported => build > 0 && (Platform.isWindows || Platform.isIOS);
 
-  /// Windows can install the update itself; the iPhone needs Sideloadly.
+  /// Windows can install the update itself; the iPhone needs SideStore or Sideloadly.
   bool get canInstall => Platform.isWindows;
 
   bool get available => supported && latest != null && latest! > build && (!canInstall || _assetUrl != null);
@@ -540,8 +552,8 @@ class _PillButton extends StatelessWidget {
   }
 }
 
-/// "What's new" + how to update: the Update button on PC, the Sideloadly
-/// steps on iPhone.
+/// "What's new" + how to update: the Update button on PC, SideStore or
+/// Sideloadly steps on iPhone.
 void showUpdateSheet(BuildContext context, {bool justInstalled = false}) {
   showModalBottomSheet<void>(
     context: context,
@@ -687,6 +699,18 @@ class _PcSteps extends StatelessWidget {
 class _PhoneSteps extends StatelessWidget {
   const _PhoneSteps();
 
+  Future<void> _open(BuildContext context, Uri uri) async {
+    var ok = false;
+    try {
+      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text("SideStore isn't on this iPhone yet. The SideStore guide shows the one-time setup.")),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final u = Updater.instance;
@@ -701,11 +725,40 @@ class _PhoneSteps extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               d <= 0
-                  ? 'This install runs out today. Reinstall it to keep using Starloom.'
-                  : 'This install keeps working for $d more day${d == 1 ? '' : 's'} (free Apple IDs sign apps for 7 days).',
+                  ? 'This install runs out today. Reinstall it (or refresh it in SideStore) to keep using Starloom.'
+                  : 'This install keeps working for $d more day${d == 1 ? '' : 's'} (free Apple IDs sign apps for 7 days; SideStore renews it by itself).',
               style: Clay.book(15, color: d <= 2 ? Clay.pumpkin : Clay.ash),
             ),
           ),
+        Text('With SideStore (no PC needed)', style: Clay.title(17, color: Clay.candle)),
+        const SizedBox(height: 4),
+        Text(
+          'Open SideStore, go to My Apps and tap Update next to Starloom. '
+          'First time only: tap "Add Starloom to SideStore" so it knows where updates come from.',
+          style: Clay.book(15),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            ClayButton(
+              label: 'Open SideStore',
+              icon: Icons.system_update_rounded,
+              color: Clay.candle,
+              onTap: () => _open(context, Updater.sideStoreOpen),
+            ),
+            ClayButton(
+              label: 'Add Starloom to SideStore',
+              icon: Icons.add_link_rounded,
+              onTap: () => _open(context, Updater.sideStoreAddSource),
+            ),
+          ],
+        ),
+        const _CopyLink(label: 'Copy the SideStore guide link', url: Updater.sideStoreGuideUrl),
+        const SizedBox(height: 12),
+        Text('With Sideloadly (on a PC)', style: Clay.title(17, color: Clay.bone)),
+        const SizedBox(height: 4),
         Text(
           '1. On your PC, download Starloom.ipa from GitHub (link below).\n'
           '2. Plug in and unlock your iPhone, open Sideloadly, drag the .ipa in and press Start.\n'
