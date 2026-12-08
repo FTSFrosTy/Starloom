@@ -61,7 +61,11 @@ void _log(String text) {
     final base = Platform.isWindows ? Platform.environment['APPDATA'] : null;
     final dir = Directory(base != null ? '$base/com.ftsfrosty/starloom/starloom' : Directory.systemTemp.path);
     dir.createSync(recursive: true);
-    File('${dir.path}/crash.log').writeAsStringSync('${DateTime.now()}  $text\n\n', mode: FileMode.append, flush: true);
+    final log = File('${dir.path}/crash.log');
+    // An error that repeats every frame mustn't fill the disk: past 2 MB
+    // the older log moves to crash.old.log.
+    if (log.existsSync() && log.lengthSync() > 2 * 1024 * 1024) log.renameSync('${dir.path}/crash.old.log');
+    log.writeAsStringSync('${DateTime.now()}  $text\n\n', mode: FileMode.append, flush: true);
   } catch (_) {}
 }
 

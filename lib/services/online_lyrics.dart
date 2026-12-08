@@ -352,14 +352,21 @@ class OnlineLyrics {
   }
 
   /// A line in lyrics.log next to the app's data, to see what went wrong.
+  /// Kept under about 1 MB (the older half moves to lyrics.old.log), since
+  /// filling in a whole library writes a lot of lines.
   void _note(String text) {
     final f = _file;
     if (f == null) return;
     try {
-      File('${f.parent.path}${Platform.pathSeparator}lyrics.log')
-          .writeAsStringSync('${DateTime.now()}  $text\n', mode: FileMode.append);
+      final log = File('${f.parent.path}${Platform.pathSeparator}lyrics.log');
+      if (_notes++ % 200 == 0 && log.existsSync() && log.lengthSync() > 1024 * 1024) {
+        log.renameSync('${f.parent.path}${Platform.pathSeparator}lyrics.old.log');
+      }
+      log.writeAsStringSync('${DateTime.now()}  $text\n', mode: FileMode.append);
     } catch (_) {}
   }
+
+  int _notes = 0;
 
   ({FoundLyrics? lyrics})? _fromDisk(String key) {
     final e = _disk[key];
