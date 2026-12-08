@@ -91,6 +91,7 @@ class PlayerService extends ChangeNotifier {
   DateTime? sleepAt;
   bool sleepAfterSong = false;
   Timer? _sleepTimer;
+  StreamSubscription<Duration>? _sleepWatch;
 
   /// Last playback error, shown once by the UI.
   final ValueNotifier<String?> errors = ValueNotifier(null);
@@ -209,6 +210,8 @@ class PlayerService extends ChangeNotifier {
     if (now != null && now != before) {
       if (sleepAfterSong && before != null) {
         sleepAfterSong = false;
+        _sleepWatch?.cancel();
+        _sleepWatch = null;
         player.pause();
       }
       // Party songs aren't yours: keep them out of play counts / recents.
@@ -480,6 +483,25 @@ class PlayerService extends ChangeNotifier {
     _sleepTimer = null;
     sleepAt = null;
     sleepAfterSong = endOfSong;
+    // With repeat-one the song never changes, so also watch for it
+    // starting over.
+    _sleepWatch?.cancel();
+    _sleepWatch = null;
+    if (endOfSong) {
+      var last = position;
+      _sleepWatch = positionStream.listen((now) {
+        if (!sleepAfterSong) return;
+        if (loop == Loop.file && songStartedOver(last, now, duration)) {
+          sleepAfterSong = false;
+          player.pause();
+          player.seek(Duration.zero);
+          _sleepWatch?.cancel();
+          _sleepWatch = null;
+          notifyListeners();
+        }
+        last = now;
+      });
+    }
     if (d != null) {
       sleepAt = DateTime.now().add(d);
       _sleepTimer = Timer(d, () {
@@ -494,6 +516,7 @@ class PlayerService extends ChangeNotifier {
   @override
   void dispose() {
     _sleepTimer?.cancel();
+    _sleepWatch?.cancel();
     for (final s in _subs) {
       s.cancel();
     }

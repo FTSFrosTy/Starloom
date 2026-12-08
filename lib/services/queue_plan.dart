@@ -109,3 +109,10 @@ int queuedAfterMove({required int length, required int index, required int queue
   }
   return q;
 }
+
+/// The song went from its last seconds back to its start on its own
+/// (repeat-one looping), as opposed to a seek.
+bool songStartedOver(Duration before, Duration now, Duration length) {
+  if (length < const Duration(seconds: 5)) return false;
+  return before >= length - const Duration(seconds: 2) && now <= const Duration(seconds: 2);
+}

@@ -175,6 +175,14 @@ void main() {
       expect(removed(now: 'q1', newIndex: 1, newLength: 5), 0);
     });
 
+    test('repeat-one starting over is told apart from a seek', () {
+      const len = Duration(minutes: 3);
+      expect(songStartedOver(const Duration(seconds: 179), const Duration(milliseconds: 300), len), isTrue);
+      expect(songStartedOver(const Duration(seconds: 90), Duration.zero, len), isFalse); // seek back
+      expect(songStartedOver(const Duration(seconds: 179), const Duration(seconds: 179), len), isFalse);
+      expect(songStartedOver(const Duration(seconds: 3), Duration.zero, const Duration(seconds: 3)), isFalse);
+    });
+
     test('moving rows in and out of the queued block', () {
       // [cur, q1, q2, x, y]: index 0, 2 queued.
       expect(queuedAfterMove(length: 5, index: 0, queuedAhead: 2, from: 1, to: 5), 1); // q1 to the end
