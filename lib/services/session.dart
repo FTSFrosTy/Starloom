@@ -97,8 +97,7 @@ class SessionKeeper {
       'context': _player.contextIds,
     };
     // Skip identical saves (paused, nothing changed).
-    final secs = _player.position.inSeconds;
-    final key = '${data['current']}|$secs|${q.length}|${data['from']}';
+    final key = sessionSaveKey(data);
     if (key == _lastSaved) return;
     _lastSaved = key;
     _storage.write('session.json', data);
@@ -110,4 +109,15 @@ class SessionKeeper {
     _player.currentId.removeListener(_save);
     _player.removeListener(_onPlayer);
   }
+}
+
+/// What has to change for the session to be saved again: the song, the
+/// second you're at, and the queue itself (its order too, so shuffling or
+/// reordering while paused is remembered), the hand-queued block and the
+/// list it's playing from.
+String sessionSaveKey(Map<String, Object?> data) {
+  final secs = ((data['posMs'] as num?) ?? 0) ~/ 1000;
+  final ids = (data['ids'] as List?)?.join('\u0001') ?? '';
+  final ctx = (data['context'] as List?)?.join('\u0001') ?? '';
+  return '${data['current']}|$secs|${data['from']}|${data['queuedAhead']}|${ids.hashCode}|${ctx.hashCode}';
 }
