@@ -695,10 +695,12 @@ class PartyService extends ChangeNotifier implements PartyGuest {
       final a = _now;
       final j = await _getJson('$base/time');
       final b = _now;
-      if (j == null) continue;
+      final hostNow = j?['now'];
+      // No clock in the answer (an ended party, or not a party at all).
+      if (hostNow is! num) continue;
       if (b - a < best) {
         best = b - a;
-        _offset = ((j['now'] as num).toInt() - (a + b) / 2).round();
+        _offset = (hostNow.toInt() - (a + b) / 2).round();
       }
     }
     if (best == 1 << 30) {
