@@ -12,6 +12,7 @@ import 'library.dart';
 import 'player_service.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'youtube_tracks.dart';
 
 /// What the other Starloom device (PC <-> phone) is up to.
 class PeerStatus {
@@ -500,6 +501,11 @@ class ConnectService extends ChangeNotifier {
   String _friendly(Object e) => e is SyncError ? e.message : 'Something went wrong: $e';
 
   Map<String, Object?> _describe(Song s) {
+    // Your own YouTube songs go over as the video, not the silent track
+    // they play against.
+    if (YouTubeTracks.videoOf(s) != null) {
+      return RemoteSong(s.id, s.title, s.artist, s.album, s.durationMs, 0, '').toJson();
+    }
     final sep = s.id.indexOf('::');
     final streamed = s.path.startsWith('http') && sep > 0;
     final key = streamed ? s.id.substring(sep + 2) : SyncService.keyOf(s);
@@ -520,13 +526,16 @@ class ConnectService extends ChangeNotifier {
     final code = _sync.sharedCode;
     final byKey = {for (final s in _library.songs) SyncService.keyOf(s): s};
     final list = <Song>[];
+    final kept = <bool>[];
     for (final e in (j['songs'] as List?) ?? const []) {
       final r = RemoteSong.fromJson((e as Map).cast<String, Object?>());
-      final mine = byKey[r.key];
+      final mine = byKey[r.key] ?? await YouTubeTracks.instance.songFromHandoff(r.key, r.title, r.artist, r.durationMs);
       if (mine != null) {
         list.add(mine);
+        kept.add(true);
         continue;
       }
+      kept.add(code != null);
       if (code == null) continue;
       final s = Song(
         id: 'peer::${r.key}',
@@ -543,8 +552,10 @@ class ConnectService extends ChangeNotifier {
       list.add(s);
     }
     if (list.isEmpty) return;
-    final index = ((j['index'] as num?)?.toInt() ?? 0).clamp(0, list.length - 1);
-    final pos = Duration(milliseconds: (j['positionMs'] as num?)?.toInt() ?? 0);
+    // The sender's song, counted among the songs that came over.
+    final at = mapHandoffIndex(kept, (j['index'] as num?)?.toInt() ?? 0);
+    final index = at.index;
+    final pos = at.same ? Duration(milliseconds: (j['positionMs'] as num?)?.toInt() ?? 0) : Duration.zero;
     await _player.playSongs(list, index, from: j['from'] as String?);
     for (var i = 0; i < 80; i++) {
       if (_player.currentId.value == list[index].id && _player.duration > Duration.zero) break;
@@ -640,4 +651,19 @@ class _CastOutput implements RemoteOutput {
 
   @override
   void seek(Duration d) => _svc._seek(d);
+}
+
+/// Where the sender's song [senderIndex] is once only the [kept] songs came
+/// over: its own spot, or the next song that did come ([same] false, so
+/// it starts from the top). Never past the end.
+({int index, bool same}) mapHandoffIndex(List<bool> kept, int senderIndex) {
+  final total = kept.where((k) => k).length;
+  if (total == 0) return (index: 0, same: false);
+  var n = 0;
+  for (var i = 0; i < kept.length; i++) {
+    if (!kept[i]) continue;
+    if (i >= senderIndex) return (index: n, same: i == senderIndex);
+    n++;
+  }
+  return (index: total - 1, same: false);
 }

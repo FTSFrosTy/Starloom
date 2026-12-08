@@ -167,6 +167,18 @@ class YouTubeTracks extends ChangeNotifier {
     }
   }
 
+  /// A YouTube song handed over from your other device (`yt:<id>`), made
+  /// here without asking YouTube anything. Null if [id] isn't one, or
+  /// before the app has finished starting.
+  Future<Song?> songFromHandoff(String id, String title, String artist, int ms) async {
+    if (_player == null || !id.startsWith('yt:') || id.startsWith('yt::')) return null;
+    final known = _songs[id];
+    if (known != null) return known;
+    final v = id.substring(3);
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(v)) return null;
+    return _songFor(v, title.isEmpty ? 'YouTube video' : title, artist, ms);
+  }
+
   /// Makes (or refreshes) the song for video [v].
   Future<Song> _songFor(String v, String videoTitle, String channel, int ms) async {
     final g = guessSong(videoTitle, channel);
