@@ -11,6 +11,18 @@ enum BackdropKind {
 
   /// A pre-rendered 3D clay set (an image plate) with live overlays.
   plate,
+
+  /// A trippy light show (see LightShowBackground) behind every screen.
+  lightShow,
+}
+
+/// What the app's panels, buttons and borders are made of.
+enum Skin {
+  /// Plasticine, the stop-motion look.
+  clay,
+
+  /// Glossy glass and chrome, like an early-2000s media player.
+  glass,
 }
 
 /// How the theme's music visualizer is built (see ThemeVisualizer).
@@ -43,7 +55,7 @@ enum VisStyle {
 }
 
 /// What the music-reactive motes over the app look like (see UiFx).
-enum MoteStyle { embers, dust, snow, leaves, notes, bubbles, spores }
+enum MoteStyle { embers, dust, snow, leaves, notes, bubbles, spores, none }
 
 /// Everything that changes between themes.
 class StarTheme {
@@ -69,6 +81,7 @@ class StarTheme {
     this.blurb = '',
     this.vis = VisStyle.candles,
     this.motes = MoteStyle.embers,
+    this.skin = Skin.clay,
   });
 
   final String id;
@@ -101,6 +114,9 @@ class StarTheme {
   /// The visualizer and the motes this theme uses.
   final VisStyle vis;
   final MoteStyle motes;
+  final Skin skin;
+
+  bool get glass => skin == Skin.glass;
 
   /// Text color that reads on [accent2] buttons.
   Color get onAccent => accent2.computeLuminance() > 0.45 ? const Color(0xFF1A1410) : const Color(0xFFFFF6E8);
@@ -313,8 +329,36 @@ const StarTheme kHollow = StarTheme(
   ],
 );
 
+/// Early-2000s media player: a full-screen light show behind glossy glass
+/// panels and chrome buttons. Not clay on purpose (Jacob asked for it).
+const StarTheme kLightShow = StarTheme(
+  id: 'lightshow',
+  name: 'Light Show',
+  blurb: 'Old-school media player: glossy glass over a kaleidoscope light show.',
+  dark: true,
+  backdrop: BackdropKind.lightShow,
+  skin: Skin.glass,
+  motes: MoteStyle.none,
+  bg: Color(0xFF05070F),
+  bg2: Color(0xFF0A1122),
+  surface: Color(0xFF142448),
+  surfaceHi: Color(0xFF1D3870),
+  panel: Color(0xFF0C1732),
+  text: Color(0xFFEAF4FF),
+  subtext: Color(0xFFA3B8DA),
+  accent: Color(0xFF52D9FF),
+  accent2: Color(0xFF2A6EF0),
+  cool: Color(0xFF8FC8FF),
+  good: Color(0xFF3FBF66),
+  danger: Color(0xFFFF5470),
+  pebbles: [
+    Color(0xFF2A6EF0), Color(0xFF7A3FE0), Color(0xFF1FA6C8), Color(0xFFC03FB0),
+    Color(0xFF3FBF8A), Color(0xFF4A58D8), Color(0xFFE0603F), Color(0xFF2F8FE0),
+  ],
+);
+
 /// All themes. The first one is the default.
-const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest, kMusicBox, kReef, kHollow];
+const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest, kMusicBox, kReef, kHollow, kLightShow];
 
 /// The current theme's colors. Static getters so any widget can use them;
 /// the app rebuilds from the root when the theme changes.
@@ -336,8 +380,9 @@ class Clay {
   static Color get onAccent => current.onAccent;
   static List<Color> get pebbles => current.pebbles;
 
-  static const display = 'MysteryQuest';
-  static const storybook = 'IMFell';
+  /// Title and storybook fonts. The glass skin uses the plain sans.
+  static String? get display => current.glass ? null : 'MysteryQuest';
+  static String? get storybook => current.glass ? null : 'IMFell';
 
   static bool get _desktop => const {TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.linux}.contains(defaultTargetPlatform);
 
@@ -592,9 +637,19 @@ class Clay {
     );
   }
 
-  static TextStyle title(double size, {Color? color}) =>
-      TextStyle(fontFamily: display, fontSize: size, color: color ?? bone, height: 1.1);
+  static TextStyle title(double size, {Color? color}) => current.glass
+      // Chrome lettering with a soft blue glow.
+      ? TextStyle(
+          fontSize: size * 0.86,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
+          color: color ?? bone,
+          height: 1.15,
+          shadows: [Shadow(color: candle.withValues(alpha: 0.55), blurRadius: 10)],
+        )
+      : TextStyle(fontFamily: display, fontSize: size, color: color ?? bone, height: 1.1);
 
-  static TextStyle book(double size, {Color? color}) =>
-      TextStyle(fontFamily: storybook, fontSize: size, color: color ?? ash);
+  static TextStyle book(double size, {Color? color}) => current.glass
+      ? TextStyle(fontSize: size * 0.92, color: color ?? ash, height: 1.3)
+      : TextStyle(fontFamily: storybook, fontSize: size, color: color ?? ash);
 }

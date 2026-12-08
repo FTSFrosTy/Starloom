@@ -395,7 +395,7 @@ class PlayerBar extends StatelessWidget {
                                 icon: Icon(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: liked ? Clay.rose : Clay.ash, size: 20),
                                 onPressed: () => scope.user.toggleLike(song.id),
                               ),
-                              if (MediaQuery.sizeOf(context).width >= 1250)
+                              if (MediaQuery.sizeOf(context).width >= 1250 && Clay.current.backdrop != BackdropKind.lightShow)
                                 SizedBox(width: 110, child: ThemeVisualizer(player: player.player, height: 52)),
                             ]),
                           ),

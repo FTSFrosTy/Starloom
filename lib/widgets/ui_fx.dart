@@ -58,6 +58,7 @@ class MoteMotion {
         MoteStyle.notes => const MoteMotion(rush: 5, sizeMin: 2.2, sizeRange: 1.6, sway: 1.3),
         MoteStyle.bubbles => const MoteMotion(rush: 5, sizeMin: 1.4, sizeRange: 1.8, sway: 1.8),
         MoteStyle.spores => const MoteMotion(rush: 6, sizeMin: 1.0, sizeRange: 1.2, sway: 1.4),
+        MoteStyle.none => const MoteMotion(),
       };
 }
 
@@ -445,7 +446,7 @@ class _GlowPainter extends CustomPainter {
 /// brightens them, [speed] is how hard they're rushing. Apart from UiFx so
 /// it can be previewed and tested.
 void paintMotes(Canvas canvas, MoteStyle style, Iterable<Mote> motes, {required double show, required double bass, double speed = 1}) {
-  if (show <= 0.01) return;
+  if (show <= 0.01 || style == MoteStyle.none) return;
   final theme = Clay.current.id;
   final accent = Clay.candle;
   final glowPaint = Paint()..blendMode = Clay.current.dark ? BlendMode.plus : BlendMode.srcOver;
@@ -520,6 +521,8 @@ void paintMotes(Canvas canvas, MoteStyle style, Iterable<Mote> motes, {required 
         trail(m, hot, a * 0.6, m.size * 1.2);
         body.color = hot.withValues(alpha: a * 0.9);
         canvas.drawCircle(at, m.size * 0.7, body);
+      case MoteStyle.none:
+        break;
       case MoteStyle.embers:
         // Embers / fireflies: soft halo, a streak when they rush, a hot core.
         final c = theme == 'moonlit' && m.seed % 3 == 0 ? Clay.ghost : accent;

@@ -40,16 +40,23 @@ class ThemeVisualizer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Light Show: the whole background is the visualizer, so no strip;
+    // just a way into full screen.
+    if (Clay.current.backdrop == BackdropKind.lightShow) {
+      if (!expandable) return const SizedBox.shrink();
+      return Center(
+        child: TextButton.icon(
+          onPressed: () => _open(context),
+          icon: const Icon(Icons.open_in_full_rounded, size: 18),
+          label: const Text('Full-screen light show'),
+        ),
+      );
+    }
     return ValueListenableBuilder<String>(
       valueListenable: VisChoice.strip,
       builder: (context, choice, _) {
-        final trippy = Trippy.byName(choice);
-        Widget vis = trippy != null || choice == VisChoice.random
-            ? ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: TrippyView(key: const ValueKey('trippy'), player: player, preset: trippy, maxPixels: 480),
-              )
-            : _ClayVisualizer(player: player, style: VisStyle.byName(choice));
+        // Unknown (or an old trippy pick): the theme's own.
+        Widget vis = _ClayVisualizer(player: player, style: VisStyle.byName(choice));
         vis = SizedBox(height: height, width: double.infinity, child: vis);
         if (!expandable) return vis;
         return Stack(children: [
@@ -75,9 +82,11 @@ class VisChoice {
   static const theme = 'theme';
   static const random = 'random';
 
-  /// The small visualizer: [theme] (the theme's own), a [VisStyle] name,
-  /// a [Trippy] name or [random].
+  /// The small visualizer: [theme] (the theme's own) or a [VisStyle] name.
   static final strip = ValueNotifier<String>(theme);
+
+  /// The Light Show theme's background: a [Trippy] name or [random].
+  static final lightShow = ValueNotifier<String>(random);
 
   /// The full-screen visualizer: a [Trippy] name or [random].
   static final fullscreen = ValueNotifier<String>(random);

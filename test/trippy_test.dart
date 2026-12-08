@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
+import 'package:starloom/theme/palette.dart';
 import 'package:starloom/widgets/clay.dart';
+import 'package:starloom/widgets/scenery.dart';
 import 'package:starloom/widgets/trippy.dart';
 import 'package:starloom/widgets/visualizer.dart';
 
@@ -128,40 +130,68 @@ void main() {
     }
   });
 
-  testWidgets('the strip and the full screen run, switch presets and close', (tester) async {
+  testWidgets('the clay strip opens the full screen, which switches presets and closes', (tester) async {
     // Never disposed, like the app's own (disposing waits on mpv).
     final player = Player();
     StopMotion.instance.onScreen.value = true;
-    VisChoice.strip.value = 'kaleidoscope';
-    addTearDown(() => VisChoice.strip.value = VisChoice.theme);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: Center(child: ThemeVisualizer(player: player, height: 110, expandable: true))),
     ));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byType(TrippyView), findsOneWidget);
+    expect(find.byType(TrippyView), findsNothing);
 
     await tester.tap(find.byTooltip('Full-screen visualizer'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('Random'), findsWidgets);
+    expect(find.byType(TrippyView), findsOneWidget);
     expect(tester.takeException(), isNull);
-    expect(find.byType(TrippyView, skipOffstage: false), findsNWidgets(2));
 
     await tester.tap(find.text('Vortex'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(VisChoice.fullscreen.value, 'vortex');
-    expect(tester.takeException(), isNull);
 
     await tester.tap(find.byTooltip('Close (Esc)'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(TrippyView), findsOneWidget);
-
-    // Back to a clay one.
-    VisChoice.strip.value = 'jellyfish';
-    await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(TrippyView), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('Light Show: the background runs the show and the strip becomes a button', (tester) async {
+    final player = Player();
+    StopMotion.instance.onScreen.value = true;
+    Clay.current = kLightShow;
+    addTearDown(() => Clay.current = kMoonlit);
+    await tester.pumpWidget(MaterialApp(
+      theme: Clay.theme(),
+      home: Scaffold(
+        body: Backdrop(child: Center(child: ThemeVisualizer(player: player, height: 110, expandable: true))),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(LightShowBackground), findsOneWidget);
+    expect(find.text('Full-screen light show'), findsOneWidget);
+    await tester.tap(find.text('Full-screen light show'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(TrippyView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  test('glass skin: Light Show is glass, everything else clay', () {
+    expect(kLightShow.glass, isTrue);
+    expect(kLightShow.backdrop, BackdropKind.lightShow);
+    for (final t in kThemes.where((t) => t != kLightShow)) {
+      expect(t.skin, Skin.clay, reason: t.id);
+    }
+    Clay.current = kLightShow;
+    expect(Clay.display, isNull);
+    Clay.current = kMoonlit;
+    expect(Clay.display, 'MysteryQuest');
   });
 }

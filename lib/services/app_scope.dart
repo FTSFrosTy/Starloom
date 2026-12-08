@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/panels.dart';
+import '../widgets/trippy.dart' show LightShowBackground, Trippy;
 import '../widgets/visualizer.dart' show VisChoice;
 import 'eq.dart';
 import 'library.dart';
@@ -38,6 +39,9 @@ class AppPrefs extends ChangeNotifier {
   String visualizer = VisChoice.theme;
   String fullVisualizer = VisChoice.random;
 
+  /// The Light Show theme's background style (a Trippy name or 'random').
+  String lightShow = VisChoice.random;
+
   /// PC side panels (Your Library collapsed, right panel open + tab).
   Map<String, Object?> panels = const {};
 
@@ -57,9 +61,12 @@ class AppPrefs extends ChangeNotifier {
       panels = ((raw['panels'] as Map?) ?? const {}).cast<String, Object?>();
       visualizer = (raw['visualizer'] as String?) ?? visualizer;
       fullVisualizer = (raw['fullVisualizer'] as String?) ?? fullVisualizer;
+      lightShow = (raw['lightShow'] as String?) ?? lightShow;
     }
     VisChoice.strip.value = visualizer;
     VisChoice.fullscreen.value = fullVisualizer;
+    VisChoice.lightShow.value = lightShow;
+    LightShowBackground.choice = Trippy.byName(lightShow);
     VisChoice.onChange = () {
       visualizer = VisChoice.strip.value;
       fullVisualizer = VisChoice.fullscreen.value;
@@ -82,6 +89,7 @@ class AppPrefs extends ChangeNotifier {
         'panels': panels,
         'visualizer': visualizer,
         'fullVisualizer': fullVisualizer,
+        'lightShow': lightShow,
       };
 
   /// Restores the PC panels and keeps them saved as they change.
@@ -142,6 +150,14 @@ class AppPrefs extends ChangeNotifier {
   Future<void> setVisualizer(String v) {
     visualizer = v;
     VisChoice.strip.value = v;
+    return _save();
+  }
+
+  /// The Light Show theme's background: a Trippy name or 'random'.
+  Future<void> setLightShow(String v) {
+    lightShow = v;
+    VisChoice.lightShow.value = v;
+    LightShowBackground.choice = Trippy.byName(v);
     return _save();
   }
 

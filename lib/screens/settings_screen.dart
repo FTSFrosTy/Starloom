@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -211,6 +212,8 @@ class SettingsScreen extends StatelessWidget {
                                   ? Image.asset(t.plate!, fit: BoxFit.cover, cacheWidth: 300)
                                   : t.id == kMoonlit.id
                                       ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
+                                      : t.backdrop == BackdropKind.lightShow
+                                          ? ColoredBox(color: Colors.black, child: CustomPaint(size: Size.infinite, painter: _LightShowSwatch()))
                                       // Painted-set themes show off their visualizer.
                                       : Padding(
                                           padding: const EdgeInsets.fromLTRB(6, 40, 6, 8),
@@ -232,31 +235,37 @@ class SettingsScreen extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 8, bottom: 6),
                   child: Text(
                       'Moonlit is the original. Gothic Town, Ghost Town, Snow Village and Harvest are real 3D clay sets, built and lit in Blender. '
-                      'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles.',
+                      'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles. '
+                      'Light Show swaps the clay for glossy glass over a full-screen light show.',
                       style: Clay.book(14)),
                 ),
                 const SizedBox(height: 8),
-                Text('Visualizer', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text('Tap the visualizer on the player for full screen. Trippy ones are mirrored, colourful light shows.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final (id, label) in [
-                    (VisChoice.theme, 'Match theme'),
-                    for (final v in VisStyle.values) (v.name, v.label),
-                  ])
-                    ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
-                ]),
-                const SizedBox(height: 8),
-                Text('Trippy', style: TextStyle(color: Clay.ash, fontWeight: FontWeight.w600, fontSize: 12.5)),
-                const SizedBox(height: 6),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final (id, label) in [
-                    (VisChoice.random, 'Random'),
-                    for (final t in Trippy.values) (t.name, t.label),
-                  ])
-                    ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
-                ]),
+                if (Clay.current.backdrop == BackdropKind.lightShow) ...[
+                  Text('Light show', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text('What plays behind the app. Random changes style every so often, on a drop when it can.',
+                      style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final (id, label) in [
+                      (VisChoice.random, 'Random'),
+                      for (final t in Trippy.values) (t.name, t.label),
+                    ])
+                      ChoiceChip(label: Text(label), selected: scope.prefs.lightShow == id, onSelected: (_) => scope.prefs.setLightShow(id)),
+                  ]),
+                ] else ...[
+                  Text('Visualizer', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text('The little one on the player. Tap it there for a full-screen light show.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final (id, label) in [
+                      (VisChoice.theme, 'Match theme'),
+                      for (final v in VisStyle.values) (v.name, v.label),
+                    ])
+                      ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
+                  ]),
+                ],
                 ListenableBuilder(
                   listenable: scope.covers,
                   builder: (context, _) => SwitchListTile(
@@ -690,4 +699,20 @@ class _YouTubeAccountRowState extends State<_YouTubeAccountRow> {
       },
     );
   }
+}
+
+/// A still kaleidoscope for the Light Show theme's card.
+class _LightShowSwatch extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sim = TrippySim(random: math.Random(4));
+    sim.feed(List.generate(20, (i) => 0.75 - i * 0.02));
+    for (var i = 0; i < 40; i++) {
+      sim.step(1 / 60);
+    }
+    paintTrippyShapes(canvas, Trippy.kaleidoscope, sim, size);
+  }
+
+  @override
+  bool shouldRepaint(_LightShowSwatch old) => false;
 }

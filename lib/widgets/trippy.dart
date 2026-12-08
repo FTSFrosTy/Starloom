@@ -361,9 +361,135 @@ Trippy nextRandomTrippy(Trippy current, math.Random rnd) {
   return others[rnd.nextInt(others.length)];
 }
 
-/// Runs a trippy visualizer with feedback trails. Renders off screen at a
-/// capped resolution (it's meant to be soft), and stops completely while
-/// the app is off screen.
+/// Drives one trippy picture: listens to the music, steps the sim and
+/// renders frames into [frame]. Runs only while it has [clients] and the
+/// app is on screen, and rests on its last frame after a few seconds of
+/// silence. Used by [TrippyView] (one each) and the Light Show theme's
+/// background (one shared by every screen).
+class TrippyEngine {
+  TrippyEngine({this.maxPixels = 720, Trippy? preset}) : _choice = preset {
+    _preset = preset ?? Trippy.values[sim.rnd.nextInt(Trippy.values.length)];
+    showing.value = _preset;
+    _ticker = Ticker(_tick, debugLabel: 'trippy');
+    StopMotion.instance.onScreen.addListener(_update);
+  }
+
+  final int maxPixels;
+  final sim = TrippySim();
+  final frame = ValueNotifier<ui.Image?>(null);
+
+  /// The preset on screen (Random's current pick too).
+  final showing = ValueNotifier<Trippy?>(null);
+  late final Ticker _ticker;
+  Player? _player;
+  StreamSubscription<FftFrame>? _sub;
+  Duration _last = Duration.zero;
+  Size _size = Size.zero;
+  double _dpr = 1;
+  Trippy? _choice;
+  late Trippy _preset;
+  double _since = 0;
+  double _quiet = 0;
+  int _clients = 0;
+  bool _disposed = false;
+
+  Trippy get preset => _preset;
+
+  /// Null = Random: switches every 20–40 s, sooner on a big drop.
+  set choice(Trippy? t) {
+    _choice = t;
+    if (t != null && t != _preset) {
+      _preset = t;
+      _since = 0;
+      showing.value = t;
+    }
+  }
+
+  void attach(Player player) {
+    if (identical(player, _player)) return;
+    _sub?.cancel();
+    _sub = null;
+    _player = player;
+    _update();
+  }
+
+  void layout(Size size, double dpr) {
+    if (size == _size && dpr == _dpr) return;
+    _size = size;
+    _dpr = dpr;
+    _update();
+  }
+
+  void addClient() {
+    _clients++;
+    _update();
+  }
+
+  void removeClient() {
+    _clients = math.max(0, _clients - 1);
+    _update();
+  }
+
+  bool get _wanted => _clients > 0 && StopMotion.instance.onScreen.value && _player != null && !_disposed;
+
+  void _update() {
+    if (!_wanted) {
+      _sub?.cancel();
+      _sub = null;
+      if (_ticker.isActive) _ticker.stop();
+      return;
+    }
+    _sub ??= _player!.stream.fft.listen((f) {
+      sim.feed(f.bands);
+      // Woken from a rest by sound.
+      if (!_ticker.isActive && _wanted && f.bands.any((b) => b > 0.02)) _start();
+    });
+    if (!_ticker.isActive && !_size.isEmpty) _start();
+  }
+
+  void _start() {
+    _quiet = 0;
+    _last = Duration.zero;
+    _ticker.start();
+  }
+
+  void _tick(Duration now) {
+    final dt = _last == Duration.zero ? 1 / 60 : ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    _last = now;
+    if (_size.isEmpty) return;
+    sim.step(dt);
+
+    // Random: move on after a while, preferring the moment of a drop.
+    _since += dt;
+    final kicks = sim.takeKicks();
+    if (_choice == null && (_since > 40 || (_since > 20 && kicks > 0 && sim.bass > 0.7))) {
+      _preset = nextRandomTrippy(_preset, sim.rnd);
+      _since = 0;
+      showing.value = _preset;
+    }
+
+    // Silence: settle into the soft idle look, then rest on that frame.
+    _quiet = sim.silent ? _quiet + dt : 0;
+
+    final scale = math.min(1.0, maxPixels / (math.max(_size.width, _size.height) * _dpr)) * _dpr;
+    final prev = frame.value;
+    frame.value = renderTrippyFrame(prev, _preset, sim, _size, scale, dt);
+    prev?.dispose();
+    if (_quiet > 4) _ticker.stop(); // sound wakes it again
+  }
+
+  void dispose() {
+    _disposed = true;
+    StopMotion.instance.onScreen.removeListener(_update);
+    _ticker.dispose();
+    _sub?.cancel();
+    frame.value?.dispose();
+    frame.dispose();
+    showing.dispose();
+  }
+}
+
+/// A trippy visualizer filling its box, with its own [TrippyEngine].
 class TrippyView extends StatefulWidget {
   const TrippyView({super.key, required this.player, this.preset, this.onPreset, this.maxPixels = 720});
 
@@ -382,104 +508,95 @@ class TrippyView extends StatefulWidget {
   State<TrippyView> createState() => _TrippyViewState();
 }
 
-class _TrippyViewState extends State<TrippyView> with SingleTickerProviderStateMixin {
-  final sim = TrippySim();
-  final _frame = ValueNotifier<ui.Image?>(null);
-  late final Ticker _ticker = createTicker(_tick);
-  StreamSubscription<FftFrame>? _sub;
-  Duration _last = Duration.zero;
-  Size _size = Size.zero;
-  double _dpr = 1;
-  late Trippy _preset = widget.preset ?? Trippy.values[sim.rnd.nextInt(Trippy.values.length)];
-  double _since = 0;
-  double _quiet = 0;
-
-  Trippy get preset => _preset;
+class _TrippyViewState extends State<TrippyView> {
+  late final engine = TrippyEngine(maxPixels: widget.maxPixels, preset: widget.preset);
 
   @override
   void initState() {
     super.initState();
-    StopMotion.instance.onScreen.addListener(_screen);
-    _screen();
-    WidgetsBinding.instance.addPostFrameCallback((_) => widget.onPreset?.call(_preset));
+    engine.attach(widget.player);
+    engine.showing.addListener(_told);
+    engine.addClient();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _told());
+  }
+
+  void _told() {
+    if (!mounted) return;
+    final t = engine.showing.value;
+    if (t != null) widget.onPreset?.call(t);
   }
 
   @override
   void didUpdateWidget(TrippyView old) {
     super.didUpdateWidget(old);
-    if (widget.preset != null && widget.preset != _preset) {
-      _preset = widget.preset!;
-      _since = 0;
-    }
-  }
-
-  void _screen() {
-    if (StopMotion.instance.onScreen.value) {
-      _sub ??= widget.player.stream.fft.listen((f) {
-        sim.feed(f.bands);
-        // Woken from a rest by sound.
-        if (!_ticker.isActive && StopMotion.instance.onScreen.value && f.bands.any((b) => b > 0.02)) {
-          _quiet = 0;
-          _last = Duration.zero;
-          _ticker.start();
-        }
-      });
-      if (!_ticker.isActive) {
-        _last = Duration.zero;
-        _ticker.start();
-      }
-    } else {
-      _sub?.cancel();
-      _sub = null;
-      if (_ticker.isActive) _ticker.stop();
-    }
-  }
-
-  void _tick(Duration now) {
-    final dt = _last == Duration.zero ? 1 / 60 : ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
-    _last = now;
-    if (_size.isEmpty) return;
-    sim.step(dt);
-
-    // Random: move on after a while, preferring the moment of a drop.
-    _since += dt;
-    final kicks = sim.takeKicks();
-    if (widget.preset == null && (_since > 40 || (_since > 20 && kicks > 0 && sim.bass > 0.7))) {
-      _preset = nextRandomTrippy(_preset, sim.rnd);
-      _since = 0;
-      widget.onPreset?.call(_preset);
-    }
-
-    // Silence: settle into the soft idle look, then rest on that frame.
-    _quiet = sim.silent ? _quiet + dt : 0;
-
-    final scale = math.min(1.0, widget.maxPixels / (math.max(_size.width, _size.height) * _dpr)) * _dpr;
-    final prev = _frame.value;
-    _frame.value = renderTrippyFrame(prev, _preset, sim, _size, scale, dt);
-    prev?.dispose();
-    if (_quiet > 4) _ticker.stop(); // resumes when the screen state changes
+    engine.choice = widget.preset;
+    engine.attach(widget.player);
   }
 
   @override
   void dispose() {
-    StopMotion.instance.onScreen.removeListener(_screen);
-    _ticker.dispose();
-    _sub?.cancel();
-    _frame.value?.dispose();
-    _frame.dispose();
+    engine.showing.removeListener(_told);
+    engine.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    _dpr = MediaQuery.devicePixelRatioOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(builder: (context, box) {
-      final s = box.biggest;
-      if (s != _size) {
-        _size = s;
-        if (!_ticker.isActive && StopMotion.instance.onScreen.value) _screen();
-      }
-      return RepaintBoundary(child: CustomPaint(size: s, painter: _FramePainter(_frame)));
+      engine.layout(box.biggest, dpr);
+      return RepaintBoundary(child: CustomPaint(size: box.biggest, painter: _FramePainter(engine.frame)));
+    });
+  }
+}
+
+/// The Light Show theme's background: one shared engine behind every
+/// screen. Screens hidden under another page stop asking for frames.
+class LightShowBackground extends StatefulWidget {
+  const LightShowBackground({super.key, required this.player});
+
+  final Player? player;
+
+  /// Shared by every screen; follows VisChoice-style [choice].
+  static final engine = TrippyEngine(maxPixels: 640);
+
+  /// Which preset the background runs (null = Random).
+  static set choice(Trippy? t) => engine.choice = t;
+
+  @override
+  State<LightShowBackground> createState() => _LightShowBackgroundState();
+}
+
+class _LightShowBackgroundState extends State<LightShowBackground> {
+  bool _client = false;
+
+  void _set(bool on) {
+    if (on == _client) return;
+    _client = on;
+    on ? LightShowBackground.engine.addClient() : LightShowBackground.engine.removeClient();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Muted (e.g. under the full-screen visualizer or another page): rest.
+    _set(TickerMode.valuesOf(context).enabled);
+  }
+
+  @override
+  void dispose() {
+    _set(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.player;
+    if (p != null) LightShowBackground.engine.attach(p);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, box) {
+      LightShowBackground.engine.layout(box.biggest, dpr);
+      return RepaintBoundary(child: CustomPaint(size: box.biggest, painter: _FramePainter(LightShowBackground.engine.frame)));
     });
   }
 }

@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 import 'fx.dart';
+import '../services/app_scope.dart';
 import '../services/beat.dart';
+import 'trippy.dart';
 
 /// The moonlit model set behind every screen: crooked moon, twinkling
 /// stars, lumpy hills, a bare tree and a few moths, all stepping at 12 fps.
@@ -26,7 +28,24 @@ class Backdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (t.backdrop == BackdropKind.plate && t.plate != null)
+        if (t.backdrop == BackdropKind.lightShow) ...[
+          ColoredBox(color: t.bg),
+          // The light show stops with the app's animations (Reduce motion).
+          if (moving) LightShowBackground(player: context.getInheritedWidgetOfExactType<AppScope>()?.player.player),
+          if (scrim)
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [t.bg.withValues(alpha: 0.25), t.bg.withValues(alpha: 0.45), t.bg.withValues(alpha: 0.7)],
+                    stops: const [0.0, 0.5, 1.0],
+                  ),
+                ),
+              ),
+            ),
+        ] else if (t.backdrop == BackdropKind.plate && t.plate != null)
           _Plate(theme: t, animate: moving, scrim: scrim)
         else ...[
           RepaintBoundary(child: CustomPaint(painter: _SetPainter(animate: moving))),

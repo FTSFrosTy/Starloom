@@ -141,6 +141,68 @@ Path _smoothClosed(List<Offset> p) {
   return path;
 }
 
+/// The gloss on a glass piece already filled with its colour: a bright
+/// reflection over the top half, a lit top edge and a thin chrome rim.
+void paintGlassFinish(Canvas canvas, Path path, Rect rect, {double pressed = 0}) {
+  canvas.save();
+  canvas.clipPath(path);
+  // The classic glossy-button reflection: the top half, cut straight
+  // across (big panels just get a band along the top).
+  final shineH = math.min(rect.height * 0.5, 30.0);
+  final shine = Rect.fromLTWH(rect.left, rect.top, rect.width, shineH);
+  canvas.drawRect(
+    shine,
+    Paint()
+      ..shader = ui.Gradient.linear(rect.topCenter, Offset(rect.center.dx, rect.top + shineH),
+          [Colors.white.withValues(alpha: 0.3 * (1 - pressed * 0.6)), Colors.white.withValues(alpha: 0.05)]),
+  );
+  // A glow coming up from the bottom edge, like lit glass.
+  canvas.drawRect(
+    Rect.fromLTWH(rect.left, rect.bottom - rect.height * 0.35, rect.width, rect.height * 0.35),
+    Paint()
+      ..shader = ui.Gradient.linear(Offset(rect.center.dx, rect.bottom), Offset(rect.center.dx, rect.bottom - rect.height * 0.35),
+          [Clay.candle.withValues(alpha: 0.16), Clay.candle.withValues(alpha: 0)]),
+  );
+  canvas.restore();
+  canvas.drawPath(
+    path,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter,
+          [Colors.white.withValues(alpha: 0.6), Clay.candle.withValues(alpha: 0.25), Colors.white.withValues(alpha: 0.3)], const [0, 0.5, 1]),
+  );
+}
+
+/// A whole glass piece in [color]: tinted see-through body, shadow, gloss.
+void paintGlass(Canvas canvas, Rect rect, Color color, {double radius = 14, double depth = 6, double pressed = 0}) {
+  if (rect.isEmpty) return;
+  final r = math.min(radius, rect.shortestSide / 2);
+  final rr = RRect.fromRectAndRadius(rect, Radius.circular(r));
+  if (depth > 0) {
+    canvas.drawRRect(
+      rr.shift(Offset(0, depth * 0.5)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.45)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, depth * 0.7),
+    );
+  }
+  canvas.drawRRect(
+    rr,
+    Paint()
+      ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+        Color.lerp(color, Colors.white, 0.14)!.withValues(alpha: 0.86),
+        color.withValues(alpha: 0.8),
+        Color.lerp(color, Colors.black, 0.35)!.withValues(alpha: 0.88),
+      ], const [0, 0.5, 1]),
+  );
+  paintGlassFinish(canvas, Path()..addRRect(rr), rect, pressed: pressed);
+}
+
+/// Corner radius a glass piece uses for a clay piece of [squareness].
+double glassRadius(Size size, double squareness) =>
+    squareness < 3 ? size.shortestSide / 2 : (squareness <= 3.5 ? size.height / 2 : math.min(18.0, size.shortestSide * 0.24));
+
 /// Paints one piece of shaded plasticine.
 class ClayPainter extends CustomPainter {
   ClayPainter({
@@ -166,6 +228,10 @@ class ClayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    if (Clay.current.glass) {
+      paintGlass(canvas, Offset.zero & size, color, radius: glassRadius(size, squareness), depth: depth, pressed: pressed);
+      return;
+    }
     final frame = boil ? StopMotion.instance.frame : 0;
     final path = clayPath(size, seed: seed, wobble: wobble, squareness: squareness, boilFrame: frame);
     final rect = Offset.zero & size;
@@ -270,7 +336,7 @@ class ClayBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = color ?? Clay.bruise;
-    if (!ClayBox.sculpted) {
+    if (!ClayBox.sculpted || Clay.current.glass) {
       return RepaintBoundary(
         child: CustomPaint(
           painter: ClayPainter(color: c, seed: seed, wobble: wobble, squareness: squareness, depth: depth, boil: boil, pressed: pressed),
@@ -827,8 +893,9 @@ class _ClayTitleState extends State<ClayTitle> with SingleTickerProviderStateMix
     final style = Clay.title(widget.size).copyWith(
       shadows: const [Shadow(color: Colors.black54, offset: Offset(0, 3), blurRadius: 6)],
     );
-    // Very long titles just get the plain (still styled) text.
-    if (widget.text.length > 40) return Text(widget.text, style: style);
+    // Very long titles just get the plain (still styled) text; glass
+    // lettering doesn't wobble.
+    if (widget.text.length > 40 || Clay.current.glass) return Text(widget.text, style: Clay.current.glass ? Clay.title(widget.size) : style);
     final chars = widget.text.characters.toList();
     final seed = widget.text.hashCode;
     return ListenableBuilder(

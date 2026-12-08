@@ -44,13 +44,17 @@ class ClayBorder extends OutlinedBorder {
   Path getInnerPath(Rect rect, {TextDirection? textDirection}) => getOuterPath(rect.deflate(side.width), textDirection: textDirection);
 
   @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => clayRectPath(rect.size, radius, seed: seed, wobble: wobble).shift(rect.topLeft);
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
+      // Glass is machine-cut: a clean rounded rectangle.
+      clayRectPath(rect.size, radius, seed: seed, wobble: Clay.current.glass ? 0 : wobble).shift(rect.topLeft);
 
   @override
   void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
     if (rect.isEmpty) return;
     final path = getOuterPath(rect, textDirection: textDirection);
-    if (rim) {
+    if (rim && Clay.current.glass) {
+      paintGlassFinish(canvas, path, rect);
+    } else if (rim) {
       canvas.save();
       canvas.clipPath(path);
       // Top lip: light catching the rounded upper edge.

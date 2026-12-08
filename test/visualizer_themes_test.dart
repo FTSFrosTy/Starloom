@@ -87,7 +87,7 @@ void main() {
   });
 
   test('new themes are readable: text, subtext, accent and buttons', () {
-    for (final t in [kMusicBox, kReef, kHollow]) {
+    for (final t in [kMusicBox, kReef, kHollow, kLightShow]) {
       for (final bg in [t.bg, t.bg2, t.panel, t.surface]) {
         expect(contrast(t.text, bg), greaterThanOrEqualTo(7), reason: '${t.id} text');
       }
