@@ -145,6 +145,13 @@ Uint8List _buildQuery(String name) {
   return (labels.join('.'), after ?? pos);
 }
 
+/// For tests: the speakers in one mDNS answer packet.
+List<CastDevice> parseCastResponseForTest(Uint8List d, String from) => _parseResponse(d, from);
+
+/// For tests: a Cast message frame body and what reading it back gives.
+Uint8List encodeCastMessageForTest(String source, String dest, String ns, String payload) => _encode(source, dest, ns, payload);
+(String, String, String) decodeCastMessageForTest(Uint8List d) => _decode(d);
+
 List<CastDevice> _parseResponse(Uint8List d, String from) {
   if (d.length < 12) return const [];
   int u16(int o) => (d[o] << 8) | d[o + 1];
@@ -161,6 +168,8 @@ List<CastDevice> _parseResponse(Uint8List d, String from) {
   for (var i = 0; i < total && pos + 10 <= d.length; i++) {
     final (name, p) = _readName(d, pos);
     pos = p;
+    // A cut-off record (some devices send odd packets): keep what we have.
+    if (pos + 10 > d.length) break;
     final type = u16(pos);
     final rdlen = u16(pos + 8);
     final rd = pos + 10;
