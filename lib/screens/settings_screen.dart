@@ -56,7 +56,26 @@ class SettingsScreen extends StatelessWidget {
                         : IconButton(
                             tooltip: 'Remove folder',
                             icon: Icon(Icons.close_rounded, color: Clay.ash),
-                            onPressed: () => lib.removeSource(src.id),
+                            onPressed: () async {
+                              final n = lib.songs.where((s) => s.id.startsWith('${src.id}::')).length;
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                useRootNavigator: true,
+                                builder: (d) => AlertDialog(
+                                  title: Text('Remove "${src.label}"?', style: Clay.title(22)),
+                                  content: Text(
+                                    '${n == 1 ? 'Its 1 song leaves' : 'Its $n songs leave'} your library, but the files stay where they are. '
+                                    'Add the same folder again later and they come back into your playlists and likes.',
+                                    style: TextStyle(color: Clay.bone),
+                                  ),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+                                    TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Remove')),
+                                  ],
+                                ),
+                              );
+                              if (ok == true) await lib.removeSource(src.id);
+                            },
                           ),
                   ),
                 if (lib.sources.isEmpty)

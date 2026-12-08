@@ -148,6 +148,12 @@ class Library extends ChangeNotifier {
         sources.add(LibrarySource.fromJson((s as Map).cast<String, Object?>()));
       }
     }
+    final rawRemoved = await _storage.read('removed_sources.json');
+    if (rawRemoved is Map) {
+      rawRemoved.forEach((k, v) {
+        if (k is String && v is String) _removed[k] = v;
+      });
+    }
     final rawSongs = await _storage.read('library.json');
     if (rawSongs is List) {
       _setSongs(rawSongs.map((e) => Song.fromJson((e as Map).cast<String, Object?>())).toList());
@@ -212,21 +218,32 @@ class Library extends ChangeNotifier {
   /// Ask the user for a folder. Returns an error message, or null on success/cancel.
   Future<String?> addFolder() async {
     try {
-      final LibrarySource src;
-      final id = _newId();
       if (Platform.isIOS) {
         final picked = await StarloomFolders.pick();
         if (picked == null) return null;
-        src = LibrarySource(id: id, kind: SourceKind.picked, label: picked.name, path: picked.path, bookmark: picked.bookmark);
-      } else {
-        final path = await fs.getDirectoryPath(confirmButtonText: 'Use this folder');
-        if (path == null) return null;
-        src = LibrarySource(id: id, kind: SourceKind.picked, label: p.basename(path), path: path);
+        return await addFolderAt(picked.path, label: picked.name, bookmark: picked.bookmark);
       }
-      final clash = _overlap(src.path);
+      final path = await fs.getDirectoryPath(confirmButtonText: 'Use this folder');
+      if (path == null) return null;
+      return await addFolderAt(path);
+    } catch (e) {
+      return 'Couldn\'t add that folder: $e';
+    }
+  }
+
+  /// Adds [path] as a music folder. A folder that was removed before gets
+  /// its old id back, so its songs keep their place in playlists, likes
+  /// and play counts. Returns an error message, or null.
+  Future<String?> addFolderAt(String path, {String? label, String? bookmark}) async {
+    try {
+      final clash = _overlap(path);
       if (clash != null) return clash;
+      final old = _removed.remove(_norm(path));
+      final id = old != null && !sources.any((s) => s.id == old) ? old : _newId();
+      final src = LibrarySource(id: id, kind: SourceKind.picked, label: label ?? p.basename(path), path: path, bookmark: bookmark);
       sources.add(src);
       await _saveSources();
+      await _storage.write('removed_sources.json', _removed);
       notifyListeners();
       await rescan();
       _startWatching();
@@ -236,17 +253,20 @@ class Library extends ChangeNotifier {
     }
   }
 
+  /// Folders you removed (normalized path -> their old id).
+  final Map<String, String> _removed = {};
+
+  static String _norm(String x) {
+    final n = p.normalize(x);
+    return Platform.isWindows ? n.toLowerCase() : n;
+  }
+
   /// Adding a folder that's already covered (or that covers one you have)
   /// would list every song twice.
   String? _overlap(String path) {
-    String norm(String x) {
-      final n = p.normalize(x);
-      return Platform.isWindows ? n.toLowerCase() : n;
-    }
-
-    final want = norm(path);
+    final want = _norm(path);
     for (final s in sources) {
-      final have = norm(s.path);
+      final have = _norm(s.path);
       if (have == want) return 'That folder is already in your library.';
       if (p.isWithin(have, want)) return 'That folder is already inside "${s.label}", which is in your library.';
       if (p.isWithin(want, have)) {
@@ -269,6 +289,10 @@ class Library extends ChangeNotifier {
 
   Future<void> removeSource(String id) async {
     _watches.remove(id)?.cancel();
+    for (final s in sources) {
+      if (s.id == id && s.kind == SourceKind.picked) _removed[_norm(s.path)] = id;
+    }
+    await _storage.write('removed_sources.json', _removed);
     sources.removeWhere((s) => s.id == id);
     _setSongs(_songs.where((s) => !s.id.startsWith('$id::')).toList());
     await _saveSources();
