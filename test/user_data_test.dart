@@ -95,4 +95,22 @@ void main() {
     expect(d.isLiked('a'), isTrue);
     expect(d.isLiked('b'), isFalse);
   });
+
+  test('a moved song keeps its plays and is listed once in recents', () async {
+    final d = await open({
+      'plays': {'old': 3, 'new': 1},
+      'recent': ['x', 'new', 'old', 'y'],
+    });
+    d.remapIds({'old': 'new'});
+    expect(d.plays, {'new': 4});
+    expect(d.recent, ['x', 'new', 'y']);
+
+    final e = await open({'recent': ['old', 'x', 'new']});
+    e.remapIds({'old': 'new'});
+    expect(e.recent, ['new', 'x']);
+
+    final f = await open({'recent': ['a', 'old']});
+    f.remapIds({'old': 'b'});
+    expect(f.recent, ['a', 'b']);
+  });
 }

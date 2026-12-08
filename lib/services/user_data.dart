@@ -198,7 +198,14 @@ class UserData extends ChangeNotifier {
       }
       final r = recent.indexOf(e.key);
       if (r >= 0) {
-        recent[r] = e.value;
+        // Listed once, where the newer of the two was.
+        final other = recent.indexOf(e.value);
+        if (other >= 0 && other < r) {
+          recent.removeAt(r);
+        } else {
+          if (other >= 0) recent.removeAt(other);
+          recent[recent.indexOf(e.key)] = e.value;
+        }
         changed = true;
       }
     }
