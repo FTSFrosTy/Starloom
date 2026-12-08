@@ -41,7 +41,11 @@ class WatchBridge extends ChangeNotifier {
   /// Song keys already sent (or on their way).
   final Set<String> _sent = {};
 
-  bool get available => Platform.isIOS;
+  bool get available => Platform.isIOS || debugAvailable;
+
+  /// Tests run on Linux; this lets them drive the iPhone side.
+  @visibleForTesting
+  static bool debugAvailable = false;
 
   Future<void> init() async {
     if (!available) return;
@@ -153,6 +157,10 @@ class WatchBridge extends ChangeNotifier {
     for (final s in songsOf(id)) {
       final key = SyncService.keyOf(s);
       if (_sent.contains(key) || !_sendable(s)) continue;
+      // Claimed before the copy starts: a second sync running at the same
+      // time (new songs arriving while you add a playlist) skips it instead
+      // of sending the same file to the watch twice.
+      _sent.add(key);
       try {
         await _ch.invokeMethod('sendFile', {
           'path': s.path,
@@ -165,9 +173,9 @@ class WatchBridge extends ChangeNotifier {
             'ext': p.extension(s.path).toLowerCase().replaceFirst('.', ''),
           },
         });
-        _sent.add(key);
         queued++;
       } catch (e) {
+        _sent.remove(key);
         lastError = '${s.title}: $e';
       }
     }
@@ -211,6 +219,9 @@ class WatchBridge extends ChangeNotifier {
       await _ch.invokeMethod('context', {
         'playlists': [
           for (final e in onWatch.entries)
+            // A playlist deleted on the phone leaves the watch too (and the
+            // watch frees the space its songs used).
+            if (e.key == 'liked' || e.key == 'all' || _playlists.byId(e.key) != null)
             {
               'id': e.key,
               'name': switch (e.key) {
