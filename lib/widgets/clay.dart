@@ -689,6 +689,7 @@ class ClaySlider extends StatefulWidget {
     this.color,
     this.thickness = 36,
     this.centerZero = false,
+    this.zeroAt = 0.5,
     this.seed = 9,
     this.label,
     this.valueText,
@@ -713,6 +714,10 @@ class ClaySlider extends StatefulWidget {
 
   /// Fill from the middle (for +/- dB sliders) instead of from the start.
   final bool centerZero;
+
+  /// Where 0 sits (0..1) when [centerZero] is on. Not always the middle:
+  /// Treble runs -6..+9 dB, so its 0 is at 0.4.
+  final double zeroAt;
   final int seed;
 
   @override
@@ -809,6 +814,7 @@ class _ClaySliderState extends State<ClaySlider> {
                 color: widget.color ?? Clay.candle,
                 knob: widget.thickness * 0.8,
                 centerZero: widget.centerZero,
+                zeroAt: widget.zeroAt.clamp(0.0, 1.0),
                 active: _dragging,
                 seed: widget.seed,
               ),
@@ -828,6 +834,7 @@ class _ClaySliderPainter extends CustomPainter {
     required this.color,
     required this.knob,
     required this.centerZero,
+    required this.zeroAt,
     required this.active,
     required this.seed,
   });
@@ -837,6 +844,7 @@ class _ClaySliderPainter extends CustomPainter {
   final Color color;
   final double knob;
   final bool centerZero;
+  final double zeroAt;
   final bool active;
   final int seed;
 
@@ -854,18 +862,25 @@ class _ClaySliderPainter extends CustomPainter {
       ..strokeWidth = groove
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(a, b, groovePaint);
+    // Its soft highlight stays inside the groove's rounded ends (it used to
+    // peek out as a stray dot at the start).
+    final inset = vertical ? Offset(0, groove / 2) : Offset(groove / 2, 0);
+    final dir = vertical ? -1.0 : 1.0;
     canvas.drawLine(
-      a + const Offset(0, 1.5),
-      b + const Offset(0, 1.5),
+      a + inset * dir + const Offset(0, 1.5),
+      b - inset * dir + const Offset(0, 1.5),
       Paint()
         ..color = Colors.white.withValues(alpha: 0.05)
         ..strokeWidth = groove * 0.6
         ..strokeCap = StrokeCap.round,
     );
 
-    // Filled part: a rolled snake of colored clay.
-    final from = at(centerZero ? 0.5 : 0);
+    // Filled part: a rolled snake of colored clay, from 0 to the value.
+    // Nothing at all when it sits on 0.
+    final fromV = centerZero ? zeroAt : 0.0;
+    final from = at(fromV);
     final to = at(value);
+    if ((value - fromV).abs() > 0.001) {
     canvas.drawLine(
       from,
       to,
@@ -874,6 +889,7 @@ class _ClaySliderPainter extends CustomPainter {
         ..strokeWidth = groove * 0.8
         ..strokeCap = StrokeCap.round,
     );
+    }
 
     // The knob.
     final k = knob * (active ? 1.12 : 1.0);
@@ -886,7 +902,7 @@ class _ClaySliderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ClaySliderPainter old) =>
-      old.value != value || old.active != active || old.color != color || old.centerZero != centerZero;
+      old.value != value || old.active != active || old.color != color || old.centerZero != centerZero || old.zeroAt != zeroAt;
 }
 
 /// Big title in the hand-cut display face.

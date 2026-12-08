@@ -234,6 +234,7 @@ class _KnobRow extends StatelessWidget {
               seed: seed,
               thickness: 34,
               centerZero: centerZero && min < 0,
+              zeroAt: (0 - min) / (max - min),
               label: label,
               valueText: (v) {
                 final x = EqScreen._snap(min + v * (max - min));
