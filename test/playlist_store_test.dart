@@ -72,4 +72,17 @@ void main() {
     expect(store.byId(a.id)!.songIds, ['b', 'c']);
     expect(store.byId(a.id)!.pinned, isTrue);
   });
+
+  test('adding songs skips ones already in the playlist', () async {
+    final store = await open({
+      'playlists': [pl('p1', ['a', 'b'])],
+      'dedupedV1': true,
+    });
+    final p1 = store.playlists.single;
+    expect(await store.addSongs(p1, ['b', 'c', 'c', 'd']), 2);
+    expect(p1.songIds, ['a', 'b', 'c', 'd']);
+    expect(await store.addSongs(p1, ['a']), 0);
+    await store.addSong(p1, 'e');
+    expect(p1.songIds, ['a', 'b', 'c', 'd', 'e']);
+  });
 }

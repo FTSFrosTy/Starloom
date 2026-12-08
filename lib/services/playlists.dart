@@ -139,14 +139,17 @@ class PlaylistStore extends ChangeNotifier {
     await _save(pl);
   }
 
-  Future<void> addSong(Playlist pl, String songId) async {
-    pl.songIds.add(songId);
-    await _save(pl);
-  }
+  Future<void> addSong(Playlist pl, String songId) => addSongs(pl, [songId]);
 
-  Future<void> addSongs(Playlist pl, Iterable<String> ids) async {
-    pl.songIds.addAll(ids);
+  /// Adds the songs that aren't in [pl] yet (a playlist holds each song
+  /// once, like Spotify). Returns how many were added.
+  Future<int> addSongs(Playlist pl, Iterable<String> ids) async {
+    final have = pl.songIds.toSet();
+    final add = [for (final id in ids) if (have.add(id)) id];
+    if (add.isEmpty) return 0;
+    pl.songIds.addAll(add);
     await _save(pl);
+    return add.length;
   }
 
   Future<void> removeAt(Playlist pl, int i) async {

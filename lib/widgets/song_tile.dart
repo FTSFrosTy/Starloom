@@ -296,10 +296,15 @@ Future<void> showAddToPlaylist(BuildContext context, List<Song> songs) {
                 leading: Icon(Icons.queue_music_rounded, color: Clay.ghost),
                 title: Text(pl.name, style: TextStyle(color: Clay.bone)),
                 subtitle: Text('${pl.songIds.length} songs', style: TextStyle(color: Clay.ash)),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(sheet);
-                  store.addSongs(pl, ids);
-                  messenger.showSnackBar(SnackBar(content: Text('Added to ${pl.name}')));
+                  final added = await store.addSongs(pl, ids);
+                  final text = added == 0
+                      ? (ids.length == 1 ? 'Already in ${pl.name}' : 'All of these are already in ${pl.name}')
+                      : added < ids.length
+                          ? 'Added $added to ${pl.name} (${ids.length - added} already in it)'
+                          : 'Added to ${pl.name}';
+                  messenger.showSnackBar(SnackBar(content: Text(text)));
                 },
               ),
           ],
