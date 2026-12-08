@@ -13,6 +13,33 @@ enum BackdropKind {
   plate,
 }
 
+/// How the theme's music visualizer is built (see ThemeVisualizer).
+enum VisStyle {
+  /// Wax candles on a shelf, flames leap with each band.
+  candles,
+
+  /// Oil lanterns swinging on a sagging rope.
+  lanterns,
+
+  /// Glowing icicles under a snowy eave.
+  icicles,
+
+  /// Singing jack-o'-lanterns that hop.
+  pumpkins,
+
+  /// A brass music-box comb plucked by a pinned drum.
+  musicBox,
+
+  /// Glowing clay jellyfish that pulse and trail tentacles.
+  jellyfish,
+
+  /// Glow-mushrooms that grow and puff spores.
+  mushrooms,
+}
+
+/// What the music-reactive motes over the app look like (see UiFx).
+enum MoteStyle { embers, dust, snow, leaves, notes, bubbles, spores }
+
 /// Everything that changes between themes.
 class StarTheme {
   const StarTheme({
@@ -35,6 +62,8 @@ class StarTheme {
     this.backdrop = BackdropKind.moonlit,
     this.plate,
     this.blurb = '',
+    this.vis = VisStyle.candles,
+    this.motes = MoteStyle.embers,
   });
 
   final String id;
@@ -63,6 +92,10 @@ class StarTheme {
   /// Asset folder of the rendered set for [BackdropKind.plate] themes.
   final String? plate;
   final String blurb;
+
+  /// The visualizer and the motes this theme uses.
+  final VisStyle vis;
+  final MoteStyle motes;
 
   /// Text color that reads on [accent2] buttons.
   Color get onAccent => accent2.computeLuminance() > 0.45 ? const Color(0xFF1A1410) : const Color(0xFFFFF6E8);
@@ -123,6 +156,8 @@ const StarTheme kWestern = StarTheme(
   dark: true,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/western.jpg',
+  vis: VisStyle.lanterns,
+  motes: MoteStyle.dust,
   bg: Color(0xFF1E120C),
   bg2: Color(0xFF2C1A10),
   surface: Color(0xFF5A3420),
@@ -148,6 +183,8 @@ const StarTheme kSnow = StarTheme(
   dark: false,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/snow.jpg',
+  vis: VisStyle.icicles,
+  motes: MoteStyle.snow,
   bg: Color(0xFFE6ECF5),
   bg2: Color(0xFFF5F8FC),
   surface: Color(0xFFCAD7E9),
@@ -173,6 +210,8 @@ const StarTheme kHarvest = StarTheme(
   dark: false,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/harvest.jpg',
+  vis: VisStyle.pumpkins,
+  motes: MoteStyle.leaves,
   bg: Color(0xFFF4E7D2),
   bg2: Color(0xFFFBF3E6),
   surface: Color(0xFFE8C9A0),
@@ -191,8 +230,86 @@ const StarTheme kHarvest = StarTheme(
   ],
 );
 
+// The next three sit on the painted moonlit set (moon and hills untouched);
+// what makes them theirs is the clay palette, the visualizer and the motes.
+
+const StarTheme kMusicBox = StarTheme(
+  id: 'musicbox',
+  name: 'Music Box',
+  blurb: 'Velvet-lined music box: a pinned brass drum plucks the comb.',
+  dark: true,
+  vis: VisStyle.musicBox,
+  motes: MoteStyle.notes,
+  bg: Color(0xFF0B1216),
+  bg2: Color(0xFF142228),
+  surface: Color(0xFF243E44),
+  surfaceHi: Color(0xFF325258),
+  panel: Color(0xFF182B31),
+  text: Color(0xFFF1E6CF),
+  subtext: Color(0xFFA3AFA8),
+  accent: Color(0xFFE8BE62),
+  accent2: Color(0xFFD7744E),
+  cool: Color(0xFF86C4BC),
+  good: Color(0xFF5D8A64),
+  danger: Color(0xFFC0485A),
+  pebbles: [
+    Color(0xFF7A5A2E), Color(0xFF3E6A6A), Color(0xFF8A4A44), Color(0xFF5A6E4A),
+    Color(0xFF9A7A3E), Color(0xFF465E7A), Color(0xFF7A4E62), Color(0xFF4E7A72),
+  ],
+);
+
+const StarTheme kReef = StarTheme(
+  id: 'reef',
+  name: 'Lantern Reef',
+  blurb: 'Glowing clay jellyfish drifting over a coral shelf.',
+  dark: true,
+  vis: VisStyle.jellyfish,
+  motes: MoteStyle.bubbles,
+  bg: Color(0xFF06121C),
+  bg2: Color(0xFF0B2130),
+  surface: Color(0xFF173A4C),
+  surfaceHi: Color(0xFF214C62),
+  panel: Color(0xFF0F2A3A),
+  text: Color(0xFFE2F3F1),
+  subtext: Color(0xFF8FB2BA),
+  accent: Color(0xFF63E0D4),
+  accent2: Color(0xFFDB5468),
+  cool: Color(0xFF86B8FF),
+  good: Color(0xFF4F9A7A),
+  danger: Color(0xFFFF7A5C),
+  pebbles: [
+    Color(0xFF2E7A82), Color(0xFF8A4A72), Color(0xFFB0604A), Color(0xFF3E5E9A),
+    Color(0xFF6A4E9A), Color(0xFF2E8A6A), Color(0xFFA0506A), Color(0xFF4A7AA0),
+  ],
+);
+
+const StarTheme kHollow = StarTheme(
+  id: 'hollow',
+  name: 'Mushroom Hollow',
+  blurb: 'Glow-mushrooms on a mossy log, puffing spores to the beat.',
+  dark: true,
+  vis: VisStyle.mushrooms,
+  motes: MoteStyle.spores,
+  bg: Color(0xFF0D120E),
+  bg2: Color(0xFF172119),
+  surface: Color(0xFF2C3A2C),
+  surfaceHi: Color(0xFF3B4D38),
+  panel: Color(0xFF1D291E),
+  text: Color(0xFFEEE8D4),
+  subtext: Color(0xFFA2AB92),
+  accent: Color(0xFFB4EC72),
+  accent2: Color(0xFFA35CC9),
+  cool: Color(0xFF8CBCD8),
+  good: Color(0xFF6A9A4A),
+  danger: Color(0xFFD0506A),
+  pebbles: [
+    Color(0xFF5E7A3A), Color(0xFF7A4E8A), Color(0xFF8A6A3A), Color(0xFF3E6A5A),
+    Color(0xFF9A5A6A), Color(0xFF4E6A8A), Color(0xFF6A7A4A), Color(0xFF8A4E4E),
+  ],
+);
+
 /// All themes. The first one is the default.
-const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest];
+const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest, kMusicBox, kReef, kHollow];
 
 /// The current theme's colors. Static getters so any widget can use them;
 /// the app rebuilds from the root when the theme changes.

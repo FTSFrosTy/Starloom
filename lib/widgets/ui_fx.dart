@@ -9,6 +9,7 @@ import '../services/beat.dart';
 import '../services/player_service.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
+import 'visualizer.dart' show drawClayNote;
 
 /// Music-reactive layer drawn over the whole app (never blocks input):
 ///
@@ -29,6 +30,35 @@ class UiFx extends StatefulWidget {
 
   @override
   State<UiFx> createState() => _UiFxState();
+}
+
+/// How a [MoteStyle] moves: which way it drifts, how hard the bass pushes
+/// it, and how big it is.
+class MoteMotion {
+  const MoteMotion({this.falls = false, this.sideways = false, this.rush = 8, this.sizeMin = 1.1, this.sizeRange = 1.2, this.sway = 1});
+
+  /// Drifts down (snow, leaves) instead of up.
+  final bool falls;
+
+  /// Blows left to right (dust).
+  final bool sideways;
+
+  /// How many times faster it goes on the hardest bass.
+  final double rush;
+  final double sizeMin, sizeRange;
+
+  /// How much it wanders side to side.
+  final double sway;
+
+  static MoteMotion of(MoteStyle style) => switch (style) {
+        MoteStyle.embers => const MoteMotion(),
+        MoteStyle.dust => const MoteMotion(sideways: true, rush: 4),
+        MoteStyle.snow => const MoteMotion(falls: true),
+        MoteStyle.leaves => const MoteMotion(falls: true, rush: 4, sizeMin: 3.2, sizeRange: 2),
+        MoteStyle.notes => const MoteMotion(rush: 5, sizeMin: 2.2, sizeRange: 1.6, sway: 1.3),
+        MoteStyle.bubbles => const MoteMotion(rush: 5, sizeMin: 1.4, sizeRange: 1.8, sway: 1.8),
+        MoteStyle.spores => const MoteMotion(rush: 6, sizeMin: 1.0, sizeRange: 1.2, sway: 1.4),
+      };
 }
 
 class _Mote {
@@ -156,9 +186,9 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
   }
 
   _Mote _spawn(Size size, {bool anywhere = false}) {
-    final theme = Clay.current.id;
-    final falls = theme == 'snow' || theme == 'harvest';
-    final sideways = theme == 'western';
+    final motion = MoteMotion.of(Clay.current.motes);
+    final falls = motion.falls;
+    final sideways = motion.sideways;
     final x = _rnd.nextDouble() * size.width;
     final y = anywhere
         ? _rnd.nextDouble() * size.height
@@ -171,7 +201,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     final drift = (18 + _rnd.nextDouble() * 20) * big;
     final vx = sideways ? drift : (_rnd.nextDouble() - 0.5) * 10 * big;
     final vy = falls ? drift : (sideways ? (_rnd.nextDouble() - 0.5) * 5 : -drift);
-    final sz = (theme == 'harvest' ? 3.2 + _rnd.nextDouble() * 2 : 1.1 + _rnd.nextDouble() * 1.2) * big * (0.55 + z * 0.9);
+    final sz = (motion.sizeMin + _rnd.nextDouble() * motion.sizeRange) * big * (0.55 + z * 0.9);
     return _Mote(x, y, vx, vy, sz, _rnd.nextInt(1 << 20), z);
   }
 
@@ -191,10 +221,11 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     _show += ((playing ? 1.0 : 0.0) - _show) * math.min(1.0, dt * (playing ? 1.5 : 2.5));
     _flash = math.max(0.0, _flash - dt * 2.2);
 
-    final theme = Clay.current.id;
+    final motion = MoteMotion.of(Clay.current.motes);
+    final sideways = motion.sideways;
 
-    final heavy = theme == 'harvest' || theme == 'western' ? 4.0 : 8.0; // leaves and dust rush less
-    final target = playing ? 1 + heavy * math.pow(drive, 1.6).toDouble() : 1.0;
+    // Leaves and dust rush less than embers.
+    final target = playing ? 1 + motion.rush * math.pow(drive, 1.6).toDouble() : 1.0;
     final rate = target > _speed ? 10.0 : 2.2;
     _speed += (target - _speed) * (1 - math.exp(-rate * dt));
 
@@ -202,9 +233,9 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
     for (var i = 0; i < _motes.length; i++) {
       final m = _motes[i];
       // A gentle wander that fades out when they rush (straight, clean streaks).
-      final sway = math.sin(m.seed * 0.01 + t * 1.1) * 9 / math.sqrt(_speed);
-      final dx = (m.vx * _speed + (theme == 'western' ? 0 : sway)) * m.z;
-      final dy = (m.vy * _speed + (theme == 'western' ? sway * 0.4 : 0)) * m.z;
+      final sway = math.sin(m.seed * 0.01 + t * 1.1) * 9 * motion.sway / math.sqrt(_speed);
+      final dx = (m.vx * _speed + (sideways ? 0 : sway)) * m.z;
+      final dy = (m.vy * _speed + (sideways ? sway * 0.4 : 0)) * m.z;
       m.x += dx * dt;
       m.y += dy * dt;
       m.dx = dx;
@@ -212,7 +243,7 @@ class _UiFxState extends State<UiFx> with SingleTickerProviderStateMixin {
       m.spin += dt * (1 + m.size * 0.2) * math.sqrt(_speed);
       if (m.y < -40 || m.y > _size.height + 40 || m.x < -40 || m.x > _size.width + 40) {
         _motes[i] = _spawn(_size);
-        if (theme == 'western') _motes[i].x = -10;
+        if (sideways) _motes[i].x = -10;
       }
     }
 
@@ -263,6 +294,7 @@ class _FxPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final theme = Clay.current.id;
+    final style = Clay.current.motes;
     // The song's own bass (not your volume), like the particles' speed.
     final bass = Beat.instance.drive.clamp(0.0, 1.0);
     final accent = Clay.candle;
@@ -318,23 +350,55 @@ class _FxPainter extends CustomPainter {
         final depth = (0.35 + 0.55 * m.z).clamp(0.0, 1.0);
         final a = (s._show * tw * depth * (0.75 + 0.35 * bass + 0.04 * speed)).clamp(0.0, 1.0);
         final at = Offset(m.x, m.y);
-        switch (theme) {
-          case 'snow':
+        switch (style) {
+          case MoteStyle.snow:
             body.color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.9);
             trail(m, const Color(0xFFFFFFFF), a * 0.6, m.size * 1.6);
             canvas.drawCircle(at, m.size * 1.2, body);
-          case 'harvest':
+          case MoteStyle.leaves:
             canvas.save();
             canvas.translate(m.x, m.y);
             canvas.rotate(m.spin + m.seed);
             body.color = (m.seed.isEven ? Clay.pumpkin : Clay.rose).withValues(alpha: a * 0.85);
             canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: m.size * 2.2, height: m.size * (1.0 + 0.4 * math.sin(m.spin * 3))), body);
             canvas.restore();
-          case 'western':
+          case MoteStyle.dust:
             body.color = Clay.bone.withValues(alpha: a * 0.45);
             trail(m, Clay.bone, a * 0.3, m.size * 1.4);
             canvas.drawCircle(at, m.size, body);
-          default:
+          case MoteStyle.notes:
+            // Paper music notes with a faint brass glow.
+            final c = m.seed % 3 == 0 ? Clay.bone : accent;
+            final halo = m.size * 4;
+            glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.22), c.withValues(alpha: 0)]);
+            canvas.drawCircle(at, halo, glowPaint);
+            trail(m, c, a * 0.4, m.size * 0.9);
+            drawClayNote(canvas, at, m.size * 1.1, m.spin * 0.7 + m.seed, c.withValues(alpha: a * 0.9));
+          case MoteStyle.bubbles:
+            // Thin glassy rings with a highlight; they wobble as they rise.
+            final c = Color.lerp(Clay.ghost, const Color(0xFFFFFFFF), 0.45)!;
+            final r = m.size * (1.5 + 0.12 * math.sin(m.spin * 4));
+            trail(m, c, a * 0.25, m.size * 0.8);
+            body
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 0.7 + 0.5 * m.z
+              ..color = c.withValues(alpha: a * 0.7);
+            canvas.drawCircle(at, r, body);
+            body
+              ..style = PaintingStyle.fill
+              ..color = const Color(0xFFFFFFFF).withValues(alpha: a * 0.75);
+            canvas.drawCircle(at + Offset(-r * 0.38, -r * 0.38), r * 0.26, body);
+          case MoteStyle.spores:
+            // Glowing spores, green and violet, softer than embers.
+            final c = m.seed.isEven ? accent : Clay.pumpkin;
+            final hot = Color.lerp(c, const Color(0xFFFFFFFF), 0.55)!;
+            final halo = m.size * (3 + 1.5 * m.z);
+            glowPaint.shader = ui.Gradient.radial(at, halo, [c.withValues(alpha: a * 0.35), c.withValues(alpha: 0)]);
+            canvas.drawCircle(at, halo, glowPaint);
+            trail(m, hot, a * 0.6, m.size * 1.2);
+            body.color = hot.withValues(alpha: a * 0.9);
+            canvas.drawCircle(at, m.size * 0.7, body);
+          case MoteStyle.embers:
             // Embers / fireflies: soft halo, a streak when they rush, a hot core.
             final c = theme == 'moonlit' && m.seed % 3 == 0 ? Clay.ghost : accent;
             final hot = Color.lerp(c, const Color(0xFFFFF6D8), 0.5)!;

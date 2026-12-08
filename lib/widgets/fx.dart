@@ -165,6 +165,14 @@ class SceneFxPainter extends CustomPainter {
           _bird(canvas, _flightPath(i + 7, t, w, h * 0.32, 11 + i * 4), unit * (13 + i * 2), f + i * 2, const Color(0xFF14121A));
         }
         _crowOnScarecrow(canvas, size, t, f, unit);
+      // Themes on the painted moonlit set: a little weather of their own.
+      case 'musicbox':
+        _shootingStar(canvas, size, t, unit, 11);
+        _fog(canvas, size, t, const Color(0xFFE6C38A));
+      case 'reef':
+        _fog(canvas, size, t, const Color(0xFF5FC8D8));
+      case 'hollow':
+        _fog(canvas, size, t, const Color(0xFF8ED08A));
     }
 
     _filmLayer(canvas, size, f, unit);

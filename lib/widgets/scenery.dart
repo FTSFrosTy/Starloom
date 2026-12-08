@@ -30,7 +30,7 @@ class Backdrop extends StatelessWidget {
           _Plate(theme: t, animate: moving, scrim: scrim)
         else ...[
           RepaintBoundary(child: CustomPaint(painter: _SetPainter(animate: moving))),
-          IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: SceneFxPainter('moonlit', null, animate: moving)))),
+          IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: SceneFxPainter(t.id, null, animate: moving)))),
         ],
         child,
       ],
