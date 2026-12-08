@@ -274,13 +274,15 @@ class PlayerService extends ChangeNotifier {
     if (songs.isEmpty) return;
     playingFrom = from;
     _context = context == null || context.isEmpty ? List.of(songs) : context;
-    await player.openAll(songs.map(_media).toList(), index: index.clamp(0, songs.length - 1), play: false);
+    final at = index.clamp(0, songs.length - 1);
+    await player.openAll(songs.map(_media).toList(), index: at, play: false);
     // The file has to be open before mpv can seek in it.
     for (var i = 0; i < 40 && duration == Duration.zero; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     if (position > const Duration(seconds: 1)) await player.seek(position);
-    this.queuedAhead = queuedAhead.clamp(0, songs.length);
+    // Only songs after the current one can be "queued next".
+    this.queuedAhead = queuedAhead.clamp(0, songs.length - 1 - at);
     notifyListeners();
   }
 
