@@ -103,7 +103,8 @@ Future<void> playlistMenu(BuildContext context, Offset at, Playlist pl) {
         final name = await promptText(context, title: 'Rename', initial: pl.name);
         if (name != null) await scope.playlists.rename(pl, name);
       },
-      onDelete: () => scope.playlists.delete(pl),
+      // Asks first: a stray right-click shouldn't cost a 700-song playlist.
+      onDelete: () => confirmDeletePlaylist(context, pl),
       onExport: Platform.isWindows || Platform.isMacOS ? () => exportM3u(context, pl.name, songs) : null);
 }
 

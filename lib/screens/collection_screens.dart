@@ -351,24 +351,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> with _RecordsVisit<Play
   }
 
   Future<void> _delete(Playlist pl) async {
-    final scope = AppScope.of(context);
     final nav = Navigator.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      useRootNavigator: true,
-      builder: (d) => AlertDialog(
-        title: Text('Delete "${pl.name}"?', style: Clay.title(22)),
-        content: Text('Your song files stay where they are.', style: TextStyle(color: Clay.bone)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await scope.playlists.delete(pl);
-      nav.maybePop();
-    }
+    if (await confirmDeletePlaylist(context, pl)) nav.maybePop();
   }
 
   @override
@@ -378,7 +362,10 @@ class _PlaylistScreenState extends State<PlaylistScreen> with _RecordsVisit<Play
       listenable: Listenable.merge([scope.playlists, scope.library]),
       builder: (context, _) {
         final pl = scope.playlists.byId(widget.playlistId);
-        if (pl == null) return const SizedBox.shrink();
+        if (pl == null) {
+          // Deleted from somewhere else (a right-click, or a sync).
+          return Center(child: Text('This playlist was deleted.', style: Clay.book(18)));
+        }
         // Keep playlist positions so "remove" removes the right entry.
         final positions = <int>[];
         final songs = <Song>[];
@@ -652,4 +639,24 @@ class AlbumCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Asks first, then deletes [pl]. True when it was deleted.
+Future<bool> confirmDeletePlaylist(BuildContext context, Playlist pl) async {
+  final store = AppScope.of(context).playlists;
+  final ok = await showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (d) => AlertDialog(
+      title: Text('Delete "${pl.name}"?', style: Clay.title(22)),
+      content: Text('${songCount(pl.songIds.length)}. Your song files stay where they are.', style: TextStyle(color: Clay.bone)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Delete')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  await store.delete(pl);
+  return true;
 }

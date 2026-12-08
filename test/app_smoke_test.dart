@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ import 'package:starloom/services/sync.dart';
 import 'package:starloom/services/user_data.dart';
 import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
+import 'package:starloom/widgets/context_menu.dart';
 import 'package:starloom/widgets/devices.dart';
 import 'package:starloom/widgets/nav.dart';
 import 'package:starloom/widgets/panels.dart';
@@ -358,6 +360,26 @@ void main() {
       await tester.tap(find.text('Reorder songs'));
       await settle();
       ok('reorder mode');
+
+      // Deleting from the right-click menu asks first.
+      final trip = app.playlists.byId('p1')!;
+      unawaited(playlistMenu(tester.element(find.byType(PlaylistScreen)), const Offset(100, 100), trip));
+      await settle();
+      await tester.tap(find.text('Delete').last);
+      await settle();
+      expect(find.text('Delete "Trip 3"?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      expect(app.playlists.byId('p1'), isNotNull);
+      unawaited(playlistMenu(tester.element(find.byType(PlaylistScreen)), const Offset(100, 100), trip));
+      await settle();
+      await tester.tap(find.text('Delete').last);
+      await settle();
+      await tester.tap(find.text('Delete').last);
+      await settle();
+      expect(app.playlists.byId('p1'), isNull);
+      expect(find.text('This playlist was deleted.'), findsOneWidget);
+      ok('deleting a playlist');
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 5));
