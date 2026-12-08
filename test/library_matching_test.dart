@@ -165,6 +165,16 @@ void main() {
       expect(change('a', 0), 2); // edit around the same song
     });
 
+    test('removing the playing song uses up one queued song, not all', () {
+      // [x, a(playing), q1, q2, rest]: remove a, q1 takes its place.
+      final old = ['x', 'a', 'q1', 'q2', 'r'];
+      int removed({required String now, required int newIndex, required int newLength}) => queuedAfterChange(
+          beforeId: 'a', nowId: now, oldIndex: 1, newIndex: newIndex, oldIds: old, queuedAhead: 2, newLength: newLength);
+      expect(removed(now: 'q1', newIndex: 1, newLength: 4), 1);
+      // Same next song but the list didn't shrink: a jump, the block goes.
+      expect(removed(now: 'q1', newIndex: 1, newLength: 5), 0);
+    });
+
     test('moving rows in and out of the queued block', () {
       // [cur, q1, q2, x, y]: index 0, 2 queued.
       expect(queuedAfterMove(length: 5, index: 0, queuedAhead: 2, from: 1, to: 5), 1); // q1 to the end

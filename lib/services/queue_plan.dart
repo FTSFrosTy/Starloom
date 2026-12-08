@@ -57,7 +57,8 @@ QueuePlan planShuffle({
 
 /// The hand-queued block after the player's list changed.
 /// Same song still playing: an edit around it, the block stays. Moved on
-/// to the next song: that used up one queued song. Jumped anywhere else:
+/// to the next song (or the playing one was removed): that used up one
+/// queued song. Jumped anywhere else:
 /// the block is left behind.
 int queuedAfterChange({
   required String? beforeId,
@@ -71,7 +72,12 @@ int queuedAfterChange({
   var q = queuedAhead;
   if (nowId != null && nowId == beforeId) {
     // Edit around the playing song (or repeat-one): keep it.
-  } else if (oldIndex >= 0 && oldIndex + 1 < oldIds.length && oldIds[oldIndex + 1] == nowId && newIndex == oldIndex + 1) {
+  } else if (oldIndex >= 0 &&
+      oldIndex + 1 < oldIds.length &&
+      oldIds[oldIndex + 1] == nowId &&
+      (newIndex == oldIndex + 1 || (newIndex == oldIndex && newLength == oldIds.length - 1))) {
+    // Moved on to the next song, or the playing song was taken out of the
+    // queue so the next one took its place: one queued song used up.
     if (q > 0) q--;
   } else {
     q = 0;
