@@ -104,6 +104,11 @@ class PlayerService extends ChangeNotifier {
     _subs.add(player.stream.playlist.listen(_onPlaylist));
     _subs.add(player.stream.playing.listen((v) {
       playing = v;
+      final u = _uncounted;
+      if (v && u != null && u == current?.id) {
+        _uncounted = null;
+        onSongStarted?.call(u);
+      }
       notifyListeners();
     }));
     // [shuffle] is our own sticky mode (like Spotify's button), not mpv's
@@ -215,7 +220,17 @@ class PlayerService extends ChangeNotifier {
         player.pause();
       }
       // Party songs aren't yours: keep them out of play counts / recents.
-      if (!now.startsWith('party::') && !now.startsWith('yt::') && !now.startsWith('up::')) onSongStarted?.call(now);
+      // The song put back from last time counts once you press play.
+      final restored = now == _restoredId;
+      _restoredId = null;
+      _uncounted = null;
+      if (!now.startsWith('party::') && !now.startsWith('yt::') && !now.startsWith('up::')) {
+        if (restored) {
+          _uncounted = now;
+        } else {
+          onSongStarted?.call(now);
+        }
+      }
     }
     currentId.value = now;
     notifyListeners();
@@ -244,6 +259,11 @@ class PlayerService extends ChangeNotifier {
 
   /// While the queue is being rebuilt entry by entry, hold UI updates.
   int _bulk = 0;
+
+  /// The song [restoreQueue] put back, so opening the app doesn't count
+  /// as playing it ([_uncounted] until you press play).
+  String? _restoredId;
+  String? _uncounted;
 
   /// Replace the queue with [songs] and start at [start]. With shuffle on,
   /// that song plays first and the rest come in random order; turning
@@ -275,6 +295,7 @@ class PlayerService extends ChangeNotifier {
     playingFrom = from;
     _context = context == null || context.isEmpty ? List.of(songs) : context;
     final at = index.clamp(0, songs.length - 1);
+    _restoredId = songs[at].id;
     await player.openAll(songs.map(_media).toList(), index: at, play: false);
     // The file has to be open before mpv can seek in it.
     for (var i = 0; i < 40 && duration == Duration.zero; i++) {
