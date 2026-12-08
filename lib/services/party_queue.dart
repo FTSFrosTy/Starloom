@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../models/models.dart' show Song;
+import '../models/models.dart' show Song, searchWords;
 import 'library.dart';
 import 'party_types.dart';
 import 'player_service.dart';
@@ -202,12 +202,13 @@ class PartyQueue extends ChangeNotifier {
   // ---- search ---------------------------------------------------------
 
   List<Map<String, Object?>> _search(String q) {
-    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    // Same matching as the app's own search: "beyonce" finds "Beyoncé",
+    // "dont" finds "Don't".
+    final words = searchWords(q);
     if (words.isEmpty) return const [];
     final out = <Map<String, Object?>>[];
     for (final s in library.songs) {
-      final text = '${s.title} ${s.artist} ${s.album}'.toLowerCase();
-      if (!words.every(text.contains)) continue;
+      if (!words.every(s.searchKey.contains)) continue;
       out.add(RemoteSong(
         id: s.id,
         title: s.title,
