@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/theme/palette.dart';
 import 'package:starloom/widgets/ui_fx.dart';
 import 'package:starloom/widgets/visualizer.dart';
+import 'package:starloom/widgets/sets.dart';
+import 'package:starloom/widgets/clay.dart';
 
 /// WCAG contrast ratio between two colors.
 double contrast(Color a, Color b) {
@@ -190,5 +192,46 @@ void main() {
         }
       }
     }
+  });
+
+  test('Music Box, Lantern Reef and Mushroom Hollow have their own sets, drawn at phone and PC sizes', () async {
+    expect(ThemeSet.ids, {kMusicBox.id, kReef.id, kHollow.id});
+    for (final id in ThemeSet.ids) {
+      for (final size in const [Size(390, 844), Size(1400, 900), Size(132, 132)]) {
+        final rec = ui.PictureRecorder();
+        final c = Canvas(rec);
+        SetStillPainter(id).paint(c, size);
+        SetMotionPainter(id, animate: false).paint(c, size);
+        final img = await rec.endRecording().toImage(size.width.toInt(), size.height.toInt());
+        final d = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        // Mostly dark (text sits on it) but not empty.
+        var sum = 0;
+        for (var i = 0; i < d.lengthInBytes; i += 4) {
+          sum += d.getUint8(i) + d.getUint8(i + 1) + d.getUint8(i + 2);
+        }
+        final mean = sum / (d.lengthInBytes / 4 * 3);
+        expect(mean, inInclusiveRange(10, 110), reason: '$id at $size: $mean');
+      }
+    }
+  });
+
+  test('phones get a shorter set so the floor shows above the player bar', () {
+    expect(setArea(const Size(390, 844)).height, lessThan(844));
+    expect(setArea(const Size(1400, 900)), const Size(1400, 900));
+  });
+
+  test('each theme dresses its slabs its own way (Moonlit stays plain clay)', () {
+    expect(kMoonlit.trim, Trim.none);
+    final trims = {for (final t in [kGothic, kSnow, kMusicBox, kReef, kHollow]) t.trim};
+    expect(trims.length, 5);
+    // Every trim paints without errors on every slab shape.
+    for (final trim in Trim.values) {
+      for (final shape in [0, 1, 2]) {
+        final rec = ui.PictureRecorder();
+        TrimPainter(trim, shape, 3).paint(Canvas(rec), const Size(180, 64));
+        rec.endRecording();
+      }
+    }
+    expect(StopMotion.instance, isNotNull);
   });
 }

@@ -350,9 +350,12 @@ class ClayBox extends StatelessWidget {
     // overlapping ones.
     final kind = squareness < 3 ? _Sculpt.round : (squareness <= 3.5 ? _Sculpt.pill : _Sculpt.panel);
     final tint = Color.lerp(c, Colors.white, 0.16)!;
+    final trim = Clay.current.trim;
     Widget slab(int frame) => DecoratedBox(
           decoration: _SculptDecoration(kind, kind.asset(frame + seed.abs() % 3), tint, depth),
-          child: Padding(padding: padding, child: child),
+          child: trim == Trim.none
+              ? Padding(padding: padding, child: child)
+              : CustomPaint(foregroundPainter: TrimPainter(trim, kind.index, seed), child: Padding(padding: padding, child: child)),
         );
     if (!boil) return RepaintBoundary(child: slab(0));
     return RepaintBoundary(
@@ -397,6 +400,130 @@ enum _Sculpt {
         return math.max(72 / corner, 146 / size.shortestSide).clamp(0.5, 12.0);
     }
   }
+}
+
+/// The theme's finishing touch over a clay slab ([Trim]). [shape] is
+/// 0 round, 1 pill, 2 panel.
+class TrimPainter extends CustomPainter {
+  TrimPainter(this.trim, this.shape, this.seed);
+
+  final Trim trim;
+  final int shape;
+  final int seed;
+
+  double _radius(Size s) => switch (shape) {
+        0 => s.shortestSide / 2,
+        1 => s.height / 2,
+        _ => (s.shortestSide * 0.24).clamp(14.0, 64.0) * 0.8,
+      };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Small pieces (icon tiles inside a button) stay plain.
+    if (size.width < 56 || size.height < 16) return;
+    final r = _radius(size);
+    final inset = (Offset.zero & size).deflate(2.5);
+    final rr = RRect.fromRectAndRadius(inset, Radius.circular(math.max(0.0, r - 2.5)));
+    final big = shape == 2 && size.shortestSide >= 60;
+    void rivets(Color c) {
+      if (!big) return;
+      final k = r * 0.45 + 6;
+      for (final p in [Offset(k, k), Offset(size.width - k, k), Offset(k, size.height - k), Offset(size.width - k, size.height - k)]) {
+        canvas.drawCircle(p.translate(0, 1), 2.6, Paint()..color = Colors.black.withValues(alpha: 0.4));
+        canvas.drawCircle(p, 2.4, Paint()..shader = ui.Gradient.radial(p.translate(-0.8, -0.8), 3, [Color.lerp(c, Colors.white, 0.6)!, c]));
+      }
+    }
+
+    switch (trim) {
+      case Trim.none:
+        return;
+      case Trim.brass:
+        canvas.drawRRect(
+            rr,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.6
+              ..shader = ui.Gradient.linear(Offset.zero, Offset(0, size.height), const [Color(0xFFF6D98A), Color(0xFFC8923A), Color(0xFF7A5420)], const [0, 0.5, 1]));
+        rivets(const Color(0xFFB88A3C));
+      case Trim.iron:
+        canvas.drawRRect(rr, Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = const Color(0xFF14151C).withValues(alpha: 0.85));
+        canvas.drawRRect(rr.deflate(1.6), Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8
+          ..color = Colors.white.withValues(alpha: 0.12));
+        rivets(const Color(0xFF3A3C48));
+      case Trim.stitch:
+        final path = Path()..addRRect(rr.deflate(3));
+        final dash = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 1.3
+          ..color = Clay.bone.withValues(alpha: 0.38);
+        for (final m in path.computeMetrics()) {
+          for (var d = 0.0; d < m.length; d += 9) {
+            canvas.drawPath(m.extractPath(d, d + 5), dash);
+          }
+        }
+      case Trim.wet:
+        // A wet highlight along the top and two clinging bubbles.
+        canvas.save();
+        canvas.clipRRect(RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(r)));
+        canvas.drawLine(Offset(r * 0.8 + 4, 4.5), Offset(size.width - r * 0.8 - 4, 4.5), Paint()
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 2
+          ..color = Colors.white.withValues(alpha: 0.28));
+        canvas.restore();
+        final b1 = Offset(size.width - r * 0.6 - 8, size.height * 0.3);
+        for (final (p, s) in [(b1, 3.2), (b1 + const Offset(-7, 5), 2.0)]) {
+          canvas.drawCircle(p, s, Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.9
+            ..color = const Color(0xFFCFF6FF).withValues(alpha: 0.55));
+          canvas.drawCircle(p.translate(-s * 0.35, -s * 0.35), s * 0.3, Paint()..color = Colors.white.withValues(alpha: 0.7));
+        }
+      case Trim.moss:
+        // Moss creeping over the top edge.
+        final moss = Paint();
+        final from = r * 0.9, to = size.width - r * 0.9;
+        for (var x = from; x < to; x += 7) {
+          final k = (x / 7).round();
+          final grow = clayNoise(seed, k, 5) * 0.5 + 0.5;
+          if (grow < 0.35) continue;
+          final cw = 5 + grow * 6, ch = 3 + grow * 4;
+          moss.color = Color.lerp(const Color(0xFF2F5224), const Color(0xFF4E7A2E), clayNoise(seed, k, 7) * 0.5 + 0.5)!;
+          canvas.drawOval(Rect.fromCenter(center: Offset(x, 3.5), width: cw, height: ch), moss);
+          moss.color = Colors.white.withValues(alpha: 0.08);
+          canvas.drawOval(Rect.fromCenter(center: Offset(x - 1, 2.5), width: cw * 0.5, height: ch * 0.4), moss);
+        }
+      case Trim.snow:
+        // A lumpy cap of snow, with a drip or two.
+        final from = r * 0.85, to = size.width - r * 0.85;
+        if (to - from < 10) return;
+        canvas.save();
+        canvas.translate(0, 2.5);
+        final cap = Path()..moveTo(from, 3);
+        for (var x = from; x <= to; x += 8) {
+          final k = (x / 8).round();
+          cap.quadraticBezierTo(x + 4, -2.5 - (clayNoise(seed, k, 3) * 0.5 + 0.5) * 3, math.min(x + 8, to), 1);
+        }
+        cap.lineTo(to, 4);
+        for (var x = to; x >= from; x -= 8) {
+          final k = (x / 8).round();
+          final drip = (clayNoise(seed, k, 9) > 0.6) ? 4.0 : 0.0;
+          cap.quadraticBezierTo(x - 4, 6 + drip, math.max(x - 8, from), 4.5);
+        }
+        cap.close();
+        canvas.drawPath(cap.shift(const Offset(0, 1)), Paint()..color = const Color(0xFF7A8AA8).withValues(alpha: 0.35));
+        canvas.drawPath(cap, Paint()..shader = ui.Gradient.linear(const Offset(0, -4), const Offset(0, 8), const [Color(0xFFFFFFFF), Color(0xFFDDE8F6)]));
+        canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(TrimPainter old) => old.trim != trim || old.shape != shape || old.seed != seed;
 }
 
 /// Paints a sculpted clay piece, nine-sliced at a size-aware scale.

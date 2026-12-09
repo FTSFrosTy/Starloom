@@ -8,6 +8,7 @@ import 'clay.dart';
 import 'fx.dart';
 import '../services/app_scope.dart';
 import '../services/beat.dart';
+import 'sets.dart';
 import 'trippy.dart';
 
 /// The moonlit model set behind every screen: crooked moon, twinkling
@@ -47,7 +48,10 @@ class Backdrop extends StatelessWidget {
             ),
         ] else if (t.backdrop == BackdropKind.plate && t.plate != null)
           _Plate(theme: t, animate: moving, scrim: scrim)
-        else ...[
+        else if (ThemeSet.ids.contains(t.id)) ...[
+          ThemeSet(id: t.id, animate: moving),
+          IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: SceneFxPainter(t.id, null, animate: moving)))),
+        ] else ...[
           RepaintBoundary(child: CustomPaint(painter: _SetPainter(animate: moving))),
           IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: SceneFxPainter(t.id, null, animate: moving)))),
         ],

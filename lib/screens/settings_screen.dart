@@ -13,6 +13,7 @@ import '../services/youtube_search.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
+import '../widgets/sets.dart';
 import '../widgets/trippy.dart';
 import '../widgets/visualizer.dart';
 import '../widgets/youtube_panel.dart';
@@ -214,11 +215,15 @@ class SettingsScreen extends StatelessWidget {
                                       ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
                                       : t.backdrop == BackdropKind.lightShow
                                           ? ColoredBox(color: Colors.black, child: CustomPaint(size: Size.infinite, painter: _LightShowSwatch()))
-                                      // Painted-set themes show off their visualizer.
-                                      : Padding(
-                                          padding: const EdgeInsets.fromLTRB(6, 40, 6, 8),
-                                          child: CustomPaint(size: Size.infinite, painter: VisPainter(VisSim.preview(), t)),
-                                        ),
+                                      // Hand-built sets: a still of the set with its visualizer.
+                                      : Stack(fit: StackFit.expand, children: [
+                                          CustomPaint(painter: SetStillPainter(t.id)),
+                                          CustomPaint(painter: SetMotionPainter(t.id, animate: false)),
+                                          Padding(
+                                            padding: const EdgeInsets.fromLTRB(8, 70, 8, 8),
+                                            child: CustomPaint(size: Size.infinite, painter: VisPainter(VisSim.preview(), t)),
+                                          ),
+                                        ]),
                             ),
                             const SizedBox(height: 6),
                             Row(children: [

@@ -16,6 +16,30 @@ enum BackdropKind {
   lightShow,
 }
 
+/// A finishing touch on every clay slab, so each theme's buttons and
+/// panels feel like they belong to its set.
+enum Trim {
+  none,
+
+  /// A thin brass rim, with rivets on the bigger panels.
+  brass,
+
+  /// A wet sheen along the top and a couple of clinging bubbles.
+  wet,
+
+  /// Moss growing over the top edge.
+  moss,
+
+  /// A wrought-iron rim with rivets.
+  iron,
+
+  /// Hand stitching around the edge.
+  stitch,
+
+  /// A lumpy cap of snow along the top.
+  snow,
+}
+
 /// What the app's panels, buttons and borders are made of.
 enum Skin {
   /// Plasticine, the stop-motion look.
@@ -82,6 +106,7 @@ class StarTheme {
     this.vis = VisStyle.candles,
     this.motes = MoteStyle.embers,
     this.skin = Skin.clay,
+    this.trim = Trim.none,
   });
 
   final String id;
@@ -115,6 +140,7 @@ class StarTheme {
   final VisStyle vis;
   final MoteStyle motes;
   final Skin skin;
+  final Trim trim;
 
   bool get glass => skin == Skin.glass;
 
@@ -152,6 +178,7 @@ const StarTheme kGothic = StarTheme(
   dark: true,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/gothic.jpg',
+  trim: Trim.iron,
   bg: Color(0xFF0B0D16),
   bg2: Color(0xFF151A2A),
   surface: Color(0xFF2B2A40),
@@ -177,6 +204,7 @@ const StarTheme kWestern = StarTheme(
   dark: true,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/western.jpg',
+  trim: Trim.stitch,
   vis: VisStyle.lanterns,
   motes: MoteStyle.dust,
   bg: Color(0xFF1E120C),
@@ -204,6 +232,7 @@ const StarTheme kSnow = StarTheme(
   dark: false,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/snow.jpg',
+  trim: Trim.snow,
   vis: VisStyle.icicles,
   motes: MoteStyle.snow,
   bg: Color(0xFFE6ECF5),
@@ -231,6 +260,7 @@ const StarTheme kHarvest = StarTheme(
   dark: false,
   backdrop: BackdropKind.plate,
   plate: 'assets/plates/harvest.jpg',
+  trim: Trim.stitch,
   vis: VisStyle.pumpkins,
   motes: MoteStyle.leaves,
   bg: Color(0xFFF4E7D2),
@@ -260,6 +290,7 @@ const StarTheme kMusicBox = StarTheme(
   blurb: 'Velvet-lined music box: a pinned brass drum plucks the comb.',
   dark: true,
   vis: VisStyle.musicBox,
+  trim: Trim.brass,
   motes: MoteStyle.notes,
   bg: Color(0xFF0B1216),
   bg2: Color(0xFF142228),
@@ -285,6 +316,7 @@ const StarTheme kReef = StarTheme(
   blurb: 'Glowing clay jellyfish drifting over a coral shelf.',
   dark: true,
   vis: VisStyle.jellyfish,
+  trim: Trim.wet,
   motes: MoteStyle.bubbles,
   bg: Color(0xFF06121C),
   bg2: Color(0xFF0B2130),
@@ -310,6 +342,7 @@ const StarTheme kHollow = StarTheme(
   blurb: 'Glow-mushrooms on a mossy log, puffing spores to the beat.',
   dark: true,
   vis: VisStyle.mushrooms,
+  trim: Trim.moss,
   motes: MoteStyle.spores,
   bg: Color(0xFF0D120E),
   bg2: Color(0xFF172119),
