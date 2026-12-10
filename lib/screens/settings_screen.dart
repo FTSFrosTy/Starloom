@@ -187,90 +187,21 @@ class SettingsScreen extends StatelessWidget {
               title: 'Look & feel',
               seed: 1010,
               children: [
-                Text('Theme', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    for (final t in kThemes)
-                      Squish(
-                        onTap: () => scope.prefs.setTheme(t.id),
-                        child: SizedBox(
-                          width: 132,
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Container(
-                              width: 132,
-                              height: 132,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: scope.prefs.themeId == t.id ? Clay.candle : Colors.transparent, width: 3),
-                                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 8, offset: const Offset(0, 4))],
-                                gradient: t.plate == null ? LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [t.bg, t.surfaceHi]) : null,
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: t.plate != null
-                                  ? Image.asset(t.plate!, fit: BoxFit.cover, cacheWidth: 300)
-                                  : t.id == kMoonlit.id
-                                      ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
-                                      : t.backdrop == BackdropKind.lightShow
-                                          ? ColoredBox(color: Colors.black, child: CustomPaint(size: Size.infinite, painter: _LightShowSwatch()))
-                                      // Hand-built sets: a still of the set with its visualizer.
-                                      : Stack(fit: StackFit.expand, children: [
-                                          CustomPaint(painter: SetStillPainter(t.id)),
-                                          CustomPaint(painter: SetMotionPainter(t.id, animate: false)),
-                                          Padding(
-                                            padding: const EdgeInsets.fromLTRB(8, 70, 8, 8),
-                                            child: CustomPaint(size: Size.infinite, painter: VisPainter(VisSim.preview(), t)),
-                                          ),
-                                        ]),
-                            ),
-                            const SizedBox(height: 6),
-                            Row(children: [
-                              Expanded(child: Text(t.name, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700))),
-                              if (scope.prefs.themeId == t.id) Icon(Icons.check_circle_rounded, size: 18, color: Clay.candle),
-                            ]),
-                            Text(t.blurb, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 11.5)),
-                          ]),
-                        ),
-                      ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 6),
-                  child: Text(
-                      'Moonlit is the original. Gothic Town, Ghost Town, Snow Village and Harvest are real 3D clay sets, built and lit in Blender. '
-                      'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles. '
-                      'Light Show swaps the clay for glossy glass over a full-screen light show.',
-                      style: Clay.book(14)),
-                ),
-                const SizedBox(height: 8),
-                if (Clay.current.backdrop == BackdropKind.lightShow) ...[
-                  Text('Light show', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 4),
-                  Text('What plays behind the app. Random changes style every so often, on a drop when it can.',
-                      style: TextStyle(color: Clay.ash, fontSize: 12.5)),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final (id, label) in [
-                      (VisChoice.random, 'Random'),
-                      for (final t in Trippy.values) (t.name, t.label),
-                    ])
-                      ChoiceChip(label: Text(label), selected: scope.prefs.lightShow == id, onSelected: (_) => scope.prefs.setLightShow(id)),
-                  ]),
-                ] else ...[
-                  Text('Visualizer', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 4),
-                  Text('The little one on the player. Tap it there for a full-screen light show.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final (id, label) in [
-                      (VisChoice.theme, 'Match theme'),
-                      for (final v in VisStyle.values) (v.name, v.label),
-                    ])
-                      ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
-                  ]),
-                ],
+                if (Platform.isIOS)
+                  // Phone: one row that opens the full picker on its own screen.
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.palette_rounded, color: Clay.candle),
+                    title: Text('Themes', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      'Now: ${Clay.current.name}. Tap to change the theme and visualizer.',
+                      style: TextStyle(color: Clay.ash, fontSize: 12.5),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: Clay.ash),
+                    onTap: () => Nav.push(const ThemesScreen()),
+                  )
+                else
+                  const ThemePicker(),
                 ListenableBuilder(
                   listenable: scope.covers,
                   builder: (context, _) => SwitchListTile(
@@ -720,4 +651,125 @@ class _LightShowSwatch extends CustomPainter {
 
   @override
   bool shouldRepaint(_LightShowSwatch old) => false;
+}
+
+
+/// Phone: the theme picker on its own screen, opened from Settings > Look & feel > Themes.
+class ThemesScreen extends StatelessWidget {
+  const ThemesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    return ListenableBuilder(
+      listenable: scope.prefs,
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.only(bottom: 30),
+        // Not const, so the picker rebuilds when the theme changes.
+        children: [
+          const ScreenHeader(title: 'Themes', subtitle: 'Sets, visualizers and light shows'),
+          _Section(title: 'Pick a theme', seed: 1011, children: [ThemePicker(key: ValueKey(scope.prefs.themeId))]),
+        ],
+      ),
+    );
+  }
+}
+
+/// Theme cards plus the visualizer / light-show choice. Inline on PC, its own screen on the phone.
+class ThemePicker extends StatelessWidget {
+  const ThemePicker({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Theme', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final t in kThemes)
+              Squish(
+                onTap: () => scope.prefs.setTheme(t.id),
+                child: SizedBox(
+                  width: 132,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      width: 132,
+                      height: 132,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: scope.prefs.themeId == t.id ? Clay.candle : Colors.transparent, width: 3),
+                        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 8, offset: const Offset(0, 4))],
+                        gradient: t.plate == null ? LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [t.bg, t.surfaceHi]) : null,
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: t.plate != null
+                          ? Image.asset(t.plate!, fit: BoxFit.cover, cacheWidth: 300)
+                          : t.id == kMoonlit.id
+                              ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
+                              : t.backdrop == BackdropKind.lightShow
+                                  ? ColoredBox(color: Colors.black, child: CustomPaint(size: Size.infinite, painter: _LightShowSwatch()))
+                              // Hand-built sets: a still of the set with its visualizer.
+                              : Stack(fit: StackFit.expand, children: [
+                                  CustomPaint(painter: SetStillPainter(t.id)),
+                                  CustomPaint(painter: SetMotionPainter(t.id, animate: false)),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(8, 70, 8, 8),
+                                    child: CustomPaint(size: Size.infinite, painter: VisPainter(VisSim.preview(), t)),
+                                  ),
+                                ]),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      Expanded(child: Text(t.name, style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700))),
+                      if (scope.prefs.themeId == t.id) Icon(Icons.check_circle_rounded, size: 18, color: Clay.candle),
+                    ]),
+                    Text(t.blurb, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Clay.ash, fontSize: 11.5)),
+                  ]),
+                ),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 6),
+          child: Text(
+              'Moonlit is the original. Gothic Town, Ghost Town, Snow Village and Harvest are real 3D clay sets, built and lit in Blender. '
+              'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles. '
+              'Light Show swaps the clay for glossy glass over a full-screen light show.',
+              style: Clay.book(14)),
+        ),
+        const SizedBox(height: 8),
+        if (Clay.current.backdrop == BackdropKind.lightShow) ...[
+          Text('Light show', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text('What plays behind the app. Random changes style every so often, on a drop when it can.',
+              style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final (id, label) in [
+              (VisChoice.random, 'Random'),
+              for (final t in Trippy.values) (t.name, t.label),
+            ])
+              ChoiceChip(label: Text(label), selected: scope.prefs.lightShow == id, onSelected: (_) => scope.prefs.setLightShow(id)),
+          ]),
+        ] else ...[
+          Text('Visualizer', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text('The little one on the player. Tap it there for a full-screen light show.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final (id, label) in [
+              (VisChoice.theme, 'Match theme'),
+              for (final v in VisStyle.values) (v.name, v.label),
+            ])
+              ChoiceChip(label: Text(label), selected: scope.prefs.visualizer == id, onSelected: (_) => scope.prefs.setVisualizer(id)),
+          ]),
+        ],
+      ],
+    );
+  }
 }
