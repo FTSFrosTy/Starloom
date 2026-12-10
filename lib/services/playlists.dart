@@ -284,6 +284,14 @@ String _decode(String s) {
 }
 
 _LocalEntry? _parseLocal(String line) {
+  // Older/other Spotify builds copy URIs: spotify:local:artist:album:title:seconds
+  final uri = line.indexOf('spotify:local:');
+  if (uri >= 0) {
+    final parts = line.substring(uri + 'spotify:local:'.length).split(':');
+    if (parts.length < 4) return null;
+    final seconds = int.tryParse(parts.last.trim()) ?? 0;
+    return _LocalEntry(_decode(parts[0]), _decode(parts[1]), _decode(parts.sublist(2, parts.length - 1).join(':')), seconds);
+  }
   const marker = '/local/';
   final i = line.indexOf(marker);
   if (i < 0) return null;

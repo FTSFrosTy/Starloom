@@ -93,6 +93,42 @@ void main() {
     });
   });
 
+  group('leaks with uploader tags (Spotify local files)', () {
+    // What the scanner keeps for files tagged by a leak uploader.
+    final lib = [
+      song('kawa', title: 'Kawasaki', artist: 'Juice WRLD', stem: 'Juice WRLD - Kawasaki (Unreleased) [CDQ]', seconds: 201),
+      song('hope', title: 'Hope I Did It', artist: '999leaksmusic', stem: 'Hope I Did It (Unreleased)', seconds: 188),
+      song('purple', title: 'Purple Moon (prod. Nick Mira)', artist: 'Juice WRLD', stem: 'purple moon', seconds: 150),
+      song('olv', title: 'Night Drive', artist: 'Juice WRLD', stem: 'Juice WRLD - Night Drive (prod. Oliver)', seconds: 170),
+      song('home', title: 'Home', artist: 'Edward Sharpe', seconds: 300),
+    ];
+    String local(String artist, String t, int s, {String album = ''}) =>
+        'https://open.spotify.com/local/${Uri.encodeQueryComponent(artist)}/${Uri.encodeQueryComponent(album)}/${Uri.encodeQueryComponent(t)}/$s';
+
+    test('raw tags from Spotify find the cleaned-up file', () {
+      final r = importSpotifyList([
+        local('999leaksmusic', 'Kawasaki (Unreleased) [CDQ]', 201, album: '999leaksmusic'),
+        local('999leaksmusic', 'Hope I Did It (Unreleased)', 188),
+        local('', 'Juice WRLD - Kawasaki (Unreleased)', 201),
+        local('Juice WRLD', 'Purple Moon', 150),
+        local('Juice WRLD', 'Night Drive', 170),
+      ].join('\n'), lib);
+      expect(r.matched, ['kawa', 'hope', 'purple', 'olv']);
+      expect(r.duplicates, 1);
+      expect(r.missing, isEmpty);
+    });
+
+    test('spotify:local URIs are read too', () {
+      final r = importSpotifyList('spotify:local:999leaksmusic::Kawasaki+%28Unreleased%29:201', lib);
+      expect(r.matched, ['kawa']);
+    });
+
+    test('a real different artist is still not picked', () {
+      expect(SongMatcher(lib).match(const Wanted('Home', artist: 'Daughtry', seconds: 300)), isNull);
+      expect(SongMatcher(lib).match(const Wanted('Home', artist: 'leaksmusic', seconds: 120)), isNull);
+    });
+  });
+
   group('fixing missing songs', () {
     MissingEntry miss(String t, int at) => MissingEntry(title: t, artist: 'Moth', album: '', seconds: 200, streaming: false, at: at);
 

@@ -6,7 +6,7 @@ library;
 import 'dart:math';
 
 import '../models/models.dart';
-import 'scanner.dart' show guessFromFileName;
+import 'scanner.dart' show guessFromFileName, looksLikeUploader, stripMarkers;
 
 /// Lowercase, underscores to spaces, punctuation dropped, spaces collapsed.
 String normalizeTitle(String s) {
@@ -33,7 +33,10 @@ final _noise = RegExp(
 /// "03 - Song [Official Video]" all become "song". Variant words (remix,
 /// live…) are kept so they still tell recordings apart.
 String coreTitle(String title) {
-  var s = title.replaceAll('_', ' ');
+  // Leak markers ("(Unreleased)", "[CDQ]", "(Leak)") never tell songs
+  // apart; the scanner already drops them from tagged titles, so drop them
+  // here too or a Spotify line with the raw tag never meets the file.
+  var s = _dropLeakTail(stripMarkers(title.replaceAll('_', ' ')));
   // Bracketed parts that are only noise.
   s = s.replaceAllMapped(RegExp(r'[\(\[\{]([^\)\]\}]*)[\)\]\}]'), (m) {
     final inner = m.group(1)!;
@@ -50,15 +53,23 @@ String coreTitle(String title) {
   return normalizeTitle(foldText(s));
 }
 
-bool _hasVariant(String s) {
-  final l = s.toLowerCase();
-  return _variantWords.any(l.contains);
-}
+/// Whole words only, so "Oliver" or "Alive" don't count as "live" and
+/// "Discover" doesn't count as "cover".
+final _variantRes = {for (final w in _variantWords) w: RegExp('\\b${RegExp.escape(w)}\\b', caseSensitive: false)};
+
+bool _hasVariant(String s) => _variantRes.values.any((r) => r.hasMatch(s.replaceAll('_', ' ')));
 
 Set<String> _variants(String s) {
-  final l = s.toLowerCase();
-  return {for (final w in _variantWords) if (l.contains(w)) w};
+  final t = s.replaceAll('_', ' ');
+  return {for (final e in _variantRes.entries) if (e.value.hasMatch(t)) e.key};
 }
+
+/// Leak/quality words left at the end of a title outside brackets:
+/// "Kawasaki Unreleased", "Song CDQ", "Song (prod. X)" is handled by the
+/// bracket rule, "Song prod. X" here.
+String _dropLeakTail(String s) => s
+    .replaceAll(RegExp(r'\s+prod\.?\s+(by\s+)?\S.*$', caseSensitive: false), '')
+    .replaceAll(RegExp(r'(\s+(unreleased|cdq|hq|lq|leak(ed)?|snippet|og|mastered|unmastered|new leak))+$', caseSensitive: false), '');
 
 /// Similarity of two strings, 0..1 (Dice coefficient on letter pairs).
 double similarity(String a, String b) => _dice(_bigrams(a), _bigrams(b));
@@ -91,6 +102,10 @@ double artistSimilarity(String a, String b) {
   return similarity(fa, fb);
 }
 
+/// An uploader/channel name ("999leaksmusic") says nothing about who made
+/// the song, so it counts as no artist at all.
+String _realArtist(String a) => looksLikeUploader(a) ? '' : a;
+
 /// A song wanted by an imported list.
 class Wanted {
   const Wanted(this.title, {this.artist = '', this.album = '', this.seconds = 0});
@@ -113,7 +128,7 @@ class _Entry {
       : core = coreTitle(song.title),
         stemCore = coreTitle(guessFromFileName(song.stem).$1),
         variants = _variants('${song.title} ${song.stem}'),
-        artist = song.artist.isNotEmpty ? song.artist : (guessFromFileName(song.stem).$2 ?? '');
+        artist = _realArtist(song.artist.isNotEmpty ? song.artist : (guessFromFileName(song.stem).$2 ?? ''));
   final Song song;
   final String artist;
   final String core;
@@ -166,7 +181,18 @@ class SongMatcher {
     // Untagged files show up in Spotify as "Artist - Title" or "03 - Title".
     final guessed = guessFromFileName(title);
     final guessedCore = coreTitle(guessed.$1);
-    final artist = w.artist.isNotEmpty ? w.artist : (guessed.$2 ?? '');
+    // Spotify shows a local file's raw tags, so the artist is often the
+    // uploader ("999leaksmusic") while the library has the real one: treat
+    // that as unknown. Only take "Artist" from "Artist - Title" when the
+    // part after the dash is the title, not "- prod. X" or "- Remastered".
+    final guessedArtist = guessed.$2 != null && guessedCore.isNotEmpty && core.contains(guessedCore) && core != guessedCore
+        ? _realArtist(guessed.$2!)
+        : '';
+    final given = _realArtist(w.artist);
+    final artist = given.isNotEmpty ? given : guessedArtist;
+    // A title tag "Juice WRLD - Song" under some channel's name: the
+    // artist in the title counts too.
+    final altArtist = given.isNotEmpty && guessedArtist.isNotEmpty ? guessedArtist : '';
     final wantVariants = _variants(title);
 
     final candidates = <_Entry>{
@@ -198,7 +224,7 @@ class SongMatcher {
       // Artist
       final songArtist = e.artist;
       if (artist.isNotEmpty && songArtist.isNotEmpty) {
-        final a = artistSimilarity(artist, songArtist);
+        final a = max(artistSimilarity(artist, songArtist), altArtist.isEmpty ? 0.0 : artistSimilarity(altArtist, songArtist));
         if (a >= 0.85) {
           score += 0.25;
         } else if (a >= 0.6) {
@@ -247,7 +273,9 @@ class SongMatcher {
 
       // A fuzzy title needs something else to back it up.
       if (t < 0.9 && !everything) {
-        final backed = (artist.isNotEmpty && songArtist.isNotEmpty && artistSimilarity(artist, songArtist) >= 0.85) ||
+        final backed = (artist.isNotEmpty &&
+                songArtist.isNotEmpty &&
+                max(artistSimilarity(artist, songArtist), altArtist.isEmpty ? 0.0 : artistSimilarity(altArtist, songArtist)) >= 0.85) ||
             (w.seconds > 0 && s.durationMs > 0 && ((s.durationMs / 1000).round() - w.seconds).abs() <= 3);
         if (!backed || t < 0.75) continue;
       }
