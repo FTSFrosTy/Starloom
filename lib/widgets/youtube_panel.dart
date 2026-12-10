@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,80 @@ import 'youtube_picker.dart';
 /// it what to play. If that page can't load, it falls back to the page the
 /// app serves itself.
 const kYouTubePlayerPage = 'https://ftsfrosty.github.io/Starloom/player.html';
+
+/// iPhone: Apple's web views never give a YouTube player inside another
+/// page (our player page) its sign-in, so YouTube Premium wouldn't apply
+/// and ads would play. So on iPhone the panel opens YouTube's own embedded
+/// player page itself (youtube.com/embed/…), where the sign-in counts, and
+/// drives YouTube's player on that page the same way player.html does.
+/// If that doesn't work, the panel falls back to the player page.
+const _kEmbedStart = 'https://www.youtube.com/embed/';
+
+String _directUrl(String v) {
+  final q = Uri(queryParameters: {
+    'enablejsapi': '1',
+    'playsinline': '1',
+    'controls': '0',
+    'disablekb': '1',
+    'rel': '0',
+    'iv_load_policy': '3',
+    'fs': '0',
+    'autoplay': '0',
+    'origin': 'https://ftsfrosty.github.io',
+    'widget_referrer': kYouTubePlayerPage,
+  }).query;
+  return '$_kEmbedStart$v?$q';
+}
+
+/// Runs on YouTube's embed page (iPhone, see [_directUrl]): the same
+/// window.starloom.sync and messages as site/player.html, using the
+/// page's own YouTube player. Nothing is downloaded or recorded.
+const _kDirectScript = r'''(function(){
+if(window.starloom||!/(^|\.)youtube\.com$/.test(location.hostname)||location.pathname.indexOf('/embed/')!==0)return;
+const outbox=[];let bridge=false;
+function canTell(){return !!(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler)}
+function send(o){try{window.flutter_inappwebview.callHandler('starloomYt',o)}catch(e){}}
+function flush(){if(!canTell())return;bridge=true;while(outbox.length)send(outbox.shift())}
+window.addEventListener('flutterInAppWebViewPlatformReady',flush);
+setInterval(()=>{if(!bridge&&outbox.length)flush()},500);
+function tell(o){if(bridge||canTell()){flush();send(o)}else{outbox.push(o);if(outbox.length>50)outbox.shift()}}
+let P=null,cur=(location.pathname.split('/')[2]||'').slice(0,11),err=null,seekAt=0,tryAt=0,lastVol=-1,last=null,played=false;const sentDur={};
+function dur(){if(!P||!cur||err===cur||sentDur[cur])return;let d=0;try{d=P.getDuration()||0}catch(e){}if(d>0){sentDur[cur]=1;tell({type:'duration',v:cur,ms:Math.round(d*1000)})}}
+function hook(){
+ const p=document.getElementById('movie_player');
+ if(!p||typeof p.getPlayerState!=='function'||typeof p.loadVideoById!=='function')return false;
+ P=p;
+ try{P.addEventListener('onStateChange',s=>{s=Number(s&&s.data!==undefined?s.data:s);if(s===1){tryAt=0;played=true}dur();tell({type:'state',v:cur,state:s})})}catch(e){}
+ try{P.addEventListener('onError',c=>{c=Number(c&&c.data!==undefined?c.data:c);err=cur;tell({type:'error',v:cur,code:c})})}catch(e){}
+ tell({type:'ready',v:cur,direct:true});
+ if(last)sync(last);
+ return true}
+// YouTube's error screen with no player, or no player at all: let the app
+// switch to its normal player page.
+let tries=0;
+const t=setInterval(()=>{if(hook()){clearInterval(t);return}
+ if(++tries>40||document.querySelector('.ytp-error')){clearInterval(t);tell({type:'direct-fail',v:cur})}},250);
+setTimeout(()=>{if(P&&!played&&err!==cur&&document.querySelector('.ytp-error'))tell({type:'direct-fail',v:cur})},9000);
+function vol(st){if(typeof st.vol!=='number')return;const v=Math.max(0,Math.min(100,Math.round(st.vol)));if(v===lastVol)return;lastVol=v;try{P.setVolume(v)}catch(e){}}
+function target(st){return Math.max(0,(st.pos||0)/1000)}
+function sync(st){
+ last=st;
+ if(!P)return;
+ if(!st||!st.v){try{P.pauseVideo()}catch(e){}return}
+ const t=target(st);
+ try{
+ if(st.v!==cur){cur=st.v;err=null;tryAt=0;seekAt=Date.now();
+  if(st.playing)P.loadVideoById(st.v,t);else P.cueVideoById(st.v,t);return}
+ if(err===cur)return;dur();vol(st);let ps=-1;try{ps=P.getPlayerState()}catch(e){}
+ const d=P.getDuration()||0;if(ps===0&&d>0&&t>=d-1)return;
+ if(st.playing){if(ps!==1&&ps!==3){if(!tryAt)tryAt=Date.now();P.playVideo()}}
+ else{tryAt=0;if(ps===1||ps===3)P.pauseVideo()}
+ if(ps===1||ps===2){const ct=P.getCurrentTime()||0;if(Math.abs(ct-t)>1.5&&Date.now()-seekAt>4000){P.seekTo(t+(st.playing?0.3:0),true);seekAt=Date.now()}}
+ }catch(e){}
+}
+window.starloom={sync:sync,version:1,direct:true};
+tell({type:'page',version:1,direct:true});
+})();''';
 
 /// Floating YouTube player shown while the party is on a YouTube item
 /// (PartyService.instance.youtubeUrl != null), or while your own player is
@@ -90,7 +165,38 @@ class _YouTubePanelState extends State<_YouTubePanel> {
   String? _problem;
   String? _lastV;
 
-  String get _url => _useFallback && widget.fallback != null ? widget.fallback! : widget.page;
+  /// iPhone: YouTube's own page instead of the player page, while it works
+  /// (see [_directUrl]). Remembered for the rest of the app run.
+  static bool _directOff = false;
+
+  String? get _directV {
+    if (!Platform.isIOS || _directOff) return null;
+    return widget.party ? PartyService.instance.youtubeNow?.v : YouTubeTracks.instance.now?.v;
+  }
+
+  String get _url {
+    final v = _directV;
+    if (v != null) return _directUrl(v);
+    return _useFallback && widget.fallback != null ? widget.fallback! : widget.page;
+  }
+
+  bool get _isDirect => _loaded != null && _loaded!.startsWith(_kEmbedStart);
+
+  /// YouTube's embed pages want to know which site shows them.
+  static URLRequest _request(String url) => URLRequest(
+        url: WebUri(url),
+        headers: url.startsWith(_kEmbedStart) ? const {'Referer': 'https://ftsfrosty.github.io/'} : null,
+      );
+
+  /// YouTube's own page didn't work on this iPhone: use the player page.
+  void _leaveDirect() {
+    if (_directOff || !mounted) return;
+    debugPrint('YouTube: direct embed failed, using the player page');
+    _directOff = true;
+    _pageSeen = false;
+    _loaded = null;
+    _load(_url);
+  }
 
   WebViewEnvironment? _environment;
   bool _envReady = !Platform.isWindows;
@@ -137,7 +243,7 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     super.didUpdateWidget(old);
     if (widget.page != old.page || (_useFallback && widget.fallback != old.fallback)) {
       _problem = null;
-      _load(_url);
+      if (!_isDirect) _load(_url);
     }
   }
 
@@ -146,7 +252,7 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     if (web == null || url == _loaded) return;
     _loaded = url;
     _watchPage();
-    unawaited(web.loadUrl(urlRequest: URLRequest(url: WebUri(url))).catchError((_) {}));
+    unawaited(web.loadUrl(urlRequest: _request(url)).catchError((_) {}));
   }
 
   /// Give the web page 12 s to say hello, else switch to the app's page.
@@ -155,7 +261,12 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     if (_useFallback && widget.fallback != null) return;
     _pageSeen = false;
     _pageTimer = Timer(const Duration(seconds: 12), () {
-      if (!_pageSeen) _fallBack();
+      if (_pageSeen) return;
+      if (_isDirect) {
+        _leaveDirect();
+      } else {
+        _fallBack();
+      }
     });
   }
 
@@ -198,6 +309,8 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     final type = m['type'];
     final v = m['v'] is String ? m['v'] as String : null;
     switch (type) {
+      case 'direct-fail':
+        _leaveDirect();
       case 'page':
         _pageSeen = true;
         _pageTimer?.cancel();
@@ -216,6 +329,11 @@ class _YouTubePanelState extends State<_YouTubePanel> {
       case 'error':
         final code = (m['code'] as num?)?.toInt() ?? 0;
         debugPrint('YouTube player error $code for $v');
+        // 152/153: YouTube's page wouldn't show a player opened this way.
+        if (_isDirect && (code == 152 || code == 153)) {
+          _leaveDirect();
+          return;
+        }
         final party = PartyService.instance;
         if (widget.party) {
           if (party.hosting && v != null) {
@@ -251,8 +369,13 @@ class _YouTubePanelState extends State<_YouTubePanel> {
     final first = _url;
     return InAppWebView(
       webViewEnvironment: _environment,
-      initialUrlRequest: URLRequest(url: WebUri(first)),
+      initialUrlRequest: _request(first),
       initialSettings: _settings,
+      initialUserScripts: Platform.isIOS
+          ? UnmodifiableListView([
+              UserScript(source: _kDirectScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END, forMainFrameOnly: true),
+            ])
+          : null,
       onWebViewCreated: (c) {
         _web = c;
         _loaded = first;
@@ -266,10 +389,14 @@ class _YouTubePanelState extends State<_YouTubePanel> {
         );
       },
       onReceivedError: (c, req, err) {
-        if (req.isForMainFrame == true && '${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
+        if (req.isForMainFrame != true) return;
+        if ('${req.url}'.startsWith(_kEmbedStart)) _leaveDirect();
+        if ('${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
       },
       onReceivedHttpError: (c, req, res) {
-        if (req.isForMainFrame == true && '${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
+        if (req.isForMainFrame != true) return;
+        if ('${req.url}'.startsWith(_kEmbedStart)) _leaveDirect();
+        if ('${req.url}'.startsWith(kYouTubePlayerPage)) _fallBack();
       },
       // Our own pages only; links inside the YouTube player (its logo,
       // "Watch on YouTube") stay out of the panel.
@@ -278,7 +405,10 @@ class _YouTubePanelState extends State<_YouTubePanel> {
         if (u == null || !action.isForMainFrame) return NavigationActionPolicy.ALLOW;
         final s = u.toString();
         final local = widget.fallback;
-        return (local != null && s.startsWith(_origin(local))) || s.startsWith(kYouTubePlayerPage) || s == 'about:blank'
+        return (local != null && s.startsWith(_origin(local))) ||
+                s.startsWith(kYouTubePlayerPage) ||
+                (Platform.isIOS && s.startsWith(_kEmbedStart)) ||
+                s == 'about:blank'
             ? NavigationActionPolicy.ALLOW
             : NavigationActionPolicy.CANCEL;
       },
@@ -591,6 +721,11 @@ Future<void> showYouTubeSignIn(BuildContext context) async {
       if (!context.mounted) return;
       await showDialog<void>(context: context, useRootNavigator: true, builder: (context) => _SignInDialog(env: env));
     }
+  } else if (Platform.isIOS) {
+    // Full screen, so the keyboard and Google's pages behave like Safari.
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute(fullscreenDialog: true, builder: (context) => const _PhoneSignInPage()),
+    );
   } else {
     await showDialog<void>(
       context: context,
@@ -670,20 +805,126 @@ class _SignInDialogState extends State<_SignInDialog> {
               ),
             ),
           ),
-          if (Platform.isIOS)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'On iPhone, Apple may keep this sign-in away from the player, so ads can still show there.',
-                style: TextStyle(color: Clay.ash, fontSize: 12),
-              ),
-            ),
         ]),
       ),
       actions: [
         if (_signedIn == true) TextButton(onPressed: _signOut, child: const Text('Sign out')),
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
       ],
+    );
+  }
+}
+
+/// Safari's own name in the user agent (e.g. "Version/18.2 Mobile/15E148
+/// Safari/604.1"), so Google's sign-in treats the page like Safari on this
+/// iPhone instead of an unknown app browser.
+String iosSafariAppName(String osVersion) {
+  final m = RegExp(r'(\d+)(?:\.(\d+))?').firstMatch(osVersion);
+  final v = m == null ? '18.0' : '${m.group(1)}.${m.group(2) ?? '0'}';
+  return 'Version/$v Mobile/15E148 Safari/604.1';
+}
+
+/// Google said no to this sign-in page ("This browser or app may not be
+/// secure").
+bool googleRejectedSignIn(String url) =>
+    url.contains('accounts.google.com') && (url.contains('/signin/rejected') || url.contains('disallowed_useragent'));
+
+/// iPhone: Google's sign-in on a full screen of its own. Same web storage
+/// as the player, so the sign-in carries over to it.
+class _PhoneSignInPage extends StatefulWidget {
+  const _PhoneSignInPage();
+
+  @override
+  State<_PhoneSignInPage> createState() => _PhoneSignInPageState();
+}
+
+class _PhoneSignInPageState extends State<_PhoneSignInPage> {
+  InAppWebViewController? _web;
+  bool? _signedIn;
+  bool _rejected = false;
+  double _progress = 0;
+
+  Future<void> _check(WebUri? url) async {
+    final rejected = googleRejectedSignIn('${url ?? ''}');
+    try {
+      final cookies = await CookieManager.instance().getCookies(url: WebUri('https://www.youtube.com/'), webViewController: _web);
+      final yes = cookies.any((c) => c.name == 'LOGIN_INFO' || c.name == 'SAPISID' || c.name == '__Secure-3PAPISID');
+      if (!mounted) return;
+      final before = _signedIn;
+      setState(() {
+        _signedIn = yes;
+        _rejected = rejected;
+      });
+      // Just signed in and back on YouTube: done.
+      if (yes && before == false && '${url ?? ''}'.contains('youtube.com')) Navigator.of(context).pop();
+    } catch (_) {}
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await CookieManager.instance().deleteAllCookies();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _signedIn = false);
+    _startOver();
+  }
+
+  void _startOver() {
+    setState(() => _rejected = false);
+    unawaited(_web?.loadUrl(urlRequest: URLRequest(url: _SignInDialogState._start)).catchError((_) {}));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tip = _rejected
+        ? 'Google turned this sign-in down. Tap Start over and try again; if it keeps happening, tell Claude.'
+        : _signedIn == true
+            ? 'Signed in to YouTube. Tap Done.'
+            : 'Passkeys only work in Safari on iPhone (Apple doesn\'t let apps use them for Google). '
+                'If Google asks for a passkey, tap Try another way, then Enter your password.';
+    return Scaffold(
+      backgroundColor: Clay.panel,
+      // The web page moves itself above the keyboard, like in Safari.
+      resizeToAvoidBottomInset: false,
+      appBar: AppBar(
+        backgroundColor: Clay.panel,
+        title: Text('Sign in to YouTube', style: Clay.title(20)),
+        actions: [
+          if (_signedIn == true) TextButton(onPressed: _signOut, child: const Text('Sign out')),
+          TextButton(onPressed: _startOver, child: const Text('Start over')),
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+        ],
+      ),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+          child: Text(tip, style: TextStyle(color: _rejected ? Clay.candle : Clay.ash, fontSize: 12.5)),
+        ),
+        if (_progress > 0 && _progress < 1) LinearProgressIndicator(value: _progress, minHeight: 2),
+        Expanded(
+          child: InAppWebView(
+            initialUrlRequest: URLRequest(url: _SignInDialogState._start),
+            initialSettings: InAppWebViewSettings(
+              javaScriptEnabled: true,
+              isInspectable: false,
+              applicationNameForUserAgent: iosSafariAppName(Platform.operatingSystemVersion),
+              allowsBackForwardNavigationGestures: true,
+              javaScriptCanOpenWindowsAutomatically: true,
+            ),
+            onWebViewCreated: (c) => _web = c,
+            onProgressChanged: (c, p) {
+              if (mounted) setState(() => _progress = p / 100);
+            },
+            onLoadStop: (c, url) => _check(url),
+            // Google's "open in a new window" links stay on this screen.
+            onCreateWindow: (c, action) async {
+              final u = action.request.url;
+              if (u != null) unawaited(c.loadUrl(urlRequest: URLRequest(url: u)).catchError((_) {}));
+              return false;
+            },
+          ),
+        ),
+      ]),
     );
   }
 }
