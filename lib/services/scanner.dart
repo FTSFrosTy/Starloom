@@ -173,11 +173,16 @@ Map<String, Object?> readSong(
   }
   if (artist.isEmpty && guessedArtist != null) artist = guessedArtist;
   if (artist.isEmpty && albumArtist.isNotEmpty) artist = albumArtist;
+  final tidy = tidyTags(title, artist, stem);
+  title = tidy.title;
+  artist = tidy.artist;
 
-  // One thumbnail per album (or per song when there's no album tag).
-  final owner = (albumArtist.isNotEmpty ? albumArtist : primaryArtist(artist)).toLowerCase();
-  final key = fnv(album.isNotEmpty ? 'a|${album.toLowerCase()}|$owner' : 's|$id');
+  // The file's own picture always wins. Thumbnails are named after the
+  // picture itself, so songs sharing an album tag ("Drip, Drip" on
+  // hundreds of leaks) still each show their own cover, and identical
+  // covers share one file.
   if (picture != null && picture.isNotEmpty) {
+    final key = 'p${pictureKey(picture)}';
     final ok = artTried[key] ??= writeThumb(picture, p.join(artDir, '$key.jpg'));
     if (ok) artKey = key;
   }
@@ -312,6 +317,57 @@ bool looksLikeUploader(String artist) {
     return (s.substring(dash + 3).trim(), s.substring(0, dash).trim(), track);
   }
   return (s.isEmpty ? stem : s, null, track);
+}
+
+/// A short id for a picture's bytes: its length plus a hash of its start,
+/// middle and end (hashing every byte of every cover is slow and adds
+/// nothing for real images).
+String pictureKey(Uint8List b) {
+  const part = 4096;
+  var h = 0xcbf29ce484222325;
+  void eat(int from, int to) {
+    for (var i = from; i < to; i++) {
+      h ^= b[i];
+      h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+  }
+
+  if (b.length <= part * 3) {
+    eat(0, b.length);
+  } else {
+    eat(0, part);
+    final mid = b.length ~/ 2 - part ~/ 2;
+    eat(mid, mid + part);
+    eat(b.length - part, b.length);
+  }
+  return '${b.length.toRadixString(36)}${h.toUnsigned(64).toRadixString(16)}';
+}
+
+/// Last touches on tags: all-lowercase tags borrow the capitals the file
+/// name has ("someone new" + "Someone_New_Ft._KillZero11" -> "Someone
+/// New"), and short forms of Juice WRLD ("juice", "juicewrld") become
+/// "Juice WRLD" so his songs and features land on his artist page.
+({String title, String artist}) tidyTags(String title, String artist, String stem) {
+  final caps = <String, String>{};
+  for (final w in stem.split(RegExp(r"[^\p{L}\p{N}']+", unicode: true))) {
+    if (w.isEmpty || w == w.toLowerCase()) continue;
+    caps.putIfAbsent(w.toLowerCase(), () => w);
+    // "KillZero11" also stands for "killzero".
+    final bare = w.replaceAll(RegExp(r'\d+$'), '');
+    if (bare.length >= 3 && bare != w) caps.putIfAbsent(bare.toLowerCase(), () => bare);
+  }
+  String recase(String s) {
+    if (s != s.toLowerCase() || caps.isEmpty) return s;
+    return s.replaceAllMapped(RegExp(r"[\p{L}\p{N}']+", unicode: true), (m) => caps[m[0]!] ?? m[0]!);
+  }
+
+  var a = recase(artist);
+  a = a.replaceAllMapped(
+    RegExp(r"(^|feat\.?\s+|ft\.?\s+|featuring\s+|[,&;/(\[]\s*|\sx\s+|\sand\s+|\swith\s+)juice\s*(?:wrld|world)?(?=\s*$|\s*[,&;/)\]]|\s+(?:feat|ft|featuring|x|and|with)\b)",
+        caseSensitive: false),
+    (m) => '${m[1]}Juice WRLD',
+  );
+  return (title: recase(title), artist: a);
 }
 
 /// Shrinks cover art to a 300 px JPEG. Returns false if it can't.

@@ -296,12 +296,17 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
           // Respect the system "Reduce Motion" setting too.
           StopMotion.instance.enabled = !prefs.reduceMotion && !MediaQuery.disableAnimationsOf(context);
           // Dark status bar icons on the light themes.
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: Clay.current.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-            child: TapFx(
-              child: UiFx(
-                player: AppScope.of(context).player,
-                child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
+          return Actions(
+            // Tapping anywhere outside a text box closes the keyboard, on
+            // phones too (Flutter only does this on desktop by default).
+            actions: {EditableTextTapOutsideIntent: _TapOutsideCloses()},
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: Clay.current.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+              child: TapFx(
+                child: UiFx(
+                  player: AppScope.of(context).player,
+                  child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
+                ),
               ),
             ),
           );
@@ -309,5 +314,15 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
         home: const HomeShell(),
       ),
     );
+  }
+}
+
+/// Drops focus from a text box when a tap lands outside it, so the
+/// keyboard goes away (iPhone included). A drag that starts outside, like
+/// scrolling the results, closes it too, the way iOS apps usually do.
+class _TapOutsideCloses extends ContextAction<EditableTextTapOutsideIntent> {
+  @override
+  void invoke(EditableTextTapOutsideIntent intent, [BuildContext? context]) {
+    intent.focusNode.unfocus();
   }
 }

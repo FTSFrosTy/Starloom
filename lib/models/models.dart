@@ -2,7 +2,7 @@
 library;
 
 /// Bump when the scan reads new fields, so old cache entries get re-read.
-const int kSongSchema = 5;
+const int kSongSchema = 6;
 
 class Song {
   Song({
@@ -138,6 +138,19 @@ String primaryArtist(String artist) {
     if (i > 0) out = out.substring(0, i);
   }
   return out.trim().isEmpty ? s : out.trim();
+}
+
+/// The artists after "feat."/"ft."/"featuring": "X feat. Y & Z" -> [Y, Z].
+/// Names with a comma inside ("Tyler, The Creator") can split wrong, which
+/// only means that piece matches no artist.
+List<String> featuredArtists(String artist) {
+  final m = RegExp(r'\b(?:feat\.?|ft\.?|featuring)\s+(.+)$', caseSensitive: false).firstMatch(artist);
+  if (m == null || m.start == 0) return const [];
+  final rest = m[1]!.replaceAll(RegExp(r'[\)\]]\s*$'), '');
+  return [
+    for (final part in rest.split(RegExp(r'\s*(?:,|&|;|\s/\s|\sx\s|\sand\s)\s*', caseSensitive: false)))
+      if (part.trim().isNotEmpty) part.trim(),
+  ];
 }
 
 const _fold = {

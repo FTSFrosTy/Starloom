@@ -92,6 +92,14 @@ class Library extends ChangeNotifier {
       names.putIfAbsent(k, () => a);
       map.putIfAbsent(k, () => []).add(s);
     }
+    // "X feat. Y": the song also shows on Y's page when Y has songs of
+    // their own (so a feature doesn't spawn a one-song artist).
+    for (final s in _songs) {
+      for (final f in featuredArtists(s.artist)) {
+        final list = map[f.toLowerCase()];
+        if (list != null && !list.contains(s)) list.add(s);
+      }
+    }
     final albumsByArtist = <String, List<Album>>{};
     for (final a in albums) {
       final k = a.artist.toLowerCase();
