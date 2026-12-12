@@ -2,7 +2,10 @@ import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
+import '../scenes/themes.dart';
 import 'clay_shapes.dart';
+
+export '../scenes/themes.dart';
 
 /// How a theme draws its background.
 enum BackdropKind {
@@ -14,6 +17,9 @@ enum BackdropKind {
 
   /// A trippy light show (see LightShowBackground) behind every screen.
   lightShow,
+
+  /// A full-screen GPU scene that plays with the music (lib/scenes/).
+  scene,
 }
 
 /// A finishing touch on every clay slab, so each theme's buttons and
@@ -391,7 +397,10 @@ const StarTheme kLightShow = StarTheme(
 );
 
 /// All themes. The first one is the default.
-const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest, kMusicBox, kReef, kHollow, kLightShow];
+const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest, kMusicBox, kReef, kHollow, kLightShow, ...kSceneThemes];
+
+/// The newer full-screen scene themes (lib/scenes/).
+const List<StarTheme> kSceneThemes = [kHaze, kWarp, kNeonRain, kLava, kAurora, kChrome];
 
 /// The current theme's colors. Static getters so any widget can use them;
 /// the app rebuilds from the root when the theme changes.

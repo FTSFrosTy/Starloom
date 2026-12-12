@@ -9,6 +9,8 @@ import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
 import 'trippy.dart';
+import '../scenes/scene.dart';
+import '../scenes/scenes.dart';
 
 /// Music visualizer that matches the theme, built like little clay props:
 /// candles (Moonlit, Gothic Town), swinging oil lanterns (Ghost Town),
@@ -56,7 +58,9 @@ class ThemeVisualizer extends StatelessWidget {
       valueListenable: VisChoice.strip,
       builder: (context, choice, _) {
         // Unknown (or an old trippy pick): the theme's own.
-        Widget vis = _ClayVisualizer(player: player, style: VisStyle.byName(choice));
+        final style = VisStyle.byName(choice);
+        final scene = style == null ? sceneFor(Clay.current) : null;
+        Widget vis = scene != null ? SceneStrip(theme: Clay.current, make: scene) : _ClayVisualizer(player: player, style: style);
         vis = SizedBox(height: height, width: double.infinity, child: vis);
         if (!expandable) return vis;
         return Stack(children: [

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
 import '../widgets/clay.dart' show StopMotion;
+import 'pulse.dart';
 
 /// The music's pulse.
 ///
@@ -81,6 +82,7 @@ class Beat {
     _sub = player.stream.fft.listen((f) {
       final d = f.bands;
       if (d.isEmpty) return;
+      Pulse.instance.feed(d);
       final n = math.min(3, d.length);
       var b = 0.0;
       for (var i = 0; i < n; i++) {
@@ -103,6 +105,7 @@ class Beat {
     _base = -1;
     _peak = -1;
     _songAge = 0;
+    Pulse.instance.newSong();
   }
 
   /// Call once per animation frame; eases toward the latest values

@@ -8,6 +8,8 @@ import 'clay.dart';
 import 'fx.dart';
 import '../services/app_scope.dart';
 import '../services/beat.dart';
+import '../scenes/scene.dart';
+import '../scenes/scenes.dart';
 import 'sets.dart';
 import 'trippy.dart';
 
@@ -46,7 +48,9 @@ class Backdrop extends StatelessWidget {
                 ),
               ),
             ),
-        ] else if (t.backdrop == BackdropKind.plate && t.plate != null)
+        ] else if (sceneFor(t) case final make?)
+          SceneBackdrop(theme: t, make: make, scrim: scrim)
+        else if (t.backdrop == BackdropKind.plate && t.plate != null)
           _Plate(theme: t, animate: moving, scrim: scrim)
         else if (ThemeSet.ids.contains(t.id)) ...[
           ThemeSet(id: t.id, animate: moving),

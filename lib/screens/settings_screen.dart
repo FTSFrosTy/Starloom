@@ -10,6 +10,8 @@ import '../services/app_scope.dart';
 import '../services/updater.dart';
 import '../services/youtube_account.dart';
 import '../services/youtube_search.dart';
+import '../scenes/scene.dart';
+import '../scenes/scenes.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
@@ -709,6 +711,8 @@ class ThemePicker extends StatelessWidget {
                       clipBehavior: Clip.antiAlias,
                       child: t.plate != null
                           ? Image.asset(t.plate!, fit: BoxFit.cover, cacheWidth: 300)
+                          : sceneFor(t) != null
+                              ? ScenePreview(theme: t, make: sceneFor(t)!)
                           : t.id == kMoonlit.id
                               ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
                               : t.backdrop == BackdropKind.lightShow
@@ -739,7 +743,8 @@ class ThemePicker extends StatelessWidget {
           child: Text(
               'Moonlit is the original. Gothic Town, Ghost Town, Snow Village and Harvest are real 3D clay sets, built and lit in Blender. '
               'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles. '
-              'Light Show swaps the clay for glossy glass over a full-screen light show.',
+              'Light Show swaps the clay for glossy glass over a full-screen light show. '
+              'The newest themes are full-screen scenes drawn on the graphics card that follow the kick, snare, hi-hats and 808s.',
               style: Clay.book(14)),
         ),
         const SizedBox(height: 8),

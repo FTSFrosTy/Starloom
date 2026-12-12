@@ -41,6 +41,13 @@ flutter:
     - assets/clay/
     - assets/fonts/OFL-MysteryQuest.txt
     - assets/fonts/OFL-IMFellEnglish.txt
+  shaders:
+    - shaders/haze.frag
+    - shaders/warp.frag
+    - shaders/neonrain.frag
+    - shaders/lava.frag
+    - shaders/aurora.frag
+    - shaders/chrome.frag
   fonts:
     - family: MysteryQuest
       fonts:
