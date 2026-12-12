@@ -130,7 +130,7 @@ void main() {
 
       final into = Directory('${tmp.path}/copied')..createSync();
       expect(await guest.share.copyFrom('127.0.0.1', code, songs, into), isNull);
-      expect(guest.share.status, 'Copied 1 of 1 songs from the other phone');
+      expect(guest.share.status, 'Copied 1 of 1 songs from the other device');
       expect(File('${into.path}/Lucid.mp3').readAsBytesSync(), File('${tmp.path}/music/Lucid.mp3').readAsBytesSync());
 
       final wrong = code == '000000' ? '111111' : '000000';

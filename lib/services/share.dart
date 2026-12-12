@@ -40,7 +40,7 @@ class LinkedPhone {
     if (id is! String || token is! String || token.length < 16) return null;
     return LinkedPhone(
       id: id,
-      name: name is String && name.isNotEmpty ? name : 'Phone',
+      name: name is String && name.isNotEmpty ? name : 'Device',
       token: token,
       address: raw['address'] as String?,
       lastSyncMs: (raw['lastSyncMs'] as num?)?.toInt(),
@@ -174,6 +174,7 @@ class ShareService extends ChangeNotifier {
   ShareScope? sessionScope;
   final List<ShareVisitor> visitors = [];
   Timer? _idle;
+  Timer? _tick;
   bool get sharing => sessionCode != null;
 
   // ---- transfers ----
@@ -186,7 +187,13 @@ class ShareService extends ChangeNotifier {
   bool finding = false;
   AppLifecycleListener? _life;
 
-  String get defaultName => Platform.isIOS ? 'iPhone' : (Platform.isWindows ? 'PC' : Platform.localHostname);
+  String get defaultName {
+    if (Platform.isIOS) return 'iPhone';
+    // Two PCs both called "PC" would be confusing, so add the computer's name.
+    final host = Platform.localHostname.trim();
+    if (Platform.isWindows) return host.isEmpty ? 'PC' : 'PC ($host)';
+    return host.isEmpty ? 'Computer' : host;
+  }
   String get displayName => name.trim().isEmpty ? defaultName : name.trim();
 
   Future<void> init() async {
@@ -213,6 +220,7 @@ class ShareService extends ChangeNotifier {
   void dispose() {
     _life?.dispose();
     _idle?.cancel();
+    _tick?.cancel();
     super.dispose();
   }
 
@@ -239,6 +247,16 @@ class ShareService extends ChangeNotifier {
     if (linked.isEmpty) return;
     unawaited(_sync.holdServer('link'));
     unawaited(autoSync());
+    _startTick();
+  }
+
+  /// A PC stays open for hours without "resuming", so two linked PCs
+  /// would never sync again. Desktops check every 5 minutes instead.
+  void _startTick() {
+    if (Platform.isIOS || _tick != null) return;
+    _tick = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (linked.isNotEmpty && !busy) unawaited(autoSync());
+    });
   }
 
   void _onPause() {
@@ -354,12 +372,13 @@ class ShareService extends ChangeNotifier {
           linked.removeWhere((l) => l.id == body['id']);
           linked.add(LinkedPhone(
             id: body['id'] as String,
-            name: (body['name'] as String?) ?? 'Phone',
+            name: (body['name'] as String?) ?? 'Device',
             token: token,
             address: from == '?' ? null : from,
           ));
           await _save();
           unawaited(_sync.holdServer('link'));
+          _startTick();
           notifyListeners();
           await _json(res, {'token': token, 'id': deviceId, 'name': displayName});
         case ('POST', '/share/unlink'):
@@ -424,7 +443,7 @@ class ShareService extends ChangeNotifier {
     }
     final dir = friend
         ? Directory(p.join(base, 'From friends', safeFolderName(friendName ?? 'Friend')))
-        : Directory(p.join(base, 'From my phones'));
+        : Directory(p.join(base, 'From my devices'));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -448,17 +467,17 @@ class ShareService extends ChangeNotifier {
       }
       final res = await req.close().timeout(timeout);
       final text = await utf8.decoder.bind(res).join().timeout(timeout * 3);
-      if (res.statusCode == 401) throw const SyncError('wrong-code', 'That phone didn\'t accept the code. Check the code on its screen and try again.');
-      if (res.statusCode == 403) throw const SyncError('http', 'That phone is shared for listening only, so this isn\'t allowed.');
-      if (res.statusCode == 429) throw const SyncError('wrong-code', 'Too many wrong codes were tried, so that phone is refusing for 10 minutes.');
-      if (res.statusCode != 200) throw SyncError('http', 'The other phone answered with an error (${res.statusCode}).');
+      if (res.statusCode == 401) throw const SyncError('wrong-code', 'That device didn\'t accept the code. Check the code on its screen and try again.');
+      if (res.statusCode == 403) throw const SyncError('http', 'That device is shared for listening only, so this isn\'t allowed.');
+      if (res.statusCode == 429) throw const SyncError('wrong-code', 'Too many wrong codes were tried, so that device is refusing for 10 minutes.');
+      if (res.statusCode != 200) throw SyncError('http', 'The other device answered with an error (${res.statusCode}).');
       return jsonDecode(text);
     } on SyncError {
       rethrow;
     } on FormatException {
-      throw const SyncError('http', 'The other phone sent something unexpected. Update Starloom on both phones.');
+      throw const SyncError('http', 'The other device sent something unexpected. Update Starloom on both devices.');
     } catch (_) {
-      throw const SyncError('network', 'Can\'t reach the other phone. Keep Starloom open on both phones, on the same Wi-Fi.');
+      throw const SyncError('network', 'Can\'t reach the other device. Keep Starloom open on both devices, on the same Wi-Fi.');
     } finally {
       client.close(force: true);
     }
@@ -515,12 +534,12 @@ class ShareService extends ChangeNotifier {
   /// [SyncError] that says what to do.
   Future<FoundPhone> find(String code) async {
     code = code.replaceAll(RegExp(r'\s'), '');
-    if (code.length != 6) throw const SyncError('wrong-code', 'Type the 6-digit code shown on the other phone.');
+    if (code.length != 6) throw const SyncError('wrong-code', 'Type the 6-digit code shown on the other device.');
     finding = true;
     notifyListeners();
     try {
       final targets = await _wifiTargets(const []);
-      if (targets == null) throw const SyncError('network', 'This phone isn\'t on Wi-Fi. Join the same Wi-Fi as the other phone and try again.');
+      if (targets == null) throw const SyncError('network', 'This device isn\'t on Wi-Fi. Join the same Wi-Fi as the other device and try again.');
       var wrong = false;
       final found = await _scan<FoundPhone>(targets, (ip, ping) async {
         if (ping['sharing'] != true) return null;
@@ -531,7 +550,7 @@ class ShareService extends ChangeNotifier {
           if (scope == null) return null;
           return FoundPhone(
             address: ip,
-            name: (hello['name'] as String?) ?? 'Phone',
+            name: (hello['name'] as String?) ?? 'Device',
             id: (hello['id'] as String?) ?? '',
             scope: scope,
             code: code,
@@ -542,11 +561,11 @@ class ShareService extends ChangeNotifier {
         }
       });
       if (found != null) return found;
-      if (wrong) throw const SyncError('wrong-code', 'Found a phone that\'s sharing, but the code doesn\'t match. Check the code on its screen.');
+      if (wrong) throw const SyncError('wrong-code', 'Found a device that\'s sharing, but the code doesn\'t match. Check the code on its screen.');
       throw SyncError(
         'network',
-        'Couldn\'t find a phone sharing on this Wi-Fi. On the other phone, open Settings › Sync › Phone to phone and tap Share. '
-            'Keep both phones on the same Wi-Fi with Starloom open.${Platform.isIOS ? ' If iPhone asked about finding devices on your local network, it needs Allow (Settings › Privacy & Security › Local Network › Starloom).' : ''}',
+        'Couldn\'t find a device sharing on this Wi-Fi. On the other device, open Settings › Sync › Device to device and tap Share. '
+            'Keep both devices on the same Wi-Fi with Starloom open.${Platform.isIOS ? ' If iPhone asked about finding devices on your local network, it needs Allow (Settings › Privacy & Security › Local Network › Starloom).' : ''}',
       );
     } finally {
       finding = false;
@@ -556,14 +575,15 @@ class ShareService extends ChangeNotifier {
 
   /// Links with your own phone found by [find], then syncs right away.
   Future<LinkedPhone> link(FoundPhone found) async {
-    if (found.scope != ShareScope.mine) throw const SyncError('http', 'That phone is shared with friends, not linked.');
+    if (found.scope != ShareScope.mine) throw const SyncError('http', 'That device is shared with friends, not linked.');
     final r = await _call(found.address, found.code, 'POST', '/share/link', body: {'id': deviceId, 'name': displayName});
-    if (r is! Map || r['token'] is! String) throw const SyncError('http', 'The other phone didn\'t link. Try again.');
+    if (r is! Map || r['token'] is! String) throw const SyncError('http', 'The other device didn\'t link. Try again.');
     linked.removeWhere((l) => l.id == found.id);
     final l = LinkedPhone(id: found.id, name: (r['name'] as String?) ?? found.name, token: r['token'] as String, address: found.address);
     linked.add(l);
     await _save();
     unawaited(_sync.holdServer('link'));
+    _startTick();
     notifyListeners();
     return l;
   }
@@ -594,7 +614,7 @@ class ShareService extends ChangeNotifier {
           return addr;
         }
       } on SyncError catch (e) {
-        if (e.kind == 'wrong-code') throw SyncError('wrong-code', '${l.name} doesn\'t know this phone anymore. Unlink it here and link again.');
+        if (e.kind == 'wrong-code') throw SyncError('wrong-code', '${l.name} doesn\'t know this device anymore. Unlink it here and link again.');
       }
     }
     if (search) {
@@ -640,7 +660,7 @@ class ShareService extends ChangeNotifier {
     try {
       final addr = await reach(l, search: !quiet);
       final remote = await _call(addr, l.token, 'GET', '/share/state', timeout: const Duration(seconds: 12));
-      if (remote is! Map) throw const SyncError('http', 'The other phone sent something unexpected.');
+      if (remote is! Map) throw const SyncError('http', 'The other device sent something unexpected.');
       await _sync.mergeState(remote.cast<String, Object?>());
       await _call(addr, l.token, 'POST', '/share/state', body: _sync.exportState(), timeout: const Duration(seconds: 15));
       l.lastSyncMs = DateTime.now().millisecondsSinceEpoch;
@@ -718,7 +738,7 @@ class ShareService extends ChangeNotifier {
   }
 
   /// Copies [songs] from the other phone into [into].
-  Future<String?> copyFrom(String host, String auth, List<RemoteSong> songs, Directory into, {String from = 'the other phone'}) =>
+  Future<String?> copyFrom(String host, String auth, List<RemoteSong> songs, Directory into, {String from = 'the other device'}) =>
       _transfer<RemoteSong>(
         songs: songs,
         verb: 'Copying',
@@ -812,7 +832,7 @@ class ShareService extends ChangeNotifier {
         } else if (!_cancel) {
           failed++;
           if (++inARow >= 3) {
-            error = 'Lost the connection to the other phone. Keep Starloom open on both phones and try again.';
+            error = 'Lost the connection to the other device. Keep Starloom open on both devices and try again.';
             break;
           }
         }
@@ -846,9 +866,9 @@ class ShareService extends ChangeNotifier {
       final res = await req.close().timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) {
         await res.drain<void>();
-        if (res.statusCode == 404) throw const SyncError('not-found', 'That song isn\'t on the other phone anymore.');
-        if (res.statusCode == 401) throw const SyncError('wrong-code', 'The other phone stopped sharing.');
-        throw SyncError('http', 'The other phone answered with an error (${res.statusCode}).');
+        if (res.statusCode == 404) throw const SyncError('not-found', 'That song isn\'t on the other device anymore.');
+        if (res.statusCode == 401) throw const SyncError('wrong-code', 'The other device stopped sharing.');
+        throw SyncError('http', 'The other device answered with an error (${res.statusCode}).');
       }
       final out = sink = part.openWrite();
       var got = 0, shown = 0;
@@ -887,7 +907,7 @@ class ShareService extends ChangeNotifier {
 
   Future<void> _upload(String host, String auth, Song s, void Function(int) progress) async {
     final file = File(s.path);
-    if (!await file.exists()) throw const SyncError('not-found', 'That song isn\'t on this phone anymore.');
+    if (!await file.exists()) throw const SyncError('not-found', 'That song isn\'t on this device anymore.');
     final len = await file.length();
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
@@ -907,8 +927,8 @@ class ShareService extends ChangeNotifier {
       await req.addStream(body).timeout(Duration(seconds: 30 + len ~/ (100 * 1024)));
       final res = await req.close().timeout(const Duration(seconds: 30));
       await res.drain<void>();
-      if (res.statusCode == 401) throw const SyncError('wrong-code', 'The other phone doesn\'t know this one anymore. Link them again.');
-      if (res.statusCode != 201 && res.statusCode != 200) throw SyncError('network', 'The other phone didn\'t save the song (${res.statusCode}).');
+      if (res.statusCode == 401) throw const SyncError('wrong-code', 'The other device doesn\'t know this one anymore. Link them again.');
+      if (res.statusCode != 201 && res.statusCode != 200) throw SyncError('network', 'The other device didn\'t save the song (${res.statusCode}).');
     } on SyncError {
       rethrow;
     } catch (e) {

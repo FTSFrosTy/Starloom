@@ -147,11 +147,11 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
             _Section(
-              title: Platform.isIOS ? 'Sync with your PC' : 'Sync with your phone',
+              title: 'Sync your devices',
               seed: 1005,
               children: [
                 Text(
-                  'Playlists and likes sync both ways over Wi-Fi. Copy songs either direction, or stream your PC library on the phone.',
+                  'Any Starloom on the same Wi-Fi can link: PC to PC, phone to phone or phone to PC. Playlists and likes sync both ways, and songs copy either direction.',
                   style: Clay.book(14.5),
                 ),
                 const SizedBox(height: 10),

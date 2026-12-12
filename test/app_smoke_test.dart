@@ -293,13 +293,13 @@ void main() {
       await page('liked songs', const LikedScreen());
       await page('import', const ImportScreen());
       await page('sync', const SyncScreen());
-      await page('phone to phone', const ShareScreen());
+      await page('device to device', const ShareScreen());
       app.sync.share
         ..sessionCode = '123456'
         ..sessionScope = ShareScope.friend
         ..visitors.add(ShareVisitor('Jacob\'s really long friend iPhone name here', '10.0.0.9', DateTime.now()))
         ..linked.add(LinkedPhone(id: 'p2', name: 'Phone 2 with a long name that keeps going', token: 't' * 40, lastSyncMs: 1));
-      await page('phone to phone (sharing)', const ShareScreen());
+      await page('device to device (sharing)', const ShareScreen());
       app.sync.share
         ..sessionCode = null
         ..sessionScope = null

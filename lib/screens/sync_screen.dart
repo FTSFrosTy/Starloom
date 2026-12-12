@@ -82,31 +82,35 @@ class _SyncScreenState extends State<SyncScreen> {
         padding: const EdgeInsets.only(bottom: 30),
         children: [
           const ScreenHeader(title: 'Sync'),
+          _devicesCard(),
           if (sync.isHostPlatform) _host(sync) else _phone(sync),
-          _card([
+        ],
+      ),
+    );
+  }
+
+  /// Any Starloom on the same Wi-Fi: PC to PC, phone to phone, phone to PC.
+  Widget _devicesCard() => _card([
             Row(children: [
               Icon(Icons.phonelink_rounded, color: Clay.candle),
               const SizedBox(width: 10),
-              Expanded(child: Text('Phone to phone', style: Clay.title(22))),
+              Expanded(child: Text('Any device to any device', style: Clay.title(22))),
             ]),
             const SizedBox(height: 6),
             Text(
-              'Sync your own phones with each other, or let a friend on the same Wi-Fi play and copy your songs and playlists.',
+              'Link any Starloom on the same Wi-Fi: PC to PC, phone to phone or phone to PC. Playlists, likes and lyrics stay in sync, and songs copy either way. '
+              'Or let a friend play and copy your songs.',
               style: Clay.book(14.5),
             ),
             const SizedBox(height: 10),
             ClayButton(
-              label: 'Open phone to phone',
+              label: 'Link a device',
               icon: Icons.phonelink_rounded,
               color: Clay.pumpkin,
               seed: 1310,
               onTap: () => Nav.push(const ShareScreen()),
             ),
-          ], 1309),
-        ],
-      ),
-    );
-  }
+          ], 1309);
 
   Widget _card(List<Widget> children, int seed) => Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),

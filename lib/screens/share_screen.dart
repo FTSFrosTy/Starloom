@@ -44,7 +44,7 @@ Widget _progress(ShareService share) {
         const SizedBox(height: 6),
         LinearProgressIndicator(value: share.progress!.clamp(0.0, 1.0), color: Clay.candle, backgroundColor: Clay.bruise),
         Row(children: [
-          Expanded(child: _note('Keep Starloom open on both phones until it finishes.')),
+          Expanded(child: _note('Keep Starloom open on both devices until it finishes.')),
           TextButton(onPressed: share.cancelTransfer, child: Text('Stop', style: TextStyle(color: Clay.rose))),
         ]),
       ],
@@ -95,7 +95,7 @@ class _ShareScreenState extends State<ShareScreen> {
       builder: (context, _) => ListView(
         padding: const EdgeInsets.only(bottom: 30),
         children: [
-          const ScreenHeader(title: 'Phone to phone', subtitle: 'Same Wi-Fi, straight between the phones'),
+          const ScreenHeader(title: 'Device to device', subtitle: 'Same Wi-Fi, straight between the devices'),
           _shareCard(scope.sync, share),
           _joinCard(share),
           if (share.linked.isNotEmpty) _linkedCard(share),
@@ -104,16 +104,16 @@ class _ShareScreenState extends State<ShareScreen> {
             Text('Is this safe?', style: Clay.title(20)),
             const SizedBox(height: 6),
             Text(
-              '• Songs and playlists go straight from one phone to the other over your Wi-Fi. Nothing goes through the internet or any account.\n'
+              '• Songs and playlists go straight from one device to the other over your Wi-Fi. Nothing goes through the internet or any account.\n'
               '• Nobody can connect without the 6-digit code on your screen, and too many wrong codes lock them out.\n'
-              '• A friend can only look, listen and copy. They can\'t change or delete anything on your phone.\n'
+              '• A friend can only look, listen and copy. They can\'t change or delete anything on your device.\n'
               '• Sharing stops when you tap Stop sharing, or by itself after 30 minutes with nobody using it.',
               style: TextStyle(color: Clay.bone, height: 1.45),
             ),
             if (Platform.isIOS) ...[
               const SizedBox(height: 8),
               _note('The first time, iPhone asks to let Starloom "find and connect to devices on your local network". '
-                  'Tap Allow: that\'s what lets two phones on the same Wi-Fi see each other. '
+                  'Tap Allow: that\'s what lets two devices on the same Wi-Fi see each other. '
                   'If you tapped Don\'t Allow, turn it on in Settings › Privacy & Security › Local Network › Starloom.'),
             ],
           ], 1404),
@@ -125,13 +125,13 @@ class _ShareScreenState extends State<ShareScreen> {
   Widget _shareCard(SyncService sync, ShareService share) {
     if (!share.sharing) {
       return _card([
-        Text('Share from this phone', style: Clay.title(24)),
+        Text('Share from this device', style: Clay.title(24)),
         const SizedBox(height: 6),
         Text('Who is connecting?', style: Clay.book(15)),
         const SizedBox(height: 10),
         Wrap(spacing: 10, runSpacing: 10, children: [
           ClayButton(
-            label: 'My other phone',
+            label: 'My other device',
             icon: Icons.phonelink_rounded,
             color: Clay.pumpkin,
             seed: 41,
@@ -145,7 +145,7 @@ class _ShareScreenState extends State<ShareScreen> {
           ),
         ]),
         const SizedBox(height: 10),
-        _note('My other phone: playlists, likes and lyrics stay in sync on both, and songs can be copied either way.\n'
+        _note('My other device: playlists, likes and lyrics stay in sync on both, and songs can be copied either way.\n'
             'A friend: they can see your songs and playlists, play them and copy them. They can\'t change anything here.'),
       ], 1401);
     }
@@ -154,19 +154,19 @@ class _ShareScreenState extends State<ShareScreen> {
       Row(children: [
         Icon(mine ? Icons.phonelink_rounded : Icons.people_alt_rounded, color: Clay.candle),
         const SizedBox(width: 10),
-        Expanded(child: Text(mine ? 'Sharing with your other phone' : 'Sharing with a friend', style: Clay.title(22))),
+        Expanded(child: Text(mine ? 'Sharing with your other device' : 'Sharing with a friend', style: Clay.title(22))),
       ]),
       const SizedBox(height: 6),
       if (sync.serverError != null)
         Text(sync.serverError!, style: TextStyle(color: Clay.rose))
       else
-        Text('On the other phone: Starloom › Settings › Open sync › Phone to phone. Type this code and tap Find it.', style: Clay.book(15)),
+        Text('On the other device: Starloom › Settings › Open sync › Device to device. Type this code and tap Find it.', style: Clay.book(15)),
       const SizedBox(height: 10),
       Text('CODE', style: TextStyle(color: Clay.ash, fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.w700)),
       SelectableText(share.sessionCode!, style: Clay.title(34, color: Clay.candle)),
       const SizedBox(height: 6),
       if (share.visitors.isEmpty)
-        _note('Waiting for the other phone. Keep Starloom open here.')
+        _note('Waiting for the other device. Keep Starloom open here.')
       else
         for (final v in share.visitors)
           Padding(
@@ -179,7 +179,7 @@ class _ShareScreenState extends State<ShareScreen> {
           ),
       const SizedBox(height: 8),
       _note(mine
-          ? 'Your other phone will be linked to this one, so next time they sync by themselves whenever both have Starloom open.'
+          ? 'Your other device will be linked to this one, so next time they sync by themselves whenever both have Starloom open.'
           : 'Your friend can see your songs and playlists (and Liked songs), play them and copy them. Nothing here can be changed.'),
       const SizedBox(height: 8),
       ClayButton(label: 'Stop sharing', icon: Icons.stop_circle_rounded, seed: 43, onTap: share.stopSharing),
@@ -188,9 +188,9 @@ class _ShareScreenState extends State<ShareScreen> {
 
   Widget _joinCard(ShareService share) {
     return _card([
-      Text('Connect to another phone', style: Clay.title(24)),
+      Text('Connect to another device', style: Clay.title(24)),
       const SizedBox(height: 6),
-      Text('On the other phone, tap Share here first. Then type the code it shows.', style: Clay.book(15)),
+      Text('On the other device, tap Share here first. Then type the code it shows.', style: Clay.book(15)),
       const SizedBox(height: 12),
       TextField(
         controller: _code,
@@ -260,9 +260,9 @@ class _ShareScreenState extends State<ShareScreen> {
   Widget _linkedCard(ShareService share) {
     final busy = share.busy;
     return _card([
-      Text('My linked phones', style: Clay.title(24)),
+      Text('My linked devices', style: Clay.title(24)),
       const SizedBox(height: 4),
-      _note('Playlists, likes and lyrics sync by themselves when both phones have Starloom open on the same Wi-Fi.'),
+      _note('Playlists, likes and lyrics sync by themselves when both devices have Starloom open on the same Wi-Fi.'),
       for (final l in share.linked) ...[
         const SizedBox(height: 12),
         Row(children: [
@@ -337,7 +337,7 @@ class _ShareScreenState extends State<ShareScreen> {
           ),
           if (Platform.isIOS) ...[
             const SizedBox(height: 6),
-            _note('Copied songs go to Files › On My iPhone › Starloom › From my phones.'),
+            _note('Copied songs go to Files › On My iPhone › Starloom › From my devices.'),
           ],
         ],
       ],
@@ -347,9 +347,9 @@ class _ShareScreenState extends State<ShareScreen> {
   }
 
   Widget _nameCard(ShareService share) => _card([
-        Text('This phone\'s name', style: Clay.title(20)),
+        Text('This device\'s name', style: Clay.title(20)),
         const SizedBox(height: 4),
-        _note('What the other phone sees, like "Jacob\'s iPhone".'),
+        _note('What the other device sees, like "Jacob\'s iPhone".'),
         const SizedBox(height: 8),
         TextField(
           controller: _name,
@@ -494,7 +494,7 @@ class _FriendLibraryScreenState extends State<FriendLibraryScreen> {
                         trailing: have
                             ? Icon(Icons.check_rounded, color: Clay.moss, semanticLabel: 'You have this song')
                             : IconButton(
-                                tooltip: 'Copy to this phone',
+                                tooltip: 'Copy to this device',
                                 icon: Icon(Icons.download_rounded, color: Clay.candle),
                                 onPressed: share.busy ? null : () => _copy(share, [s]),
                               ),
