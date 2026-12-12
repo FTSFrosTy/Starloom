@@ -190,6 +190,14 @@ class Library extends ChangeNotifier {
         }
       }
     }
+    // Songs copied from other devices before there was a music folder
+    // landed in Documents\Starloom, which nothing scanned. Pick them up.
+    if (!Platform.isIOS) {
+      try {
+        final base = await _syncedBase();
+        if (await Directory(base).exists() && !_removed.containsKey(_norm(base))) _coverSilently(base);
+      } catch (_) {}
+    }
     _relinkPaths();
     await _saveSources();
     notifyListeners();
@@ -259,6 +267,49 @@ class Library extends ChangeNotifier {
     } catch (e) {
       return 'Couldn\'t add that folder: $e';
     }
+  }
+
+  // ---- where songs from other devices go ----
+
+  static const syncedLabel = 'Synced songs';
+
+  Future<String> _syncedBase() async => p.join((await getApplicationDocumentsDirectory()).path, 'Starloom');
+
+  bool _covered(String path) {
+    final want = _norm(path);
+    return sources.any((s) {
+      final have = _norm(s.path);
+      return have == want || p.isWithin(have, want);
+    });
+  }
+
+  /// Adds [path] as a music folder without scanning (the caller scans).
+  /// Returns false if it overlaps a folder you already have.
+  bool _coverSilently(String path) {
+    if (_covered(path)) return true;
+    if (_overlap(path) != null) return false;
+    final old = _removed.remove(_norm(path));
+    final id = old != null && !sources.any((s) => s.id == old) ? old : _newId();
+    sources.add(LibrarySource(id: id, kind: SourceKind.picked, label: syncedLabel, path: path));
+    return true;
+  }
+
+  /// The folder songs copied from another device go in: [sub] inside your
+  /// first music folder, or inside Documents\Starloom on a PC that has no
+  /// music folder yet. Either way it's in the library, so copied songs show
+  /// up. (iPhone uses its own app folder, which is always scanned.)
+  Future<Directory> syncedFolder(List<String> sub) async {
+    final first = sources.where((s) => s.kind == SourceKind.picked && s.error == null).firstOrNull;
+    final base = first?.path ?? await _syncedBase();
+    final dir = Directory(p.joinAll([base, ...sub]));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    if (first == null && !_covered(base) && _coverSilently(base)) {
+      await _saveSources();
+      await _storage.write('removed_sources.json', _removed);
+      notifyListeners();
+      _startWatching();
+    }
+    return dir;
   }
 
   /// Folders you removed (normalized path -> their old id).

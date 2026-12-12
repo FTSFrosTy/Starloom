@@ -67,4 +67,38 @@ void main() {
     expect(await lib.addFolderAt(p.join(music.path, 'leaks')), contains('already inside'));
     expect(lib.sources, hasLength(1));
   });
+
+  test('songs copied from another device show up on a PC with no music folder', () async {
+    final lib = Library(FakeStorage());
+    await lib.init();
+    expect(lib.sources, isEmpty);
+    final dir = await lib.syncedFolder(const ['From friends', 'Jacob']);
+    expect(p.isWithin(p.join(support.path, 'Starloom'), dir.path), isTrue);
+    expect(lib.sources.single.label, Library.syncedLabel);
+    File(p.join(dir.path, 'Juice WRLD - Wishing Well.mp3')).writeAsBytesSync([7, 8, 9]);
+    await lib.rescan();
+    expect(lib.songs.single.title, 'Wishing Well');
+    // Asking again doesn't add it twice.
+    await lib.syncedFolder(const ['From my devices']);
+    expect(lib.sources, hasLength(1));
+  });
+
+  test('songs already copied before this fix are picked up on start', () async {
+    final old = Directory(p.join(support.path, 'Starloom', 'From my phones'))..createSync(recursive: true);
+    File(p.join(old.path, 'Juice WRLD - Righteous.mp3')).writeAsBytesSync([1, 1, 1]);
+    final lib = Library(FakeStorage());
+    await lib.init();
+    await lib.rescan();
+    expect(lib.sources.single.label, Library.syncedLabel);
+    expect(lib.songs.single.title, 'Righteous');
+  });
+
+  test('with a music folder, copies go inside it', () async {
+    final lib = Library(FakeStorage());
+    await lib.init();
+    await lib.addFolderAt(music.path);
+    final dir = await lib.syncedFolder(const ['From my devices']);
+    expect(p.isWithin(music.path, dir.path), isTrue);
+    expect(lib.sources, hasLength(1));
+  });
 }

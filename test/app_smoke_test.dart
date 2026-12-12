@@ -67,6 +67,11 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => support.path,
     );
+    // No app_links plugin in tests: answer its link stream so the
+    // "missing plugin" error doesn't land in whichever test runs then.
+    for (final ch in ['com.llfbandit.app_links/events', 'com.llfbandit.app_links/messages']) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(MethodChannel(ch), (call) async => null);
+    }
   });
 
   Future<AppScope> scope() async {

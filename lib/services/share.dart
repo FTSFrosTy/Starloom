@@ -434,19 +434,13 @@ class ShareService extends ChangeNotifier {
   /// Starloom › From friends / From my phones. PC: inside your first music
   /// folder.
   Future<Directory> inboxDir({required bool friend, String? friendName}) async {
-    final String base;
-    if (Platform.isIOS) {
-      base = (await getApplicationDocumentsDirectory()).path;
-    } else {
-      final first = _sync.library.sources.where((s) => s.kind == SourceKind.picked && s.error == null).firstOrNull;
-      base = first?.path ?? p.join((await getApplicationDocumentsDirectory()).path, 'Starloom');
-    }
-    final dir = friend
-        ? Directory(p.join(base, 'From friends', safeFolderName(friendName ?? 'Friend')))
-        : Directory(p.join(base, 'From my devices'));
+    final sub = friend ? ['From friends', safeFolderName(friendName ?? 'Friend')] : ['From my devices'];
+    if (!Platform.isIOS) return _sync.library.syncedFolder(sub);
+    final dir = Directory(p.joinAll([(await getApplicationDocumentsDirectory()).path, ...sub]));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
+
 
   // =====================================================================
   // Connecting to another phone

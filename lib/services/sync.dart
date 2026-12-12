@@ -664,9 +664,7 @@ class SyncService extends ChangeNotifier {
       final docs = await getApplicationDocumentsDirectory();
       dir = Directory(p.join(docs.path, 'From PC'));
     } else {
-      final first = _library.sources.where((s) => s.kind == SourceKind.picked && s.error == null).firstOrNull;
-      final base = first?.path ?? p.join((await getApplicationDocumentsDirectory()).path, 'Starloom');
-      dir = Directory(p.join(base, 'From iPhone'));
+      dir = await _library.syncedFolder(const ['From iPhone']);
     }
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
