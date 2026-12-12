@@ -154,6 +154,13 @@ void main() {
       expect(l.token.length, 40);
       await host.share.stopSharing(); // the link outlives the code
       await host.holdServer('link');
+      // Both test devices share port 47811 on 127.0.0.1, and linking makes
+      // the guest listen too, so a request could land on the guest itself.
+      // Real devices have their own addresses. Stop the guest listening.
+      await guest.holdServer('test'); // waits for the guest's server to start
+      await guest.releaseServer('test');
+      await guest.releaseServer('link');
+      expect(guest.serverRunning, isFalse);
 
       await guest.playlists.create('From phone 2');
       expect(await guest.share.syncWith(l), isNull);
@@ -162,6 +169,15 @@ void main() {
       // The guest doesn't have the song yet: it waits as a placeholder.
       expect(guest.playlists.playlists.firstWhere((p) => p.name == 'Trip 3').songIds.single, startsWith('key:'));
 
+      // A request this device sends to itself is refused, not merged.
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:47811/share/state'));
+      req.headers.set('x-starloom-share', l.token);
+      req.headers.set('x-starloom-id', host.share.deviceId);
+      final res = await req.close();
+      await res.drain<void>();
+      client.close(force: true);
+      expect(res.statusCode, HttpStatus.conflict);
       await guest.share.unlink(l);
       expect(guest.share.linked, isEmpty);
       expect(host.share.linked, isEmpty);

@@ -301,6 +301,15 @@ class ShareService extends ChangeNotifier {
   Future<void> handle(HttpRequest req, String from) async {
     final res = req.response;
     try {
+      // A request from this very device (an old address that now points
+      // back here): refuse it, or a sync would "succeed" with itself and
+      // the other device would never get the changes.
+      if (deviceId.isNotEmpty && req.headers.value('x-starloom-id') == deviceId) {
+        await req.drain<void>();
+        res.statusCode = HttpStatus.conflict;
+        await res.close();
+        return;
+      }
       final given = req.headers.value('x-starloom-share') ?? req.uri.queryParameters['auth'];
       final scope = ShareAccess.scopeFor(
         given: given,
@@ -455,6 +464,7 @@ class ShareService extends ChangeNotifier {
       final req = await client.openUrl(method, _uri(host, path));
       req.headers.set('x-starloom-share', auth);
       req.headers.set('x-starloom-name', displayName);
+      req.headers.set('x-starloom-id', deviceId);
       if (body != null) {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
@@ -463,6 +473,7 @@ class ShareService extends ChangeNotifier {
       final text = await utf8.decoder.bind(res).join().timeout(timeout * 3);
       if (res.statusCode == 401) throw const SyncError('wrong-code', 'That device didn\'t accept the code. Check the code on its screen and try again.');
       if (res.statusCode == 403) throw const SyncError('http', 'That device is shared for listening only, so this isn\'t allowed.');
+      if (res.statusCode == 409) throw const SyncError('network', 'That address is this device now, not the other one. Keep Starloom open on both devices and try again.');
       if (res.statusCode == 429) throw const SyncError('wrong-code', 'Too many wrong codes were tried, so that device is refusing for 10 minutes.');
       if (res.statusCode != 200) throw SyncError('http', 'The other device answered with an error (${res.statusCode}).');
       return jsonDecode(text);
