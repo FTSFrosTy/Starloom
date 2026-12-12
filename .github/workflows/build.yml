@@ -7,7 +7,7 @@ name: Build Starloom
 
 on:
   push:
-    branches: [main]
+    branches: [main, wip-ci-speed]
   workflow_dispatch:
 
 concurrency:
@@ -39,13 +39,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # flutter-action unpacks the SDK with unzip, which the Windows image
-      # stopped shipping in Dec 2026 ("unzip: command not found").
+      # flutter-action unpacks the SDK with unzip (only when its cache
+      # misses), which the Windows image stopped shipping in Dec 2026.
+      # 7-Zip is on the image, so a tiny stand-in beats a 15 s choco install.
       - name: Make sure unzip exists
         shell: bash
-        run: command -v unzip || choco install unzip --no-progress -y
+        run: |
+          command -v unzip && exit 0
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/unzip" <<'SH'
+          #!/bin/bash
+          # flutter-action calls: unzip -q -o FILE -d DIR
+          file=""; dir="."
+          while [ $# -gt 0 ]; do
+            case "$1" in -q|-o) ;; -d) shift; dir="$1" ;; *) file="$1" ;; esac
+            shift
+          done
+          exec 7z x -y -bd -bso0 "-o$dir" "$file"
+          SH
+          chmod +x "$RUNNER_TEMP/bin/unzip"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - uses: subosito/flutter-action@v2
+        id: flutter
         with:
           channel: stable
           cache: true
@@ -62,6 +78,21 @@ jobs:
 
       - name: Get packages
         run: flutter pub get
+
+      # The C++ side (the webview, audio and other plugins) is ~4 minutes of
+      # compiling that only changes when packages, Flutter or the Windows
+      # patches change. Keep those compiled files between builds; the Dart
+      # code is still compiled fresh every time. The output folder is left
+      # out so old files can never end up in the installer.
+      - name: Cache compiled C++ (plugins)
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/windows
+            !build/windows/x64/runner/Release
+          key: win-native-v1-${{ steps.flutter.outputs.VERSION }}-${{ hashFiles('pubspec.lock', 'tool/windows/**') }}
+          restore-keys: |
+            win-native-v1-${{ steps.flutter.outputs.VERSION }}-
 
       - name: Build
         run: flutter build windows --release --dart-define=STARLOOM_BUILD=${{ github.run_number }}
@@ -107,6 +138,7 @@ jobs:
         shell: pwsh
         run: |
           $out = "build/windows/x64/runner/Release"
+          Remove-Item "$out/whisper" -Recurse -Force -ErrorAction SilentlyContinue
           Copy-Item whisper-bin "$out/whisper" -Recurse
           Rename-Item "$out/starloom.exe" "Starloom.exe" -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out/*" -DestinationPath Starloom-Windows-portable.zip
@@ -136,6 +168,8 @@ jobs:
   release:
     name: Publish downloads
     needs: [test, windows]
+    # Only main publishes; other branches just test the build.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Never at the same time as ios.yml publishing an .ipa.
     concurrency:
