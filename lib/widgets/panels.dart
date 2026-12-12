@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
+import '../scenes/stage_fx.dart';
 import '../screens/collection_screens.dart';
 import '../services/app_scope.dart';
 import '../services/auto_lyrics.dart';
@@ -1215,10 +1216,13 @@ class _NowPlayingTab extends StatelessWidget {
               child: SizedBox(
                 height: 236,
                 child: Center(
-                  child: ClayRecord(
-                    spinning: player.playing,
-                    seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
-                    cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                  child: StageCover(
+                    player: player,
+                    child: ClayRecord(
+                      spinning: player.playing,
+                      seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
+                      cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                    ),
                   ),
                 ),
               ),

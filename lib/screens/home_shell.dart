@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
 
 import '../models/models.dart' show Song, formatDuration;
+import '../scenes/stage_fx.dart';
 import '../services/app_scope.dart';
 import '../services/player_service.dart';
 import '../theme/clay_shapes.dart';
@@ -277,7 +278,9 @@ class MiniPlayer extends StatelessWidget {
             onTap: () => openNowPlaying(context),
             // It holds its own buttons (cast, like, play).
             mergeSemantics: false,
-            child: ClayBox(
+            child: StageEdge(
+              player: player,
+              child: ClayBox(
               color: Clay.plum,
               seed: 202,
               squareness: 4.5,
@@ -319,6 +322,7 @@ class MiniPlayer extends StatelessWidget {
                 ],
               ),
             ),
+            ),
           ),
         );
       },
@@ -339,7 +343,7 @@ class _ProgressLine extends StatelessWidget {
       builder: (context, snap) {
         final total = player.duration.inMilliseconds;
         final v = total > 0 ? ((snap.data ?? Duration.zero).inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
-        return ClayProgressLine(value: v, height: 4);
+        return StageLine(player: player, value: v, inset: 2, width: 4, child: ClayProgressLine(value: v, height: 4));
       },
     );
   }
@@ -360,7 +364,10 @@ class PlayerBar extends StatelessWidget {
     final player = scope.player;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-      child: ClayBox(
+      child: StageEdge(
+        player: player,
+        radius: 22,
+        child: ClayBox(
         color: Clay.panel,
         seed: 707,
         squareness: 7,
@@ -422,15 +429,18 @@ class PlayerBar extends StatelessWidget {
                             _barIcon(Icons.shuffle_rounded, 'Shuffle', player.toggleShuffle, on: player.shuffle),
                             _barIcon(Icons.skip_previous_rounded, 'Previous', player.previous, size: 28),
                             const SizedBox(width: 6),
-                            BeatGlow(
+                            StageButton(
                               player: player,
-                              child: ClayIconButton(
-                                icon: player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                tooltip: player.playing ? 'Pause' : 'Play',
-                                size: 42,
-                                seed: 53,
-                                color: Clay.pumpkin,
-                                onTap: player.togglePlay,
+                              child: BeatGlow(
+                                player: player,
+                                child: ClayIconButton(
+                                  icon: player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                  tooltip: player.playing ? 'Pause' : 'Play',
+                                  size: 42,
+                                  seed: 53,
+                                  color: Clay.pumpkin,
+                                  onTap: player.togglePlay,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -467,6 +477,7 @@ class PlayerBar extends StatelessWidget {
             },
           ),
         ),
+      ),
       ),
     );
   }
@@ -525,9 +536,16 @@ class _ScrubberState extends State<Scrubber> {
         final totalMs = total.inMilliseconds;
         final frac = _drag ?? (totalMs > 0 ? pos.inMilliseconds / totalMs : 0.0);
         final shown = _drag != null ? Duration(milliseconds: (_drag! * totalMs).round()) : pos;
-        final slider = ClaySlider(
+        final thickness = widget.compact ? 20.0 : 32.0;
+        final slider = StageLine(
+          player: widget.player,
           value: frac.clamp(0.0, 1.0),
-          thickness: widget.compact ? 20 : 32,
+          inset: thickness * 0.4,
+          width: thickness * 0.8 * 0.34,
+          knob: thickness * 0.8,
+          child: ClaySlider(
+          value: frac.clamp(0.0, 1.0),
+          thickness: thickness,
           seed: 17,
           label: 'Song position',
           valueText: (v) => '${formatDuration(Duration(milliseconds: (v * totalMs).round()))} of ${formatDuration(total)}',
@@ -538,6 +556,7 @@ class _ScrubberState extends State<Scrubber> {
             setState(() => _drag = null);
             if (totalMs > 0) widget.player.seek(Duration(milliseconds: (v * totalMs).round()));
           },
+        ),
         );
         final timeStyle = TextStyle(color: Clay.ash, fontSize: 12);
         if (widget.compact) {
