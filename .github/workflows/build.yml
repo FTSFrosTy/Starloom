@@ -168,7 +168,7 @@ jobs:
   release:
     name: Publish downloads
     needs: [test, windows]
-    # Only main publishes; other branches just test the build.
+    # Only main publishes. Other branches just test the build.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Never at the same time as ios.yml publishing an .ipa.
