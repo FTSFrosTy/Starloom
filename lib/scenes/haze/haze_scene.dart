@@ -9,6 +9,7 @@ import '../../theme/palette.dart';
 import '../scene.dart';
 import 'haze_bowl.dart';
 import 'haze_strip.dart';
+import 'haze_wisps.dart';
 
 /// Velvet Smoke: a dark room full of slow, thick violet smoke, lit from
 /// low down by a hand-made clay ember bowl.
@@ -25,9 +26,11 @@ class HazeScene extends Scene {
   @override
   String get id => 'haze';
 
-  // Soft subject: a lower render size looks the same and costs far less.
+  // The shader shares one warp field between its layers and shades with
+  // 2-octave taps (~38 noise lookups a pixel, down from ~60), which pays
+  // for a sharper render: the threads and cloud edges need it.
   @override
-  int get maxPixels => 600;
+  int get maxPixels => 800;
 
   @override
   List<double> get scrim => const [0.22, 0.42, 0.52];
@@ -64,6 +67,7 @@ class HazeScene extends Scene {
   int _nextSpark = 0;
 
   final HazeStrip _strip = HazeStrip();
+  final HazeWisps _wisps = HazeWisps();
   final Paint _p = Paint();
   final Paint _glint = Paint()
     ..strokeCap = StrokeCap.round
@@ -74,6 +78,7 @@ class HazeScene extends Scene {
   final Paint _ribbonPaint = Paint();
   final Paint _ribbonCore = Paint();
   Size _ribbonSize = Size.zero;
+  double _ribbonRim = -1;
 
   // Read-outs for tests.
   @visibleForTesting
@@ -89,16 +94,39 @@ class HazeScene extends Scene {
   @visibleForTesting
   double get sparkle => _mSpark.fold(0.0, math.max);
   @visibleForTesting
+  double get sink => _sink;
+  @visibleForTesting
   int get sparksAlive => _sLife.where((l) => l > 0).length;
 
   /// Where the bowl stands for a scene of [size]: rim centre and width.
-  static (Offset rim, double width) bowlFor(Size size) {
+  /// [sink] 1 lowers it out of sight below the bottom edge (phone Now
+  /// Playing, where the strip has bowls of its own and the player's
+  /// controls would cut through it); only its glow rises into view.
+  static (Offset rim, double width) bowlFor(Size size, {double sink = 0}) {
     final w = size.width, h = size.height;
     final bw = (math.min(w, h) * 0.30).clamp(20.0, 190.0);
-    final base = h * (h > w * 1.2 ? 0.865 : 0.9);
+    // Tall (phone): stand above the mini player and the tab bar, which
+    // cover the bottom ~20%. Wide (PC): above the player bar.
+    var base = h * (h > w * 1.2 ? 0.775 : (h > w * 0.8 ? 0.82 : 0.85));
+    if (sink > 0) base += (h * 1.13 - base) * sink.clamp(0.0, 1.0);
     final rimY = base - bw * (HazeBowl.bottom + 0.05);
     return (Offset(w / 2, rimY), bw);
   }
+
+  void _place() {
+    final size = _size;
+    final (rim, bw) = bowlFor(size, sink: _sinkEased);
+    final lightY = rim.dy - bw * 0.03;
+    _lx = (rim.dx - size.width / 2) / size.height;
+    _ly = (size.height - lightY) / size.height;
+    _floorY = (size.height - (rim.dy + bw * (HazeBowl.bottom + 0.05))) / size.height;
+  }
+
+  // Phone Now Playing: the strip is on screen (it paints every frame), so
+  // the bowl sinks out of the way. Counted in frames.
+  int _frames = 0, _stripFrame = -100;
+  double _sink = 0;
+  double get _sinkEased => _sink * _sink * (3 - 2 * _sink);
 
   void _layout(Size size) {
     if (size.isEmpty || size == _size && _motesReady) return;
@@ -112,11 +140,7 @@ class HazeScene extends Scene {
     }
     _size = size;
     _aspect = aspect;
-    final (rim, bw) = bowlFor(size);
-    final lightY = rim.dy - bw * 0.03;
-    _lx = (rim.dx - size.width / 2) / size.height;
-    _ly = (size.height - lightY) / size.height;
-    _floorY = (size.height - (rim.dy + bw * (HazeBowl.bottom + 0.05))) / size.height;
+    _place();
     if (!_motesReady) {
       _motesReady = true;
       final r = math.Random(3);
@@ -138,6 +162,13 @@ class HazeScene extends Scene {
     final first = _lastTime < 0;
     _lastTime = f.time;
     final play = f.play.clamp(0.0, 1.0);
+    _frames++;
+    final tall = _size.height > _size.width * 1.2;
+    final sinkTo = tall && _frames - _stripFrame < 4 ? 1.0 : 0.0;
+    if (sinkTo != _sink) {
+      _sink = first ? sinkTo : (sinkTo > _sink ? math.min(sinkTo, _sink + dt / 0.9) : math.max(sinkTo, _sink - dt / 0.9));
+      _place();
+    }
     if (first) {
       // The first frame (a theme card's still) starts settled, not easing
       // up from nothing.
@@ -189,6 +220,7 @@ class HazeScene extends Scene {
 
     _stepMotes(dt, play);
     _stepSparks(dt);
+    _wisps.step(dt, play, _aspect, _lx, _ly, _swell);
     _strip.step(f, dt, _flare);
   }
 
@@ -201,7 +233,7 @@ class HazeScene extends Scene {
     for (var i = 0; i < n; i++) {
       final j = _nextSpark;
       _nextSpark = (_nextSpark + 1) % _nSparks;
-      final (_, bw) = bowlFor(_size);
+      final (_, bw) = bowlFor(_size, sink: _sinkEased);
       final spread = bw / _size.height * 0.32;
       _sx[j] = _lx + (_rng.nextDouble() - 0.5) * spread;
       _sy[j] = _ly + 0.005;
@@ -370,7 +402,8 @@ class HazeScene extends Scene {
     _p.blendMode = BlendMode.srcOver;
 
     // The bowl, with incense curling up off its coals.
-    final (rim, bw) = bowlFor(size);
+    final (rim, bw) = bowlFor(size, sink: _sinkEased);
+    _wisps.paint(canvas, w, h, _clock, _lx, _ly, glow, _swell, _w1Str * math.exp(-_w1Age * 2.2), _w1Age, _warm);
     _paintIncense(canvas, size, rim, bw);
     HazeBowl.instance.paint(canvas, rim, bw, glow: glow, time: f.time, detail: bw >= 34 ? 1 : 0);
 
@@ -379,13 +412,22 @@ class HazeScene extends Scene {
       final l = _sLife[j];
       if (l <= 0) continue;
       final o = at(_sx[j], _sy[j]);
-      final tail = at(_sx[j] - _svx[j] * 0.035, _sy[j] - _svy[j] * 0.035);
+      final tail = at(_sx[j] - _svx[j] * 0.06, _sy[j] - _svy[j] * 0.06);
       final a = l.clamp(0.0, 1.0);
       final c = Color.lerp(const Color(0xFFE0401A), const Color(0xFFFFE6B0), a)!;
+      // A fading trail, a soft glow and a hot point: an ember, not a dash.
       _glint
-        ..strokeWidth = (0.9 + 0.8 * a) * scale
-        ..color = c.withValues(alpha: a);
+        ..strokeWidth = (0.7 + 0.5 * a) * scale
+        ..color = c.withValues(alpha: 0.28 * a);
       canvas.drawLine(tail, o, _glint);
+      _p
+        ..blendMode = BlendMode.plus
+        ..color = c.withValues(alpha: 0.16 * a * a);
+      canvas.drawCircle(o, (1.5 + 1.2 * a) * scale, _p);
+      _p
+        ..blendMode = BlendMode.srcOver
+        ..color = Color.lerp(c, const Color(0xFFFFF6E0), 0.5)!.withValues(alpha: a);
+      canvas.drawCircle(o, (0.8 + 0.6 * a) * scale, _p);
     }
   }
 
@@ -396,8 +438,9 @@ class HazeScene extends Scene {
     final h = size.height;
     final top = rim.dy - h * (0.36 + 0.12 * _swell);
     final base = rim.dy - bw * 0.02;
-    if (_ribbonSize != size) {
+    if (_ribbonSize != size || (_ribbonRim - rim.dy).abs() > 0.5) {
       _ribbonSize = size;
+      _ribbonRim = rim.dy;
       _ribbonPaint.shader = ui.Gradient.linear(Offset(0, base), Offset(0, rim.dy - h * 0.38),
           const [Color(0x00FFD8C8), Color(0x50FFC8C0), Color(0x34D8A0E0), Color(0x00A080D0)], const [0.0, 0.08, 0.5, 1.0]);
       _ribbonCore.shader = ui.Gradient.linear(Offset(0, base), Offset(0, rim.dy - h * 0.38),
@@ -457,6 +500,7 @@ class HazeScene extends Scene {
 
   @override
   void paintStrip(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
+    _stripFrame = _frames;
     _strip.paint(canvas, size, f);
   }
 }

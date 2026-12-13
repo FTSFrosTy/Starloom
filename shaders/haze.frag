@@ -11,7 +11,8 @@
 // soft self-shadowing), plus a dim violet room light from above. The thin
 // incense ribbons, the dust and the bowl are drawn crisp on top in Dart.
 //
-// Cost per pixel: ~60 value-noise lookups, no nested loops.
+// Cost per pixel: ~38 value-noise lookups, no nested loops (one warp
+// field is shared by every layer; shading taps use 2 octaves).
 
 uniform vec2 uSize;
 uniform float uTime;
@@ -70,16 +71,19 @@ float fbm3(vec2 p) {
   return s / 0.875;
 }
 
-// One smoke layer at p: domain-warped fbm, rising. [wq] gets the warped
-// point so the caller can take more taps around it.
-float field(vec2 p, float scale, float rise, float seed, float warpAmt, float t, out vec2 wq) {
-  vec2 q = p * scale + vec2(seed, seed * 1.37);
-  q.y -= rise * scale;
-  vec2 w = vec2(fbm3(q * 0.6 + vec2(0.0, t * 0.10)),
-                fbm3(q * 0.6 + vec2(4.7, 2.3) - vec2(t * 0.08, 0.0)));
-  q += (w - 0.5) * warpAmt;
-  wq = q;
-  return fbm4(q) * 0.85 + 0.15 * noise(q * 9.3 + 3.1);
+float fbm2(vec2 p) {
+  return (noise(p) * 0.5 + noise(ROT * p * 2.03 + vec2(1.7, 9.2)) * 0.25) / 0.75;
+}
+
+float fbm5(vec2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    s += a * noise(p);
+    p = ROT * p * 2.03 + vec2(1.7, 9.2);
+    a *= 0.5;
+  }
+  return s / 0.96875;
 }
 
 void main() {
@@ -118,7 +122,7 @@ void main() {
   ps.x += sway * 0.02 * sin(p.y * 3.0 + t * 0.7);
 
   // ---- light ------------------------------------------------------------
-  float glow = 1.0 + 0.9 * flare + 0.10 * breath;
+  float glow = 1.0 + 0.5 * flare + 0.10 * breath;
   float near = 1.0 / (1.0 + 34.0 * dl * dl);
   float I = (glow * 1.0 * near + (0.20 + 0.04 * flare + 0.10 * warm) * exp(-1.4 * dl)) * (1.0 + 0.25 * warm);
 
@@ -136,7 +140,7 @@ void main() {
 
   // ---- the room behind the smoke --------------------------------------
   vec3 col = mix(vec3(0.010, 0.006, 0.018), vec3(0.026, 0.012, 0.042), smoothstep(0.0, 1.0, p.y));
-  col += warmCol * I * 0.20;
+  col += warmCol * I * 0.28;
 
   // The floor the bowl stands on, with a pool of light around it.
   float fdep = max(floorY - p.y, 0.0);
@@ -153,39 +157,68 @@ void main() {
   float lowD = (p.y - floorY - 0.05) / 0.07;
   float low = exp(-lowD * lowD);
   float aboveL = p.y - L.y;
+  vec2 toL = (L - ps) / max(dl, 0.001) * min(1.0, dl / 0.3);
+
+  // One slow warp field shared by every layer (each reads it its own
+  // way), so the layers curl together like one body of air.
+  vec2 wp = ps * 1.25 + vec2(0.0, -t * 0.045);
+  vec2 W = vec2(fbm3(wp + vec2(0.0, t * 0.10)), fbm3(wp + vec2(4.7, 2.3) - vec2(t * 0.08, 0.0))) - 0.5;
 
   // Far layer: wide, slow, dim, mostly lit by the room.
-  vec2 qF;
-  float nF = field(ps, 1.3 * bil, t * 0.03, 3.1, warpAmt, t, qF);
+  float scF = 1.3 * bil;
+  vec2 qF = ps * scF + vec2(3.1, 4.25) - vec2(0.0, t * 0.03 * scF) + W.yx * warpAmt * 0.9;
+  float nF = fbm4(qF);
   float dF = smoothstep(thresh - 0.06, thresh + 0.22, nF) * (0.5 + 0.5 * upper);
-  vec2 toLq = (L - ps) / max(dl, 0.001) * min(1.0, dl / 0.3);
-  float oF = smoothstep(thresh - 0.06, thresh + 0.22, fbm3(qF + toLq * 1.3 * 0.12));
-  float oFu = smoothstep(thresh - 0.06, thresh + 0.22, fbm3(qF + vec2(0.0, 0.14)));
-  vec3 cF = shadowCol + ambCol * exp(-oFu * 1.4) * (0.35 + 0.7 * p.y) + warmCol * I * exp(-oF * 1.2) * 0.9;
+  float oF = smoothstep(thresh - 0.06, thresh + 0.22, fbm2(qF + toL * 0.16));
+  vec3 cF = shadowCol + ambCol * (0.25 + 0.6 * p.y) * (1.0 - 0.5 * dF) + warmCol * I * exp(-oF * 1.2) * 0.9;
   col = mix(col, cF, dF * 0.85);
 
-  // Mid layer: the main body of smoke and the plume over the bowl.
-  vec2 qM;
+  // Mid layer: the main body of smoke and the plume over the bowl, with
+  // a fine fifth octave so its edges stay crisp at full resolution.
   float sc = 2.1 * bil;
-  float nM = field(ps, sc, t * 0.055, 11.7, warpAmt, t, qM);
+  vec2 qM = ps * sc + vec2(11.7, 16.0) - vec2(0.0, t * 0.055 * sc) + W * warpAmt;
+  float nM = fbm5(qM);
+  // Erode the cloud edges with fine, upward-stretched noise: the torn,
+  // fibrous look real smoke has where it thins out.
+  float ero = noise(vec2(qM.x * 4.2, qM.y * 1.9) + W * 2.0);
+  nM -= 0.07 * (ero - 0.5) * smoothstep(thresh + 0.25, thresh - 0.05, nM) + 0.0;
   float px = ps.x - L.x - 0.05 * sin(aboveL * 6.0 - t * 1.1) * clamp(aboveL * 3.0, 0.0, 1.0);
   float pw = 0.02 + 0.28 * max(aboveL, 0.0) * (1.0 + 0.5 * sw);
   float plume = exp(-px * px / (pw * pw)) * smoothstep(-0.01, 0.05, aboveL) * (1.0 - 0.5 * smoothstep(0.25, 0.9, aboveL));
-  float dM = smoothstep(thresh, thresh + 0.2, nM) * (0.35 + 0.65 * upper + 0.5 * low);
+  float dM = smoothstep(thresh, thresh + 0.11, nM) * (0.35 + 0.65 * upper + 0.5 * low);
   dM = clamp(max(dM, plume * smoothstep(0.3, 0.7, nM) * (0.85 + 0.3 * sw)), 0.0, 1.0);
   // Light reaching this bit of smoke: march a few taps toward the
   // embers (thick smoke in between shades it) and one up toward the
   // dim room light.
-  vec2 tq = toLq * sc;
-  float occ = smoothstep(thresh, thresh + 0.2, fbm3(qM + tq * 0.05)) * 0.6
-            + smoothstep(thresh, thresh + 0.2, fbm3(qM + tq * 0.12)) * 0.8
-            + smoothstep(thresh, thresh + 0.2, fbm3(qM + tq * 0.24)) * 0.9;
+  vec2 tq = toL * sc;
+  float occ = smoothstep(thresh, thresh + 0.2, fbm2(qM + tq * 0.05)) * 0.6
+            + smoothstep(thresh, thresh + 0.2, fbm2(qM + tq * 0.12)) * 0.8
+            + smoothstep(thresh, thresh + 0.2, fbm2(qM + tq * 0.24)) * 0.9;
   float trans = exp(-occ * (1.0 - 0.3 * sw));
-  float occU = smoothstep(thresh, thresh + 0.2, fbm3(qM + vec2(0.0, 0.18)));
-  vec3 cM = shadowCol + ambCol * exp(-occU * 1.5) * (0.3 + 0.9 * p.y)
+  float occU = smoothstep(thresh, thresh + 0.2, fbm2(qM + vec2(0.0, 0.18)));
+  // A silver lining: the thin edge of a cloud that faces the light.
+  float edge = smoothstep(thresh - 0.015, thresh + 0.03, nM) * (1.0 - smoothstep(thresh + 0.03, thresh + 0.10, nM));
+  vec3 cM = shadowCol + ambCol * exp(-occU * 1.6) * (0.25 + 0.95 * p.y)
           + warmCol * I * trans * 2.0
-          + mix(amber, rose, 0.4) * near * glow * 0.22;
+          + mix(amber, rose, 0.4) * near * glow * 0.32;
   col = mix(col, cM, dM * 0.94);
+  col += mix(warmCol, vec3(1.0, 0.86, 0.78), 0.35) * edge * trans * I * 0.28 * (0.4 + 0.6 * upper);
+  col += vec3(0.62, 0.52, 0.95) * edge * (1.0 - occU) * 0.03 * (0.3 + p.y);
+
+  // Fine threads: thin wisps that wind along the warped flow, brightest
+  // where the light reaches them. Stretched up, like rising smoke.
+  {
+    vec2 qt = vec2(qM.x * 1.5, qM.y * 0.62) + W * 0.8 + vec2(0.0, -t * 0.04);
+    float th = fbm3(qt * 1.6);
+    float line = abs(th - 0.5);
+    float wdt = 0.008 + 0.008 * sw;
+    float thread = exp(-line * line / (wdt * wdt));
+    float th2 = abs(fbm2(qt * 2.7 + vec2(7.3, 1.1)) - 0.5);
+    thread += 0.6 * exp(-th2 * th2 / (wdt * wdt * 0.6));
+    float where = smoothstep(0.02, 0.4, dM + 0.5 * dF) * (1.0 - 0.5 * dM) * (0.35 + 0.65 * upper);
+    vec3 tc = warmCol * I * (0.35 + 0.65 * trans) * 1.2 + ambCol * 0.55 * (0.3 + p.y);
+    col += tc * thread * where * 0.32;
+  }
 
   // Heat lightning from a snare: lights a cloud from inside, with a
   // faint glow through the clear air around it.
@@ -195,25 +228,27 @@ void main() {
     float F = uFlash.z * exp(-dot(pf, pf) / (r * r));
     float inside = max(max(dF * 0.8, dM), 0.3);
     float core = smoothstep(0.35, 0.75, max(nM, nF));
-    col += flashCol * F * (0.08 + 1.2 * inside * (0.3 + 0.7 * core));
+    col += flashCol * F * (0.08 + 1.2 * inside * (0.3 + 0.7 * core) + 0.6 * edge);
   }
 
-  // God rays from the bowl, opening up on drops and hooks.
+  // God rays from the bowl, opening up on drops and hooks: crisp
+  // shafts through the smoke, shadowed where thick smoke blocks them.
   {
     float ang = atan(dv.x, max(dv.y, 0.0) + 0.05);
-    float sh = noise(vec2(ang * 5.0 + t * 0.05, t * 0.06)) * 0.65 + noise(vec2(ang * 11.0 - t * 0.07, 3.0)) * 0.35;
-    sh = smoothstep(0.35, 0.9, sh);
-    float cone = smoothstep(1.2, 0.3, abs(ang)) * smoothstep(-0.03, 0.08, dv.y);
-    float fall = exp(-dl * 2.6) * smoothstep(0.85, 0.3, dl);
-    float haze = 0.3 + 0.7 * max(dM, dF);
-    col += mix(amber, rose, 0.3) * sh * cone * fall * haze * rays * glow * (0.5 + 0.5 * trans) * 0.4;
+    float sh = noise(vec2(ang * 7.0 + t * 0.05, t * 0.06)) * 0.6 + noise(vec2(ang * 17.0 - t * 0.07, 3.0)) * 0.4;
+    sh = smoothstep(0.5, 0.85, sh);
+    float cone = smoothstep(1.15, 0.25, abs(ang)) * smoothstep(-0.03, 0.08, dv.y);
+    float fall = exp(-dl * 2.0) * smoothstep(1.0, 0.25, dl);
+    float haze = 0.35 + 0.65 * max(dM, dF);
+    float pulse = 1.0 + 0.3 * flare;
+    col += mix(amber, rose, 0.25) * sh * cone * fall * haze * rays * glow * pulse * (0.35 + 0.65 * trans) * 0.5;
   }
 
   // Near layer: big soft shapes drifting past in front, barely lit.
-  vec2 qN;
-  float nN = field(ps * 0.8, 1.0 * bil, t * 0.085, 23.3, warpAmt * 0.8, t * 1.2, qN);
+  vec2 qN = ps * 0.8 * bil + vec2(23.3, 32.0) - vec2(0.0, t * 0.085 * 0.8) + W.yx * warpAmt * 0.7;
+  float nN = fbm3(qN);
   float dN = smoothstep(thresh + 0.1, thresh + 0.4, nN) * (0.35 + 0.65 * upper);
-  float oN = smoothstep(thresh + 0.1, thresh + 0.4, fbm3(qN + toLq * 0.8 * 0.15));
+  float oN = smoothstep(thresh + 0.1, thresh + 0.4, fbm2(qN + toL * 0.12));
   vec3 cN = shadowCol * 0.7 + ambCol * 0.15 + warmCol * I * exp(-oN * 1.5) * 0.45;
   col = mix(col, cN, dN * 0.45);
 
@@ -223,7 +258,8 @@ void main() {
   // ---- finish ------------------------------------------------------------
   vec2 vq = fc / uSize - 0.5;
   col *= 1.0 - 0.5 * dot(vq * vec2(1.15, 0.7), vq * vec2(1.15, 0.7));
-  col = 1.0 - exp(-col * 1.15);
+  col = 1.0 - exp(-col * 0.95);
+  col = pow(max(col, vec3(0.0)), vec3(1.12));
   col += (hash(fc + fract(uTime) * 17.0) - 0.5) / 255.0;
 
   // Keep every standard uniform live (unused ones must not be dropped).

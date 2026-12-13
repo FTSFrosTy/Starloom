@@ -129,4 +129,36 @@ void main() {
     scene.paintStrip(canvas, const Size(360, 110), silent, kHaze);
     rec.endRecording().dispose();
   });
+
+  test('the bowl stands clear of the phone\'s bottom bars, and sinks away on Now Playing', () {
+    const phone = Size(390, 844);
+    final (rim, bw) = HazeScene.bowlFor(phone);
+    // Feet above the mini player + tab bar (~the bottom 20%).
+    expect(rim.dy + bw * 0.56, lessThan(phone.height * 0.8));
+    final scene = HazeScene();
+    final f = SceneFrame()..play = 1;
+    play(scene, f, 0.5, (_) => quiet(f), size: phone);
+    expect(scene.sink, 0);
+    // The strip on screen (Now Playing) every frame: the bowl sinks.
+    play(scene, f, 1.5, (_) {
+      quiet(f);
+      final rec = ui.PictureRecorder();
+      scene.paintStrip(Canvas(rec), const Size(360, 110), f, kHaze);
+      rec.endRecording().dispose();
+    }, size: phone);
+    expect(scene.sink, 1);
+    final (sunk, _) = HazeScene.bowlFor(phone, sink: 1);
+    expect(sunk.dy, greaterThan(phone.height * 0.98));
+    // Back to a list: it rises again.
+    play(scene, f, 1.5, (_) => quiet(f), size: phone);
+    expect(scene.sink, 0);
+    // A PC window keeps its bowl where it is (its strip is always shown).
+    final pc = HazeScene();
+    play(pc, f, 1.5, (_) {
+      final rec = ui.PictureRecorder();
+      pc.paintStrip(Canvas(rec), const Size(360, 110), f, kHaze);
+      rec.endRecording().dispose();
+    }, size: const Size(1400, 900));
+    expect(pc.sink, 0);
+  });
 }

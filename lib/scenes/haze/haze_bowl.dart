@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -241,6 +242,30 @@ class HazeBowl {
       }
     }
 
+    if (fine) {
+      // Rim light, grog speckle and throwing rings, clipped to the belly.
+      canvas.save();
+      canvas.clipPath(body);
+      canvas.drawPath(body, _rimLight);
+      final (dark, pale) = _speckle;
+      _dots.color = const Color(0x46100408);
+      canvas.drawRawPoints(ui.PointMode.points, dark, _dots);
+      _dots.color = Color.fromARGB((34 + 26 * math.min(1.0, g * 0.5)).round(), 255, 196, 170);
+      canvas.drawRawPoints(ui.PointMode.points, pale, _dots);
+      for (final ring in _rings) {
+        _stroke
+          ..strokeWidth = 0.006
+          ..color = const Color(0x38100408);
+        canvas.drawPath(ring, _stroke);
+        canvas.save();
+        canvas.translate(0, 0.007);
+        _stroke.color = Color.fromARGB((26 + 30 * math.min(1.0, g * 0.5)).round(), 255, 170, 130);
+        canvas.drawPath(ring, _stroke);
+        canvas.restore();
+      }
+      canvas.restore();
+    }
+
     // Shadow the lip casts on the belly.
     canvas.drawPath(body, _bodyUnderLip);
 
@@ -300,6 +325,12 @@ class HazeBowl {
         // A cap of pale ash on top.
         _fill.color = Color.fromARGB((70 * (1 - heat)).round(), 200, 170, 190);
         canvas.drawOval(Rect.fromCenter(center: Offset(c[0] - c[2] * 0.1, c[1] - c[2] * 0.32), width: c[2] * 1.2, height: c[2] * 0.35), _fill);
+        // A glowing crack across it, brighter as it heats.
+        _stroke
+          ..strokeWidth = 0.0055
+          ..color = Color.lerp(const Color(0x00FF7A20), const Color(0xFFFFD27A), (0.35 + 0.65 * heat) * (0.6 + 0.4 * f))!;
+        final cr = Rect.fromCenter(center: Offset(c[0] + c[2] * 0.15, c[1] + c[2] * 0.05), width: c[2] * 1.3, height: c[2] * 0.7);
+        canvas.drawArc(cr, 3.6 + (c[3] % 1.0), 1.5, false, _stroke);
       }
     }
     canvas.restore();
@@ -325,6 +356,49 @@ class HazeBowl {
 
     canvas.restore();
   }
+
+  // Grog speckle in the clay (dark and pale flecks), inside the belly.
+  late final (Float32List, Float32List) _speckle = () {
+    final r = math.Random(77);
+    final dark = <double>[], pale = <double>[];
+    var tries = 0;
+    while (dark.length + pale.length < 2 * 90 && tries++ < 2000) {
+      final y = 0.03 + r.nextDouble() * (bottom - 0.05);
+      final hw = halfWidth(y) * 0.96;
+      final x = (r.nextDouble() * 2 - 1) * hw;
+      // Keep the holes clean.
+      if (holes.any((h) => (h[0] - x).abs() < h[2] * 1.6 && (h[1] - y).abs() < h[3] * 1.6)) continue;
+      (r.nextDouble() < 0.62 ? dark : pale).addAll([x, y]);
+    }
+    return (Float32List.fromList(dark), Float32List.fromList(pale));
+  }();
+
+  // Throwing rings: faint grooves round the belly left by the potter's
+  // fingers.
+  late final List<Path> _rings = [
+    for (final y0 in const [0.235, 0.345, 0.395])
+      () {
+        final p = Path();
+        for (var k = 0; k <= 24; k++) {
+          final u = -1 + 2 * k / 24;
+          final x = halfWidth(y0) * 0.97 * u;
+          final y = y0 + 0.04 * math.sqrt(1 - u * u);
+          k == 0 ? p.moveTo(x, y) : p.lineTo(x, y);
+        }
+        return p;
+      }(),
+  ];
+
+  // Rim light round the belly: cool violet on the room side, warm from
+  // the floor's glow on the other.
+  late final Paint _rimLight = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 0.035
+    ..shader = ui.Gradient.linear(const Offset(-0.5, 0), const Offset(0.5, 0),
+        [const Color(0x70B89AF0), const Color(0x00B89AF0), const Color(0x00FF9A60), const Color(0x60FF9A60)], const [0.0, 0.3, 0.7, 1.0]);
+  final Paint _dots = Paint()
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 0.0075;
 
   late final Path _ridge = () {
     final ridge = Path();
