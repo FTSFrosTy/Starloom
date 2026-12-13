@@ -2,7 +2,8 @@ import 'dart:ui' show Color;
 
 import '../../theme/palette.dart';
 
-/// Aurora: see aurora_scene.dart.
+/// Aurora: a winter night, northern lights over clay peaks and a frozen
+/// lake (see aurora_scene.dart). Deep night blue, aurora green and teal.
 const StarTheme kAurora = StarTheme(
   id: 'aurora',
   name: 'Aurora',
@@ -10,20 +11,21 @@ const StarTheme kAurora = StarTheme(
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
-  bg: Color(0xFF0B0A12),
-  bg2: Color(0xFF15131F),
-  surface: Color(0xFF2E2A40),
-  surfaceHi: Color(0xFF3E3856),
-  panel: Color(0xFF1E1B2C),
-  text: Color(0xFFEEE8F6),
-  subtext: Color(0xFFA9A3BA),
-  accent: Color(0xFFB98CFF),
-  accent2: Color(0xFF8A4CE0),
+  trim: Trim.snow,
+  bg: Color(0xFF060A14),
+  bg2: Color(0xFF0C1424),
+  surface: Color(0xFF1C2840),
+  surfaceHi: Color(0xFF27385A),
+  panel: Color(0xFF121C30),
+  text: Color(0xFFE6F0F8),
+  subtext: Color(0xFF9AB0C6),
+  accent: Color(0xFF5BE8B0),
+  accent2: Color(0xFF1E8C74),
   cool: Color(0xFF8FB8E8),
-  good: Color(0xFF5A9A72),
-  danger: Color(0xFFE0566E),
+  good: Color(0xFF4FA07A),
+  danger: Color(0xFFE0607A),
   pebbles: [
-    Color(0xFF6A4E9A), Color(0xFF4E6A9A), Color(0xFF9A4E7A), Color(0xFF4E8A7A),
-    Color(0xFF8A6A4E), Color(0xFF5A5AA0), Color(0xFFA0506A), Color(0xFF4A7AA0),
+    Color(0xFF2E8C74), Color(0xFF4E6AA0), Color(0xFF8A5AB8), Color(0xFF3A9A9A),
+    Color(0xFFB0558C), Color(0xFF5A72B8), Color(0xFF4A8A6A), Color(0xFF6E5AA8),
   ],
 );
