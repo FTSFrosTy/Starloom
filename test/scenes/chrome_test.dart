@@ -34,7 +34,7 @@ List<double> _uniforms(ChromeScene scene, SceneFrame f) => List.of(scene.uniform
 
 void main() {
   test('the theme uses the glass skin and is a scene', () {
-    expect(kChrome.skin, Skin.glass);
+    expect(kChrome.skin, Skin.liquid);
     expect(kChrome.backdrop, BackdropKind.scene);
     expect(ChromeScene().id, kChrome.id);
   });

@@ -199,6 +199,101 @@ void paintGlass(Canvas canvas, Rect rect, Color color, {double radius = 14, doub
   paintGlassFinish(canvas, Path()..addRRect(rr), rect, pressed: pressed);
 }
 
+/// Saturated, bright colours (the accents) are "lit" pieces: selected
+/// tabs, the play button. Liquid glass gives them a soft glow.
+bool _vivid(Color c) {
+  final hsl = HSLColor.fromColor(c);
+  return hsl.saturation > 0.6 && hsl.lightness > 0.3;
+}
+
+/// The edge and sheen of a liquid-glass piece already filled with its
+/// colour: a barely-there light along the top and a hairline silver rim,
+/// brighter where it catches the light at the top.
+void paintLiquidFinish(Canvas canvas, Path path, Rect rect, {double pressed = 0}) {
+  if (rect.isEmpty) return;
+  canvas.save();
+  canvas.clipPath(path);
+  final sheenH = math.min(rect.height * 0.5, 44.0);
+  canvas.drawRect(
+    Rect.fromLTWH(rect.left, rect.top, rect.width, sheenH),
+    Paint()
+      ..shader = ui.Gradient.linear(rect.topCenter, Offset(rect.center.dx, rect.top + sheenH),
+          [Colors.white.withValues(alpha: 0.06 * (1 - pressed * 0.7)), Colors.white.withValues(alpha: 0)]),
+  );
+  canvas.restore();
+  final cool = Clay.ghost;
+  canvas.drawPath(
+    path,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+        Color.lerp(cool, Colors.white, 0.5)!.withValues(alpha: 0.34 * (1 - pressed * 0.4)),
+        cool.withValues(alpha: 0.08),
+        cool.withValues(alpha: 0.13),
+      ], [0, math.min(0.5, 36 / math.max(rect.height, 1)), 1]),
+  );
+}
+
+/// A whole liquid-glass piece in [color]: a smoked, slightly see-through
+/// body, a soft shadow (or, for an accent colour, a soft glow of its own
+/// colour), the hairline edge.
+void paintLiquid(Canvas canvas, Rect rect, Color color, {double radius = 20, double depth = 6, double pressed = 0}) {
+  if (rect.isEmpty) return;
+  final r = math.min(radius, rect.shortestSide / 2);
+  final rr = RRect.fromRectAndRadius(rect, Radius.circular(r));
+  final lit = _vivid(color);
+  if (depth > 0) {
+    canvas.drawRRect(
+      lit ? rr : rr.shift(Offset(0, depth * 0.4)),
+      Paint()
+        ..color = lit ? color.withValues(alpha: 0.38 * (1 - pressed * 0.4)) : Colors.black.withValues(alpha: 0.3 * (1 - pressed * 0.4))
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, lit ? math.min(depth * 1.2 + 3, 14) : math.min(depth * 1.1, 16)),
+    );
+  }
+  final body = Color.lerp(color, Colors.black, pressed * 0.14)!;
+  // Accents are near-solid; smoked surfaces let the scene show through.
+  final a = lit ? 0.96 : 0.8;
+  canvas.drawRRect(
+    rr,
+    Paint()
+      ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+        Color.lerp(body, Colors.white, lit ? 0.1 : 0.05)!.withValues(alpha: a),
+        Color.lerp(body, Colors.black, lit ? 0.1 : 0.12)!.withValues(alpha: math.min(1, a + 0.06)),
+      ]),
+  );
+  paintLiquidFinish(canvas, Path()..addRRect(rr), rect, pressed: pressed);
+}
+
+/// The bright knob of a liquid-glass slider, [d] across, centred on [c].
+void paintLiquidThumb(Canvas canvas, Offset c, double d, Color color, {bool active = false}) {
+  final r = d / 2;
+  canvas.drawCircle(
+    c,
+    r + (active ? 5 : 2.5),
+    Paint()
+      ..color = color.withValues(alpha: active ? 0.4 : 0.26)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, active ? 7 : 4),
+  );
+  canvas.drawCircle(c + const Offset(0, 1), r, Paint()..color = Colors.black.withValues(alpha: 0.35)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+  canvas.drawCircle(
+    c,
+    r,
+    Paint()
+      ..shader = ui.Gradient.linear(c - Offset(0, r), c + Offset(0, r), [Colors.white, Color.lerp(Colors.white, color, 0.22)!]),
+  );
+}
+
+/// Corner radius a liquid-glass piece uses for a clay piece of
+/// [squareness]: knobs stay round, cover pebbles become rounded squares
+/// (like album art), pills stay pills, panels get soft large corners.
+double liquidRadius(Size size, double squareness) {
+  if (squareness < 2.3) return size.shortestSide / 2;
+  if (squareness < 2.95) return size.shortestSide * 0.24;
+  if (squareness <= 3.5) return size.height / 2;
+  return math.min(24.0, size.shortestSide * 0.3);
+}
+
 /// Corner radius a glass piece uses for a clay piece of [squareness].
 double glassRadius(Size size, double squareness) =>
     squareness < 3 ? size.shortestSide / 2 : (squareness <= 3.5 ? size.height / 2 : math.min(18.0, size.shortestSide * 0.24));
@@ -228,6 +323,10 @@ class ClayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    if (Clay.current.liquid) {
+      paintLiquid(canvas, Offset.zero & size, color, radius: liquidRadius(size, squareness), depth: depth, pressed: pressed);
+      return;
+    }
     if (Clay.current.glass) {
       paintGlass(canvas, Offset.zero & size, color, radius: glassRadius(size, squareness), depth: depth, pressed: pressed);
       return;
@@ -632,7 +731,12 @@ class _SquishState extends State<Squish> with SingleTickerProviderStateMixin {
   }
 
   void _up() {
-    _c.animateBack(0, duration: const Duration(milliseconds: 520), curve: Curves.elasticOut);
+    // Liquid glass settles back smoothly instead of jiggling like clay.
+    if (Clay.current.liquid) {
+      _c.animateBack(0, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+    } else {
+      _c.animateBack(0, duration: const Duration(milliseconds: 520), curve: Curves.elasticOut);
+    }
   }
 
   @override
@@ -649,6 +753,11 @@ class _SquishState extends State<Squish> with SingleTickerProviderStateMixin {
         animation: _c,
         builder: (context, child) {
           final v = _c.value;
+          if (Clay.current.liquid) {
+            // A gentle, even press.
+            final k = 1 - v * 0.04;
+            return Transform(alignment: Alignment.center, transform: Matrix4.diagonal3Values(k, k, 1), child: child);
+          }
           return Transform(
             alignment: Alignment.bottomCenter,
             transform: Matrix4.diagonal3Values(1 + v * 0.07, 1 - v * 0.09, 1),
@@ -659,17 +768,19 @@ class _SquishState extends State<Squish> with SingleTickerProviderStateMixin {
       ),
     );
     if (!active) return gesture;
-    // PC: lift and tilt a touch under the mouse, like picking up clay.
+    // PC: lift and tilt a touch under the mouse, like picking up clay
+    // (liquid glass just lifts a hair, no tilt).
+    final liquid = Clay.current.liquid;
     final lifted = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedScale(
-        scale: _hover ? 1.045 : 1,
+        scale: _hover ? (liquid ? 1.02 : 1.045) : 1,
         duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutBack,
+        curve: liquid ? Curves.easeOutCubic : Curves.easeOutBack,
         child: AnimatedRotation(
-          turns: _hover ? 0.004 : 0,
+          turns: _hover && !liquid ? 0.004 : 0,
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutBack,
           child: gesture,
@@ -783,6 +894,29 @@ class Pebble extends StatelessWidget {
   Widget build(BuildContext context) {
     final h = seedText.hashCode & 0x7fffffff;
     final color = Clay.pebbles[h % Clay.pebbles.length];
+    final letter = glyph ?? (seedText.isEmpty ? '?' : seedText.characters.first.toUpperCase());
+    if (Clay.current.liquid) {
+      // A tile of tinted glass, like placeholder album art.
+      return SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(
+          painter: _LiquidPebblePainter(color, Clay.pebbles[(h ~/ 7 + 3) % Clay.pebbles.length]),
+          child: Center(
+            child: Text(
+              letter,
+              style: TextStyle(
+                fontSize: size * 0.36,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.88),
+                height: 1,
+                shadows: const [Shadow(color: Color(0x40000000), blurRadius: 8, offset: Offset(0, 1))],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return SizedBox(
       width: size,
       height: size,
@@ -795,13 +929,45 @@ class Pebble extends StatelessWidget {
         padding: EdgeInsets.zero,
         child: Center(
           child: Text(
-            glyph ?? (seedText.isEmpty ? '?' : seedText.characters.first.toUpperCase()),
+            letter,
             style: Clay.title(size * 0.42, color: Clay.bone.withValues(alpha: 0.85)),
           ),
         ),
       ),
     );
   }
+}
+
+class _LiquidPebblePainter extends CustomPainter {
+  _LiquidPebblePainter(this.a, this.b);
+
+  final Color a, b;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rr = RRect.fromRectAndRadius(rect, Radius.circular(size.shortestSide * 0.2));
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..shader = ui.Gradient.linear(rect.topLeft, rect.bottomRight, [
+          Color.lerp(a, Colors.white, 0.1)!,
+          Color.lerp(a, b, 0.5)!,
+          Color.lerp(b, Colors.black, 0.45)!,
+        ], const [0, 0.55, 1]),
+    );
+    // A soft light falling from the top left.
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..shader = ui.Gradient.radial(rect.topLeft + Offset(size.width * 0.25, size.height * 0.15), size.shortestSide * 0.9,
+            [Colors.white.withValues(alpha: 0.16), Colors.white.withValues(alpha: 0)]),
+    );
+    paintLiquidFinish(canvas, Path()..addRRect(rr), rect);
+  }
+
+  @override
+  bool shouldRepaint(_LiquidPebblePainter old) => old.a != a || old.b != b;
 }
 
 /// A horizontal or vertical clay slider: a pressed groove and a lump of clay
@@ -977,6 +1143,7 @@ class _ClaySliderPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (Clay.current.liquid) return _paintLiquid(canvas, size);
     final groove = knob * 0.34;
     final start = knob / 2;
     final len = (vertical ? size.height : size.width) - knob;
@@ -1025,6 +1192,54 @@ class _ClaySliderPainter extends CustomPainter {
     ClayPainter(color: shade(color, active ? 0.06 : 0), seed: seed, wobble: 2.0, squareness: 2.2, depth: k * 0.14)
         .paint(canvas, Size(k, k));
     canvas.restore();
+  }
+
+  /// Liquid glass: a thin clean track, the filled part in the accent with a
+  /// soft glow, and a bright round knob.
+  void _paintLiquid(Canvas canvas, Size size) {
+    final track = (knob * 0.16).clamp(2.5, 4.5);
+    final start = knob / 2;
+    final len = (vertical ? size.height : size.width) - knob;
+    Offset at(double v) => vertical ? Offset(size.width / 2, size.height - start - v * len) : Offset(start + v * len, size.height / 2);
+    final a = at(0), b = at(1);
+    canvas.drawLine(
+      a,
+      b,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.13)
+        ..strokeWidth = track
+        ..strokeCap = StrokeCap.round,
+    );
+    final fromV = centerZero ? zeroAt : 0.0;
+    final from = at(fromV);
+    final to = at(value);
+    if (centerZero) {
+      // A small tick marks 0.
+      final n = vertical ? Offset(track * 1.6, 0) : Offset(0, track * 1.6);
+      canvas.drawLine(from - n, from + n, Paint()..color = Colors.white.withValues(alpha: 0.22)..strokeWidth = 1);
+    }
+    if ((value - fromV).abs() > 0.001) {
+      final g = ui.Gradient.linear(from, to, [Color.lerp(color, Clay.pumpkin, 0.45)!, color]);
+      canvas.drawLine(
+        from,
+        to,
+        Paint()
+          ..shader = g
+          ..strokeWidth = track + 3
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5)
+          ..color = Colors.white.withValues(alpha: 0.5),
+      );
+      canvas.drawLine(
+        from,
+        to,
+        Paint()
+          ..shader = g
+          ..strokeWidth = track
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    paintLiquidThumb(canvas, to, knob * (active ? 0.74 : 0.62), color, active: active);
   }
 
   @override
@@ -1163,6 +1378,7 @@ class _ProgressLinePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (Clay.current.liquid) return _paintLiquid(canvas, size);
     final y = size.height / 2;
     final r = height / 2;
     final a = Offset(r, y);
@@ -1190,6 +1406,28 @@ class _ProgressLinePainter extends CustomPainter {
       end + Offset(0, -r * 0.3),
       Paint()..color = Colors.white.withValues(alpha: 0.22)..strokeWidth = math.max(0.8, height * 0.16)..strokeCap = StrokeCap.round,
     );
+  }
+
+  /// Liquid glass: a hairline track and a thin glowing accent line.
+  void _paintLiquid(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final h = math.max(2.0, height * 0.6);
+    final a = Offset(h / 2, y);
+    final b = Offset(size.width - h / 2, y);
+    canvas.drawLine(a, b, Paint()..color = Colors.white.withValues(alpha: 0.12)..strokeWidth = h..strokeCap = StrokeCap.round);
+    if (value <= 0) return;
+    final end = Offset(a.dx + (b.dx - a.dx) * value, y);
+    final g = ui.Gradient.linear(a, end, [Color.lerp(color, Clay.pumpkin, 0.45)!, color]);
+    canvas.drawLine(
+      a,
+      end,
+      Paint()
+        ..shader = g
+        ..strokeWidth = h + 2
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+    );
+    canvas.drawLine(a, end, Paint()..shader = g..strokeWidth = h..strokeCap = StrokeCap.round);
   }
 
   @override

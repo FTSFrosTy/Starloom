@@ -53,6 +53,10 @@ enum Skin {
 
   /// Glossy glass and chrome, like an early-2000s media player.
   glass,
+
+  /// Modern liquid glass: dark smoked panels with a hairline silver edge,
+  /// soft corners, quiet shadows and a soft glow on selected pieces.
+  liquid,
 }
 
 /// How the theme's music visualizer is built (see ThemeVisualizer).
@@ -148,7 +152,12 @@ class StarTheme {
   final Skin skin;
   final Trim trim;
 
-  bool get glass => skin == Skin.glass;
+  /// Machine-made instead of clay (glass or liquid glass): clean edges,
+  /// the plain sans, no wobble.
+  bool get glass => skin == Skin.glass || skin == Skin.liquid;
+
+  /// The modern liquid-glass skin (a refinement of [glass]).
+  bool get liquid => skin == Skin.liquid;
 
   /// Text color that reads on [accent2] buttons.
   Color get onAccent => accent2.computeLuminance() > 0.45 ? const Color(0xFF1A1410) : const Color(0xFFFFF6E8);
@@ -430,6 +439,10 @@ class Clay {
 
   static ThemeData theme() {
     final t = current;
+    // Liquid glass: smoked see-through overlays, lighter shadows, thin
+    // tracks. Every other skin keeps exactly its own values.
+    final lq = t.liquid;
+    final overlay = lq ? Color.lerp(t.bg2, t.surface, 0.3)! : t.bg2;
     final brightness = t.dark ? Brightness.dark : Brightness.light;
     final scheme = ColorScheme.fromSeed(
       seedColor: t.surfaceHi,
@@ -519,7 +532,7 @@ class Clay {
           backgroundColor: WidgetStatePropertyAll(t.accent2),
           foregroundColor: WidgetStatePropertyAll(t.onAccent),
           overlayColor: press,
-          elevation: const WidgetStatePropertyAll(3),
+          elevation: WidgetStatePropertyAll(lq ? 0 : 3),
           shadowColor: const WidgetStatePropertyAll(lift),
           textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700)),
           shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 45)),
@@ -543,14 +556,28 @@ class Clay {
           shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(999)), seed: 49, rim: false)),
         ),
       ),
-      switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : t.subtext),
-        trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? t.accent2.withValues(alpha: 0.55) : Colors.black.withValues(alpha: t.dark ? 0.35 : 0.12),
-        ),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-        overlayColor: press,
-      ),
+      switchTheme: lq
+          // A bright knob on a glowing accent track; off is a smoked well
+          // with a hairline edge.
+          ? SwitchThemeData(
+              thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : t.subtext),
+              trackColor: WidgetStateProperty.resolveWith(
+                (s) => s.contains(WidgetState.selected) ? Color.lerp(t.accent2, t.accent, 0.35)! : Colors.white.withValues(alpha: 0.06),
+              ),
+              trackOutlineColor: WidgetStateProperty.resolveWith(
+                (s) => s.contains(WidgetState.selected) ? Colors.transparent : Colors.white.withValues(alpha: 0.16),
+              ),
+              trackOutlineWidth: const WidgetStatePropertyAll(1),
+              overlayColor: press,
+            )
+          : SwitchThemeData(
+              thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : t.subtext),
+              trackColor: WidgetStateProperty.resolveWith(
+                (s) => s.contains(WidgetState.selected) ? t.accent2.withValues(alpha: 0.55) : Colors.black.withValues(alpha: t.dark ? 0.35 : 0.12),
+              ),
+              trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+              overlayColor: press,
+            ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : Colors.transparent),
         checkColor: WidgetStatePropertyAll(t.onAccent),
@@ -559,9 +586,9 @@ class Clay {
       ),
       radioTheme: RadioThemeData(fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.accent : t.subtext)),
       sliderTheme: SliderThemeData(
-        trackHeight: 7,
+        trackHeight: lq ? 3 : 7,
         activeTrackColor: t.accent,
-        inactiveTrackColor: Colors.black.withValues(alpha: t.dark ? 0.4 : 0.14),
+        inactiveTrackColor: lq ? Colors.white.withValues(alpha: 0.14) : Colors.black.withValues(alpha: t.dark ? 0.4 : 0.14),
         thumbColor: t.accent,
         overlayShape: SliderComponentShape.noOverlay,
         thumbShape: const ClayThumbShape(),
@@ -570,9 +597,9 @@ class Clay {
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: t.accent,
-        linearTrackColor: Colors.black.withValues(alpha: t.dark ? 0.3 : 0.12),
-        circularTrackColor: Colors.black.withValues(alpha: t.dark ? 0.25 : 0.1),
-        linearMinHeight: 5,
+        linearTrackColor: lq ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: t.dark ? 0.3 : 0.12),
+        circularTrackColor: lq ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: t.dark ? 0.25 : 0.1),
+        linearMinHeight: lq ? 3 : 5,
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: t.surfaceHi,
@@ -580,10 +607,25 @@ class Clay {
         actionTextColor: t.accent,
         behavior: SnackBarBehavior.floating,
         width: 420,
-        elevation: 8,
+        elevation: lq ? 4 : 8,
         shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(20)), seed: 61),
       ),
-      inputDecorationTheme: InputDecorationTheme(
+      inputDecorationTheme: lq
+          // Frosted field with a hairline edge that lights up when focused.
+          ? InputDecorationTheme(
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.06),
+              hintStyle: TextStyle(color: t.subtext),
+              prefixIconColor: t.subtext,
+              suffixIconColor: t.subtext,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: t.accent.withValues(alpha: 0.75), width: 1.2)),
+            )
+          : InputDecorationTheme(
         filled: true,
         // A well pressed into the clay: darker than the slab around it.
         fillColor: Color.lerp(t.bg2, Colors.black, t.dark ? 0.18 : 0.04)!.withValues(alpha: 0.9),
@@ -603,34 +645,34 @@ class Clay {
         selectionHandleColor: t.accent,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: t.bg2,
+        backgroundColor: overlay,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
-        dragHandleColor: t.subtext.withValues(alpha: 0.6),
-        elevation: 12,
+        dragHandleColor: t.subtext.withValues(alpha: lq ? 0.45 : 0.6),
+        elevation: lq ? 6 : 12,
         shadowColor: lift,
         shape: const ClayBorder(radius: BorderRadius.vertical(top: Radius.circular(28)), seed: 63, wobble: 0.8),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: t.bg2,
+        backgroundColor: overlay,
         surfaceTintColor: Colors.transparent,
-        elevation: 14,
+        elevation: lq ? 0 : 14,
         shadowColor: lift,
         shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(26)), seed: 65),
         titleTextStyle: title(24),
         contentTextStyle: TextStyle(color: t.text, fontSize: 15, height: 1.35),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: t.bg2,
+        color: overlay,
         surfaceTintColor: Colors.transparent,
-        elevation: 10,
+        elevation: lq ? 5 : 10,
         shadowColor: lift,
         textStyle: TextStyle(color: t.text),
         shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 67, wobble: 0.8),
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(t.bg2),
+          backgroundColor: WidgetStatePropertyAll(overlay),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           shape: const WidgetStatePropertyAll(ClayBorder(radius: BorderRadius.all(Radius.circular(16)), seed: 69, wobble: 0.8)),
         ),
@@ -638,7 +680,7 @@ class Clay {
       cardTheme: CardThemeData(
         color: t.surface,
         surfaceTintColor: Colors.transparent,
-        elevation: 4,
+        elevation: lq ? 2 : 4,
         shadowColor: lift,
         shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(20)), seed: 71),
       ),
@@ -656,10 +698,12 @@ class Clay {
         decoration: ShapeDecoration(
           color: t.surfaceHi,
           shape: const ClayBorder(radius: BorderRadius.all(Radius.circular(12)), seed: 75, wobble: 0.8),
-          shadows: const [BoxShadow(color: Color(0x66000000), blurRadius: 6, offset: Offset(0, 3))],
+          shadows: [lq ? const BoxShadow(color: Color(0x4D000000), blurRadius: 10, offset: Offset(0, 4)) : const BoxShadow(color: Color(0x66000000), blurRadius: 6, offset: Offset(0, 3))],
         ),
       ),
-      dividerTheme: DividerThemeData(color: t.text.withValues(alpha: 0.08), thickness: 1.2, space: 20),
+      dividerTheme: lq
+          ? DividerThemeData(color: t.text.withValues(alpha: 0.08), thickness: 1, space: 20)
+          : DividerThemeData(color: t.text.withValues(alpha: 0.08), thickness: 1.2, space: 20),
       // On PC every list gets a scrollbar you can grab: always shown,
       // drag the thumb, or click the track to jump a page. It widens
       // under the mouse so it's easy to hit.
@@ -679,7 +723,18 @@ class Clay {
     );
   }
 
-  static TextStyle title(double size, {Color? color}) => current.glass
+  static TextStyle title(double size, {Color? color}) => current.liquid
+      // Clean modern sans: heavier and tighter as it grows, with a soft
+      // dark halo so it reads over a bright scene.
+      ? TextStyle(
+          fontSize: size * 0.84,
+          fontWeight: size >= 22 ? FontWeight.w700 : FontWeight.w600,
+          letterSpacing: size >= 22 ? -0.02 * size * 0.84 : 0,
+          color: color ?? bone,
+          height: 1.15,
+          shadows: const [Shadow(color: Color(0x73000000), blurRadius: 12)],
+        )
+      : current.glass
       // Chrome lettering with a soft blue glow.
       ? TextStyle(
           fontSize: size * 0.86,
@@ -691,7 +746,9 @@ class Clay {
         )
       : TextStyle(fontFamily: display, fontSize: size, color: color ?? bone, height: 1.1);
 
-  static TextStyle book(double size, {Color? color}) => current.glass
+  static TextStyle book(double size, {Color? color}) => current.liquid
+      ? TextStyle(fontSize: size * 0.9, color: color ?? ash, height: 1.38, letterSpacing: 0.1)
+      : current.glass
       ? TextStyle(fontSize: size * 0.92, color: color ?? ash, height: 1.3)
       : TextStyle(fontFamily: storybook, fontSize: size, color: color ?? ash);
 }

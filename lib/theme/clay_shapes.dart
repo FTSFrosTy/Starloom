@@ -52,7 +52,9 @@ class ClayBorder extends OutlinedBorder {
   void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
     if (rect.isEmpty) return;
     final path = getOuterPath(rect, textDirection: textDirection);
-    if (rim && Clay.current.glass) {
+    if (rim && Clay.current.liquid) {
+      paintLiquidFinish(canvas, path, rect);
+    } else if (rim && Clay.current.glass) {
       paintGlassFinish(canvas, path, rect);
     } else if (rim) {
       canvas.save();
@@ -220,9 +222,13 @@ class ClayThumbShape extends SliderComponentShape {
     required double textScaleFactor,
     required Size sizeWithOverflow,
   }) {
-    final s = size * (1 + 0.14 * activationAnimation.value);
     final color = sliderTheme.thumbColor ?? Clay.candle;
     final canvas = context.canvas;
+    if (Clay.current.liquid) {
+      paintLiquidThumb(canvas, center, size * (0.72 + 0.12 * activationAnimation.value), color, active: activationAnimation.value > 0.5);
+      return;
+    }
+    final s = size * (1 + 0.14 * activationAnimation.value);
     canvas.save();
     canvas.translate(center.dx - s / 2, center.dy - s / 2);
     ClayPainter(color: color, seed: 19, wobble: 2.0, squareness: 2.2, depth: s * 0.16, pressed: activationAnimation.value).paint(canvas, Size(s, s));
@@ -249,7 +255,8 @@ class SteppedCurve extends Curve {
 /// [base] shot at film speed (24 poses a second over [duration]) when
 /// animations are on, or smooth when the person turned motion down.
 Curve onFilm(Curve base, Duration duration) {
-  if (!StopMotion.instance.enabled) return base;
+  // Liquid glass isn't stop-motion: it moves smoothly.
+  if (!StopMotion.instance.enabled || Clay.current.liquid) return base;
   return SteppedCurve(base, (duration.inMilliseconds * 24 / 1000).round().clamp(3, 48));
 }
 
@@ -264,6 +271,14 @@ class ClayPageTransition extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (Clay.current.liquid) {
+      // A clean fade and a short rise.
+      final ease = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      return FadeTransition(
+        opacity: ease,
+        child: SlideTransition(position: Tween(begin: const Offset(0, 0.012), end: Offset.zero).animate(ease), child: child),
+      );
+    }
     final fade = CurvedAnimation(parent: animation, curve: onFilm(Curves.easeOut, duration));
     final settle = CurvedAnimation(parent: animation, curve: onFilm(Curves.easeOutBack, duration));
     return FadeTransition(
