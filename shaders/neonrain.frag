@@ -63,13 +63,6 @@ float sdRoundBox(vec2 p, vec2 b, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-float sdSegment(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a;
-  vec2 ba = b - a;
-  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
-  return length(pa - ba * h);
-}
-
 // A neon tube at distance d, out of focus by blur.
 vec3 tube(float d, vec3 c, float blur, float halo) {
   float core = smoothstep(0.004 + blur, 0.0, d);
