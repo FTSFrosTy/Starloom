@@ -139,36 +139,40 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
     float fx = fract(x);
     vec3 hb = h32(vec2(i, 4.0 + fl * 11.0));
     float top = mix(0.52, 0.60, hb.x) - fl * mix(0.03, 0.12, hb.y) - fl * fl * 0.035 * hb.z;
-    float gap = 0.04 + 0.10 * hb.y;
-    float bw = blur * n;
-    float mx = smoothstep(gap - bw, gap + bw, fx) * smoothstep(1.0 - gap + bw, 1.0 - gap - bw, fx);
-    // Some towers step back into a narrower crown.
     float crown = step(0.7, hb.z);
     float ctop = top - 0.05;
-    float cx = smoothstep(0.30 + bw, 0.30 - bw, abs(fx - 0.5)) * smoothstep(ctop - blur, ctop + blur, y);
-    float my = smoothstep(top - blur, top + blur, y);
-    float m = max(mx * my, crown * cx);
-    vec3 body = mix(vec3(0.034, 0.026, 0.070), vec3(0.006, 0.006, 0.016), fl / 2.0);
-    body += vec3(0.05, 0.016, 0.06) * hz * (1.0 - fl / 2.0);
-    // Windows: a grid of lit panes.
-    vec2 wg = vec2((fx - gap) / (1.0 - 2.0 * gap) * (5.0 + fl), (y - top) * (70.0 - fl * 14.0));
-    vec2 wid = floor(wg);
-    float lit = step(0.72 - 0.12 * lift, h12(wid + vec2(i * 31.0, fl * 7.0)));
-    vec2 wf = abs(fract(wg) - 0.5);
-    // Blurred panes are soft blobs that fade out before the cell edge.
-    float wm = max(wf.x, wf.y * 0.85);
-    float pane = mix(smoothstep(0.5, 0.0, wm) * 0.8, smoothstep(0.36, 0.30, wm), sharp);
-    float win = lit * pane;
-    vec3 wc = mix(vec3(1.0, 0.60, 0.28), vec3(0.55, 0.80, 1.0), step(0.62, h12(wid * 1.3 + i)));
-    body += wc * win * (0.14 - fl * 0.03) * mix(0.55, 1.0, sharp) * (0.8 + 0.5 * lift) * smoothstep(top + 0.008, top + 0.03, y) * mx;
-    // A red aviation light on the tallest roofs, blinking slowly.
     float roof = crown > 0.5 ? ctop : top;
-    vec2 ap = vec2((fx - 0.5) / n, y - roof + 0.012);
-    float ar = length(ap);
-    float blink = pow(0.5 + 0.5 * sin(uTime * 1.7 + hb.x * TAU), 6.0);
-    col += vec3(1.0, 0.10, 0.06) * step(0.55, hb.x) * step(0.5, fl)
-        * (smoothstep(0.006 + blur * 0.4, 0.0, ar) * 0.9 + exp(-ar * 60.0) * 0.12) * blink;
-    col = mix(col, body, m * 0.94);
+    // A red aviation light on some taller roofs, blinking slowly.
+    if (fl > 0.5 && hb.x > 0.55 && abs(y - roof) < 0.05) {
+      vec2 ap = vec2((fx - 0.5) / n, y - roof + 0.012);
+      float ar = length(ap);
+      float bl = 0.5 + 0.5 * sin(uTime * 1.7 + hb.x * TAU);
+      bl *= bl * bl;
+      col += vec3(1.0, 0.10, 0.06) * (smoothstep(0.006 + blur * 0.4, 0.0, ar) * 0.9 + exp(-ar * 60.0) * 0.12) * bl * bl;
+    }
+    if (y > roof - blur - 0.004) {
+      float gap = mix(0.015, 0.04, fl / 2.0) + mix(0.04, 0.10, fl / 2.0) * hb.y;
+      float bw = blur * n;
+      float mx = smoothstep(gap - bw, gap + bw, fx) * smoothstep(1.0 - gap + bw, 1.0 - gap - bw, fx);
+      // Some towers step back into a narrower crown.
+      float cx = smoothstep(0.30 + bw, 0.30 - bw, abs(fx - 0.5)) * smoothstep(ctop - blur, ctop + blur, y);
+      float my = smoothstep(top - blur, top + blur, y);
+      float m = max(mx * my, crown * cx);
+      vec3 body = mix(vec3(0.034, 0.026, 0.070), vec3(0.006, 0.006, 0.016), fl / 2.0);
+      body += vec3(0.05, 0.016, 0.06) * hz * (1.0 - fl / 2.0);
+      // Windows: a grid of lit panes; blurred ones are soft blobs that fade
+      // out before the cell edge.
+      vec2 wg = vec2((fx - gap) / (1.0 - 2.0 * gap) * (5.0 + fl), (y - top) * (70.0 - fl * 14.0));
+      vec2 wid = floor(wg);
+      float wh = h12(wid + vec2(i * 31.0, fl * 7.0));
+      float lit = step(0.72 - 0.12 * lift, wh);
+      vec2 wf = abs(fract(wg) - 0.5);
+      float wm = max(wf.x, wf.y * 0.85);
+      float pane = mix(smoothstep(0.5, 0.0, wm) * 0.8, smoothstep(0.36, 0.30, wm), sharp);
+      vec3 wc = mix(vec3(1.0, 0.60, 0.28), vec3(0.55, 0.80, 1.0), step(0.5, fract(wh * 13.7)));
+      body += wc * lit * pane * (0.14 - fl * 0.03) * mix(0.55, 1.0, sharp) * (0.8 + 0.5 * lift) * smoothstep(top + 0.008, top + 0.03, y) * mx;
+      col = mix(col, body, m * 0.94);
+    }
   }
 
   // The street below the skyline: dark mass with a hazy glow.
@@ -184,7 +188,7 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
   // Neon sign A: a broken heart in a cyan box frame. The snare kicks it,
   // a glitch drops the right half.
   {
-    vec2 c = vec2(asp * mix(0.68, 0.62, wide), mix(0.205, 0.2, wide));
+    vec2 c = vec2(asp * mix(0.68, 0.635, wide), mix(0.205, 0.2, wide));
     float s = mix(0.085, 0.105, wide);
     vec2 p = (q - c) / s;
     vec2 hp = vec2(p.x, 0.56 - p.y);
@@ -205,7 +209,7 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
   }
   // Neon sign B: a tall amber blade sign with stacked violet rings.
   {
-    vec2 c = vec2(asp * mix(0.17, 0.47, wide), mix(0.37, 0.155, wide));
+    vec2 c = vec2(asp * mix(0.17, 0.44, wide), mix(0.37, 0.155, wide));
     vec2 p = (q - c) / mix(0.8, 0.75, wide);
     float breathe = 0.8 + 0.1 * sin(uTime * 0.9) + 0.3 * band(5.0) * play;
     float d = abs(sdRoundBox(p, vec2(0.032, 0.14), 0.02)) - 0.0022;
@@ -236,12 +240,10 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
     vec2 g = qb * sc + off;
     vec2 id = floor(g);
     vec2 f = fract(g) - 0.5;
-    vec3 r3 = h32(id + fl * 31.0);
     vec3 s3 = h32(id * 1.7 + 11.0 + fl * 5.0);
     float near = 1.0 - fl / 4.0;
-    float rad = (0.13 + 0.15 * r3.z) * mix(1.0, 0.8, fl / 4.0);
-    vec2 c = (r3.xy - 0.5) * (0.96 - 2.0 * rad) * 0.5;
-    vec2 cw = (id + 0.5 + c - off0) / sc;
+    // The cell's place in the city (its centre, unzoomed).
+    vec2 cw = (id + 0.5 - off0) / sc;
     cw.y = 0.55 + (cw.y - 0.55) / zoom;
     cw.x /= zoom;
     float cy = cw.y;
@@ -263,9 +265,12 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
     dens += 0.12 * lift * step(0.36, cy);
     float on = smoothstep(s3.x, s3.x + 0.08, dens);
     if (on > 0.0) {
+      vec3 r3 = h32(id + fl * 31.0);
+      float rad = (0.13 + 0.15 * r3.z) * mix(1.0, 0.8, fl / 4.0);
+      vec2 c = (r3.xy - 0.5) * (0.96 - 2.0 * rad) * 0.5;
       float bk = min(fl * 1.75 + step(0.5, s3.z), 7.0);
       float bv = band(bk);
-      rad *= 1.0 + bloom * 0.07 * near + 0.05 * bv * play;
+      rad *= 1.0 + bloom * 0.12 * near * near + 0.05 * bv * play;
       // Through a clear drop the light is smaller and sharper.
       rad *= mix(1.0, 0.55, sharp);
       vec2 dp = f - c;
@@ -281,17 +286,15 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
       float cat = smoothstep(rad * 1.04, rad * 1.04 - e, length(dp + vd * rad * 0.62 * k));
       // Chromatic fringe: the channels' discs are shifted along the radius.
       float ca = rad * (0.02 + 0.05 * k);
-      vec3 disc = vec3(
-          smoothstep(rad, rad - e, length(dp - vd * ca)),
-          smoothstep(rad, rad - e, d),
-          smoothstep(rad, rad - e, length(dp + vd * ca)));
+      float shift = ca * dot(dp, vd) / max(d, 1e-4);
+      vec3 disc = smoothstep(vec3(rad), vec3(rad - e), vec3(d - shift, d, d + shift));
       // A real lens: a brighter rim, faint onion rings, a darker centre.
       float rim = smoothstep(rad * 0.45, rad * 0.97, d);
       float tex = (0.68 + 0.32 * rim * rim) * (1.0 + 0.04 * near * sin(d / rad * 22.0 + r3.x * 6.0) * (1.0 - sharp));
       float tw = 0.84 + 0.16 * sin(uTime * (0.5 + s3.y) + s3.z * TAU);
-      float react = mix(1.0, 0.65 + 0.7 * bv, play) * (1.0 + bloom * (0.10 + 0.22 * near)) * (1.0 + 0.35 * lift);
+      float react = mix(1.0, 0.65 + 0.7 * bv, play) * (1.0 + bloom * (0.08 + 0.4 * near * near)) * (1.0 + 0.35 * lift);
       // Big near discs are dimmer (their light is spread out); a few are bright.
-      float hb = h12(id + 7.7 + fl);
+      float hb = fract((r3.x + s3.z) * 23.17 + r3.y * 5.3);
       float br = mix(0.2, 0.62, fl / 4.0) * (0.3 + 2.6 * hb * hb * hb) * tw * react * on * smoothstep(0.15, 0.3, hb);
       br *= mix(1.0, 1.6, sharp);
       // Neighbouring lights share a hue family, so colour comes in pools.
@@ -356,7 +359,10 @@ void main() {
     float cx = floor(uv.x * cols);
     vec3 hc = h32(vec2(cx, 17.0 + fl * 9.0));
     float act = smoothstep(hc.x - 0.12, hc.x + 0.12, 0.1 + rain * mix(0.95, 0.8, fl));
-    if (act <= 0.0) continue;
+    float x0 = (cx + 0.5 + (hc.y - 0.5) * 0.3) / cols;
+    float wob = 0.17 / cols;
+    // Everything this column's drop touches stays near its path.
+    if (act <= 0.0 || abs(uv.x - x0) > wob * 0.9 + mix(0.03, 0.018, fl)) continue;
     float yy = uv.y / ch + hc.z;
     float cy = floor(yy);
     float top = (cy - hc.z) * ch;
@@ -366,8 +372,6 @@ void main() {
     // Stick-slip: a drop hangs, then lurches down.
     float prog = tt - 0.85 / (TAU * n) * sin(TAU * n * tt);
     float dy = top + mix(0.06, 0.94, prog) * ch;
-    float x0 = (cx + 0.5 + (hc.y - 0.5) * 0.3) / cols;
-    float wob = 0.17 / cols;
     float dx = x0 + wob * (0.6 * sin(dy * 9.0 + hh.x * 6.0) + 0.3 * sin(dy * 23.0 + hh.y * 4.0));
     float life = smoothstep(0.0, 0.06, tt) * smoothstep(1.0, 0.86, tt) * act;
     float r = (0.014 + 0.010 * hh.z) * mix(1.0, 0.6, fl) * life;
