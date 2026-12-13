@@ -322,9 +322,10 @@ class SceneEngine {
     frame.readMusic(dt, p, Beat.instance.drive);
     scene.step(frame, _size);
     _idle = p.playing ? 0 : _idle + dt;
-    // Quiet: a slow 15 fps drift, then rest after a while.
+    // Quiet: a slow 15 fps drift, then rest after a while. Playing: at most
+    // ~60 renders a second, so 120 Hz screens don't double the shader cost.
     _sinceRender += dt;
-    if (frame.play < 0.02 && _sinceRender < 1 / 15) return;
+    if (_sinceRender < (frame.play < 0.02 ? 1 / 15 : 1 / 62)) return;
     _sinceRender = 0;
     _render();
     repaint.value++;
