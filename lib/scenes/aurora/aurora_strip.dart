@@ -148,7 +148,9 @@ class AuroraStripState {
     }
 
     final glowPath = Path();
+    final backPath = Path();
     final tops = <Offset>[];
+    final backTops = <Offset>[];
     for (var i = 0; i < n; i++) {
       final x = _rayX[i];
       final x01 = x / w;
@@ -178,8 +180,19 @@ class AuroraStripState {
       seg(k - 2, x, y2, top);
       _edge[i * 2] = x;
       _edge[i * 2 + 1] = base;
+      // A dimmer curtain further back, swaying the other way.
+      final bb = h * (0.55 + 0.06 * math.sin(x01 * 3.1 - t * 0.22 - sc.sway * 4 + 2.0)) - h * 0.03 * rip - h * 0.02 * surge;
+      final bt = bb - h * (0.14 + 0.3 * band) * (1 + 0.35 * hue + 0.2 * surge) * (0.85 + 0.15 * math.sin(x01 * 9 + sc.drift * 0.5));
+      if (i == 0) backPath.moveTo(x, bb);
+      backPath.lineTo(x, bb);
+      backTops.add(Offset(x, math.max(h * 0.02, bt)));
       tops.add(Offset(x, top));
     }
+
+    for (var i = backTops.length - 1; i >= 0; i--) {
+      backPath.lineTo(backTops[i].dx, backTops[i].dy);
+    }
+    backPath.close();
 
     // Soft glow behind the curtain.
     glowPath.moveTo(_edge[0], _edge[1] + h * 0.04);
@@ -203,6 +216,15 @@ class AuroraStripState {
       ..color = const Color(0xFFFFFFFF).withValues(alpha: (0.42 * sc.glow).clamp(0.0, 0.6))
       ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, h * 0.07);
     canvas.drawPath(glowPath, _p);
+    _p
+      ..maskFilter = null
+      ..shader = ui.Gradient.linear(Offset(0, h * 0.6), Offset(0, h * 0.05), [
+        Color.lerp(green, const Color(0xFF1ED6C8), 0.5)!.withValues(alpha: (0.3 * sc.glow).clamp(0.0, 1.0)),
+        topC.withValues(alpha: (0.22 * sc.glow).clamp(0.0, 1.0)),
+        topC.withValues(alpha: 0),
+      ], const [0, 0.55, 1])
+      ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, h * 0.045);
+    canvas.drawPath(backPath, _p);
     _p
       ..maskFilter = null
       ..shader = null
@@ -242,9 +264,25 @@ class AuroraStripState {
       ..color = Color.lerp(green, const Color(0xFFFFFFFF), 0.4)!.withValues(alpha: (0.6 * sc.glow).clamp(0.0, 1.0));
     canvas.drawRawPoints(ui.PointMode.polygon, edge, _s);
 
+    // Strong moments: a magenta fringe under the hem.
+    final fringe = (0.5 * hue + 0.3 * surge) * sc.glow;
+    if (fringe > 0.02) {
+      canvas.save();
+      canvas.translate(0, 2.6 * u);
+      _s
+        ..strokeWidth = 2.4 * u
+        ..color = const Color(0xFFFF3D9A).withValues(alpha: (0.45 * fringe).clamp(0.0, 1.0));
+      canvas.drawRawPoints(ui.PointMode.polygon, edge, _s);
+      canvas.restore();
+    }
+
     // The little clay ridges, lit from behind.
-    _p.color = Color.lerp(const Color(0xFF243052), tint, 0.08)!;
+    _p.shader = ui.Gradient.linear(Offset(0, h * 0.6), Offset(0, h), [
+      Color.lerp(const Color(0xFF2A3760), tint, 0.1)!,
+      const Color(0xFF121A30),
+    ]);
     canvas.drawPath(farRidge, _p);
+    _p.shader = null;
     _p.shader = ui.Gradient.linear(Offset(0, h * 0.66), Offset(0, h), [
       const Color(0xFF3E4A72),
       const Color(0xFF1A223A),

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'dart:ui' show Canvas, Color, Offset, Paint, Size;
+import 'dart:ui' show Canvas, Color, Offset, Paint, Rect, Size;
 
 import '../../theme/palette.dart';
 import '../scene.dart';
@@ -25,8 +25,13 @@ class AuroraScene extends Scene {
   @override
   String get id => 'aurora';
 
+  /// The shader renders at about 0.7 samples per logical pixel on big
+  /// windows (sharp rays and hems on a 1080p-1440p PC), never below the
+  /// old 860 (phones are already ~1:1 there) and capped at 1340 so an
+  /// integrated GPU keeps 60 fps. [step] sees the size before each render.
   @override
-  int get maxPixels => 860;
+  int get maxPixels => (_longest * 0.7).clamp(860.0, 1340.0).round();
+  double _longest = 0;
 
   @override
   List<double> get scrim => const [0.26, 0.4, 0.6];
@@ -78,6 +83,7 @@ class AuroraScene extends Scene {
   void step(SceneFrame f, Size size) {
     final dt = f.dt;
     final play = f.play;
+    _longest = math.max(size.width, size.height);
     if (!_primed) {
       _primed = true;
       surge = f.sub * play;
@@ -191,6 +197,7 @@ class AuroraScene extends Scene {
 
   // Reused paints.
   final _p = Paint()..isAntiAlias = true;
+  final _layer = Paint();
   final _stroke = Paint()
     ..style = ui.PaintingStyle.stroke
     ..strokeCap = ui.StrokeCap.round
@@ -201,109 +208,205 @@ class AuroraScene extends Scene {
     if (size.isEmpty) return;
     final land = (_land != null && _land!.size == size) ? _land! : (_land = AuroraLand(size));
     final u = land.unit;
+    final w = size.width, h = size.height;
     final tint = auroraColor;
     final lit = (glow * (0.85 + 0.25 * surge) * (1 + 0.35 * hue)).clamp(0.4, 1.6);
+    final hz = land.horizon;
+    final mist = Color.lerp(const Color(0xFF16213C), tint, 0.05 + 0.03 * lit)!;
 
     _paintStars(canvas, size, f, land);
     _paintShot(canvas, size);
 
-    // The peaks mirrored in the black ice, dimmer and squashed a touch.
-    final hz = land.horizon;
+    // ---- the peaks and the shore forest mirrored in the black ice, fading
+    // out toward us and broken by streaks of polish.
+    canvas.saveLayer(Rect.fromLTRB(0, hz - 2, w, h), _layer);
     canvas.save();
     canvas.translate(0, hz);
-    canvas.scale(1, -0.86);
+    canvas.scale(1, -0.9);
     canvas.translate(0, -hz);
     for (final pk in land.peaks) {
       final far = pk.layer == 0;
-      _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.base), [
-        (far ? const Color(0xFF1C2742) : const Color(0xFF222C4A)).withValues(alpha: 0.85),
-        const Color(0xFF0E1527),
-      ]);
+      _p
+        ..shader = null
+        ..color = Color.lerp(far ? const Color(0xFF141C33) : const Color(0xFF19223D), mist, far ? 0.35 : pk.depth * 0.4)!;
       canvas.drawPath(pk.body, _p);
-      final snowC = far ? Color.lerp(const Color(0xFF3A4770), tint, 0.08 * lit)! : Color.lerp(const Color(0xFF5E6E9C), tint, 0.14 * lit)!;
-      _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.snowLine), [snowC.withValues(alpha: 0.55), snowC.withValues(alpha: 0.8)]);
+      _p.color = Color.lerp(far ? const Color(0xFF34416A) : const Color(0xFF55658F), tint, (far ? 0.1 : 0.18) * lit)!.withValues(alpha: far ? 0.55 : 0.7);
       canvas.drawPath(pk.snow, _p);
-      _p.shader = null;
-      _p.color = const Color(0xFF070C1A).withValues(alpha: 0.45);
+      _p.color = const Color(0xFF070C1A).withValues(alpha: 0.4);
       canvas.drawPath(pk.shadow, _p);
     }
+    _p.color = const Color(0xFF0A1122);
+    canvas.drawPath(land.forest, _p);
+    canvas.restore();
+    _stroke
+      ..blendMode = ui.BlendMode.dstOut
+      ..strokeCap = ui.StrokeCap.butt
+      ..strokeWidth = u * 1.6
+      ..color = const Color(0xFF000000).withValues(alpha: 0.4);
+    canvas.drawRawPoints(ui.PointMode.lines, land.streaks, _stroke);
+    _stroke
+      ..blendMode = ui.BlendMode.srcOver
+      ..strokeCap = ui.StrokeCap.round;
+    _p
+      ..color = const Color(0xFFFFFFFF)
+      ..blendMode = ui.BlendMode.dstIn
+      ..shader = ui.Gradient.linear(Offset(0, hz), Offset(0, hz + (h - hz) * 0.62), const [Color(0xB8FFFFFF), Color(0x40FFFFFF), Color(0x00FFFFFF)], const [0, 0.45, 1]);
+    canvas.drawRect(Rect.fromLTRB(0, hz - 2, w, h), _p);
+    _p
+      ..blendMode = ui.BlendMode.srcOver
+      ..shader = null;
     canvas.restore();
 
-    // The peaks, back to front.
+    // ---- the peaks, back to front.
+    var mistDone = false;
     for (final pk in land.peaks) {
       final l = pk.layer;
       final far = l == 0;
-      final rockTop = const [Color(0xFF2B3656), Color(0xFF3A456C), Color(0xFF46557E)][l];
-      final rockBot = const [Color(0xFF18213A), Color(0xFF1A2139), Color(0xFF232D4A)][l];
+      if (!far && !mistDone) {
+        // Haze over the far range, glowing faintly with the aurora.
+        mistDone = true;
+        _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.12), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.55)]);
+        canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.12, w, hz + 2), _p);
+        _p.shader = null;
+      }
+      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E)][l];
+      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.base), [rockTop, rockBot]);
       canvas.drawPath(pk.body, _p);
-      // The snow cap is a separate slab of clay: a soft shadow under its edge.
+      _p.shader = null;
       if (!far) {
-        _p
-          ..shader = null
-          ..color = const Color(0xFF0B1022).withValues(alpha: 0.45);
+        // Rock ribs showing below the snow: a dark crease with a lit lip.
+        _p.color = const Color(0xFF0D1328).withValues(alpha: 0.5);
+        canvas.drawPath(pk.rock, _p);
+        canvas.save();
+        canvas.translate(-u * 1.3, -u * 0.6);
+        _p.color = const Color(0xFFB8C8F0).withValues(alpha: 0.07);
+        canvas.drawPath(pk.rock, _p);
+        canvas.restore();
+        // The snow cap is a separate slab of clay: a soft shadow under it.
+        _p.color = const Color(0xFF0B1022).withValues(alpha: 0.45);
         canvas.drawPath(pk.snowDrop, _p);
       }
-      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC6D3F0), Color(0xFFA6B6DD)][l], tint, (far ? 0.12 : 0.2) * lit)!;
+      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD)][l], tint, (far ? 0.14 : 0.24) * lit)!;
       final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.snowLine + (pk.base - pk.top) * 0.1), [snowTop, snowBot]);
       canvas.drawPath(pk.snow, _p);
       // Form shading: rounder, darker toward the shaded side.
       _p.shader = ui.Gradient.linear(Offset(pk.left, 0), Offset(pk.right, 0), [
-        const Color(0xFF0A1024).withValues(alpha: 0.22),
+        const Color(0xFF0A1024).withValues(alpha: 0.2),
         const Color(0x000A1024),
         const Color(0xFF0A1024).withValues(alpha: far ? 0.2 : 0.3),
       ], const [0, 0.38, 1]);
       canvas.drawPath(pk.body, _p);
-      _p.shader = null;
-      // Thumb marks: a dark press with a lit lip.
-      if (!far) {
-        _p.color = const Color(0xFF0A1024).withValues(alpha: 0.1);
-        canvas.drawPath(pk.dents, _p);
-        canvas.save();
-        canvas.translate(-u * 1.2, -u * 1.4);
-        _p.color = const Color(0xFFDCE6FF).withValues(alpha: 0.07);
-        canvas.drawPath(pk.dents, _p);
-        canvas.restore();
-      }
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.base), [
-        const Color(0xFF0F1630).withValues(alpha: far ? 0.3 : 0.42),
-        const Color(0xFF0A1024).withValues(alpha: far ? 0.36 : 0.5),
+        const Color(0xFF0F1630).withValues(alpha: far ? 0.3 : 0.5),
+        const Color(0xFF0A1024).withValues(alpha: far ? 0.36 : 0.6),
       ]);
       canvas.drawPath(pk.shadow, _p);
       _p.shader = null;
-      _p.color = const Color(0xFF151B2E).withValues(alpha: far ? 0.35 : 0.6);
-      canvas.drawPath(pk.rock, _p);
+      if (!far) {
+        // Thumb marks and thumbprints: a dark press with a lit lip.
+        _p.color = const Color(0xFF0A1024).withValues(alpha: 0.12);
+        canvas.drawPath(pk.dents, _p);
+        _stroke
+          ..strokeWidth = math.max(0.6, u * 0.9)
+          ..color = const Color(0xFF0A1024).withValues(alpha: 0.13);
+        canvas.drawPath(pk.prints, _stroke);
+        canvas.save();
+        canvas.translate(-u * 1.1, -u * 1.2);
+        _p.color = const Color(0xFFDCE6FF).withValues(alpha: 0.07);
+        canvas.drawPath(pk.dents, _p);
+        _stroke.color = const Color(0xFFDCE6FF).withValues(alpha: 0.05);
+        canvas.drawPath(pk.prints, _stroke);
+        canvas.restore();
+        // Grain.
+        _stroke
+          ..strokeWidth = math.max(1.0, u * 1.5)
+          ..color = const Color(0xFF0A1024).withValues(alpha: 0.22);
+        canvas.drawRawPoints(ui.PointMode.points, pk.grain, _stroke);
+      }
+      // Aurora light washing down from the summit.
+      _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.top + (pk.base - pk.top) * 0.6), [
+        tint.withValues(alpha: ((far ? 0.08 : 0.13) * lit).clamp(0.0, 1.0)),
+        tint.withValues(alpha: 0),
+      ]);
+      canvas.drawPath(pk.body, _p);
+      _p.shader = null;
       // Backlit ridge: a soft wide glow and a crisp bright line.
       _stroke
-        ..strokeWidth = u * (far ? 3.0 : 5.0)
-        ..color = tint.withValues(alpha: ((far ? 0.06 : 0.1) * lit).clamp(0.0, 1.0));
+        ..strokeWidth = u * (far ? 3.0 : 5.5)
+        ..color = tint.withValues(alpha: ((far ? 0.06 : 0.11) * lit).clamp(0.0, 1.0));
       canvas.drawPath(pk.rim, _stroke);
+      // The crisp line fades out down the flank.
+      final rimC = Color.lerp(tint, const Color(0xFFFFFFFF), 0.4)!;
+      final rimA = ((far ? 0.26 : 0.6) * lit).clamp(0.0, 1.0);
       _stroke
         ..strokeWidth = u * (far ? 0.9 : 1.5)
-        ..color = Color.lerp(tint, const Color(0xFFFFFFFF), 0.35)!.withValues(alpha: ((far ? 0.28 : 0.55) * lit).clamp(0.0, 1.0));
+        ..color = const Color(0xFFFFFFFF)
+        ..shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.top + (pk.base - pk.top) * 0.75), [
+          rimC.withValues(alpha: rimA),
+          rimC.withValues(alpha: rimA * 0.5),
+          rimC.withValues(alpha: 0),
+        ], const [0, 0.5, 1]);
       canvas.drawPath(pk.rim, _stroke);
+      _stroke.shader = null;
+      // Further back: more haze.
+      final haze = far ? 0.26 : pk.depth * 0.28;
+      if (haze > 0.01) {
+        _p.color = mist.withValues(alpha: haze);
+        canvas.drawPath(pk.body, _p);
+      }
     }
 
-    // Snowy shore along the horizon.
-    _p.color = Color.lerp(const Color(0xFF55658C), tint, 0.12 * lit)!;
-    canvas.drawPath(land.shore, _p);
+    // Mist pooling at the foot of the peaks.
+    _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.055), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.5)]);
+    canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.055, w, hz + 2), _p);
+    _p.shader = null;
 
-    // Foreground snow banks and pines.
-    _p.shader = ui.Gradient.linear(Offset(0, land.bankTop), Offset(0, size.height), [
-      Color.lerp(const Color(0xFF6D7DA6), tint, 0.14 * lit)!,
-      const Color(0xFF2A3454),
+    // The far shore: a dark strip, a pine forest, a lip of lit snow.
+    _p.color = const Color(0xFF0D1528);
+    canvas.drawPath(land.shore, _p);
+    _p.color = const Color(0xFF0B1324);
+    canvas.drawPath(land.forest, _p);
+    _stroke
+      ..strokeWidth = u * 1.1
+      ..color = Color.lerp(const Color(0xFF8C9CC8), tint, 0.25 * lit)!.withValues(alpha: 0.55);
+    canvas.drawPath(land.shoreLit, _stroke);
+
+    // ---- foreground snow banks and spruces.
+    _p.shader = ui.Gradient.linear(Offset(0, land.bankTop), Offset(0, h), [
+      Color.lerp(const Color(0xFF3A4770), tint, 0.1 * lit)!,
+      const Color(0xFF161E34),
+    ]);
+    canvas.drawPath(land.backBanks, _p);
+    _p.shader = ui.Gradient.linear(Offset(0, land.bankTop), Offset(0, h), [
+      Color.lerp(const Color(0xFF7181AA), tint, 0.16 * lit)!,
+      const Color(0xFF283252),
     ]);
     canvas.drawPath(land.banks, _p);
     _p.shader = null;
     _stroke
       ..strokeWidth = u * 1.4
-      ..color = Color.lerp(tint, const Color(0xFFFFFFFF), 0.4)!.withValues(alpha: (0.4 * lit).clamp(0.0, 1.0));
+      ..color = Color.lerp(tint, const Color(0xFFFFFFFF), 0.45)!.withValues(alpha: (0.42 * lit).clamp(0.0, 1.0));
     canvas.drawPath(land.bankRim, _stroke);
+    _stroke
+      ..strokeWidth = math.max(1.0, u * 1.6)
+      ..color = const Color(0xFFEAF4FF).withValues(alpha: (0.3 + 0.55 * f.hat * f.play).clamp(0.0, 1.0));
+    canvas.drawRawPoints(ui.PointMode.points, land.sparkles, _stroke);
     for (final pine in land.pines) {
-      _p.color = const Color(0xFF0D2230);
+      final pw = (pine.ground - pine.top) * 0.4;
+      _p.shader = ui.Gradient.linear(Offset(pine.x - pw, 0), Offset(pine.x + pw, 0), [
+        Color.lerp(const Color(0xFF2F5A66), tint, 0.16 * lit)!,
+        const Color(0xFF173544),
+        const Color(0xFF0C1E2A),
+      ], const [0, 0.5, 1]);
       canvas.drawPath(pine.tree, _p);
-      _p.color = Color.lerp(const Color(0xFF8A9CC6), tint, 0.18 * lit)!;
+      _p.shader = null;
+      _stroke
+        ..strokeWidth = u * 0.9
+        ..color = tint.withValues(alpha: (0.22 * lit).clamp(0.0, 1.0));
+      canvas.drawPath(pine.tree, _stroke);
+      _p.color = Color.lerp(const Color(0xFF93A5CE), tint, 0.18 * lit)!;
       canvas.drawPath(pine.snow, _p);
     }
   }
