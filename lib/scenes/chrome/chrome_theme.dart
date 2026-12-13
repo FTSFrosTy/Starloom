@@ -2,15 +2,16 @@ import 'dart:ui' show Color;
 
 import '../../theme/palette.dart';
 
-/// Liquid Chrome: see chrome_scene.dart. Glossy glass panels over a pool
-/// of liquid metal; silver on near-black with an electric cyan and violet.
+/// Liquid Chrome: see chrome_scene.dart. Liquid-glass panels (smoked, with a
+/// hairline silver edge; see [Skin.liquid]) over a pool of liquid metal;
+/// silver on near-black with an electric cyan and violet.
 const StarTheme kChrome = StarTheme(
   id: 'chrome',
   name: 'Liquid Chrome',
   blurb: 'A pool of liquid chrome: ferrofluid spikes rise with the 808, kicks ripple it.',
   dark: true,
   backdrop: BackdropKind.scene,
-  skin: Skin.glass,
+  skin: Skin.liquid,
   motes: MoteStyle.none,
   bg: Color(0xFF05060A),
   bg2: Color(0xFF0B0D13),

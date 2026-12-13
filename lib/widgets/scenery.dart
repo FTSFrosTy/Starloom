@@ -350,7 +350,7 @@ class _ClayRecordState extends State<ClayRecord> {
                 ),
               ),
               ClipPath(
-                clipper: _BlobClipper(seed: widget.seedText.hashCode & 0x7fffffff),
+                clipper: _BlobClipper(seed: widget.seedText.hashCode & 0x7fffffff, round: Clay.current.liquid),
                 child: SizedBox(
                   width: label,
                   height: label,
@@ -407,13 +407,16 @@ class _RecordPainter extends CustomPainter {
 }
 
 class _BlobClipper extends CustomClipper<Path> {
-  _BlobClipper({required this.seed});
+  _BlobClipper({required this.seed, this.round = false});
 
   final int seed;
 
-  @override
-  Path getClip(Size size) => clayPath(size, seed: seed, wobble: 1.8, squareness: 2.0);
+  /// A clean circle (liquid glass) instead of a pressed blob.
+  final bool round;
 
   @override
-  bool shouldReclip(_BlobClipper old) => old.seed != seed;
+  Path getClip(Size size) => round ? (Path()..addOval(Offset.zero & size)) : clayPath(size, seed: seed, wobble: 1.8, squareness: 2.0);
+
+  @override
+  bool shouldReclip(_BlobClipper old) => old.seed != seed || old.round != round;
 }
