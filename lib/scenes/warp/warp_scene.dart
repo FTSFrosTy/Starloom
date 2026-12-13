@@ -30,7 +30,7 @@ class WarpScene extends Scene {
 
   // Soft gas only: the crisp things are painted on the canvas.
   @override
-  int get maxPixels => 640;
+  int get maxPixels => 1280;
 
   // The top of the screen is the showpiece; the list area is calmer.
   @override
@@ -101,7 +101,12 @@ class WarpScene extends Scene {
   static final ui.Paint _haloTeal = _halo(const ui.Color(0xFFF0FFFF), const ui.Color(0xFF3FD8FF));
   static final ui.Paint _spikePink = _spike(const ui.Color(0xFFFFD6EE));
   static final ui.Paint _spikeTeal = _spike(const ui.Color(0xFFD2F6FF));
-  static final ui.Paint _starPaint = ui.Paint()..blendMode = ui.BlendMode.plus;
+  // The vertex colours are the whole look: modulate them with opaque white
+  // (the same result whichever side the backend treats as source), then
+  // add them onto the sky.
+  static final ui.Paint _starPaint = ui.Paint()
+    ..blendMode = ui.BlendMode.plus
+    ..color = const ui.Color(0xFFFFFFFF);
 
   static ui.Paint _halo(ui.Color core, ui.Color edge) => ui.Paint()
     ..blendMode = ui.BlendMode.plus
@@ -425,6 +430,11 @@ class WarpScene extends Scene {
       final far = z > 0.45 ? 1.0 : 0.0;
       var a = fadeIn * (0.42 + 0.58 * near * near) * (0.6 + 0.4 * seed) * flick * (1 + far * 1.3 * tw);
       if (portrait) a *= 1 - 0.45 * _smooth(calmFrom, calmTo, hy);
+      // In full warp, thin the field (two in three stars fade back) and
+      // keep the streaks from piling up into a white blob at the centre.
+      if (i % 3 != 0) a *= 1 - 0.6 * _warp;
+      final dc = math.sqrt((hx - vp.dx) * (hx - vp.dx) + (hy - vp.dy) * (hy - vp.dy));
+      a *= 1 - 0.65 * _warp * (1 - _smooth(s * 0.03, s * 0.2, dc));
       a = a.clamp(0.0, 1.0);
       if (a < 0.02) continue;
       // Half-width of the soft streak, in px.
@@ -467,7 +477,7 @@ class WarpScene extends Scene {
       } else {
         hr = 236; hg = 240; hb = 255; tr = 120; tg = 110; tb = 255;
       }
-      final tailA = a * (0.05 + 0.7 * _warp);
+      final tailA = a * (0.05 + 0.55 * _warp);
       _col[nv] = _argb(tailA, tr, tg, tb);
       _col[nv + 1] = _argb(0, hr, hg, hb);
       _col[nv + 2] = _argb(a, hr, hg, hb);
@@ -493,7 +503,7 @@ class WarpScene extends Scene {
       colors: Int32List.sublistView(_col, 0, nv),
       indices: Uint16List.sublistView(_idx, 0, nv ~/ 5 * 12),
     );
-    canvas.drawVertices(verts, ui.BlendMode.dst, _starPaint);
+    canvas.drawVertices(verts, ui.BlendMode.modulate, _starPaint);
     verts.dispose();
   }
 
