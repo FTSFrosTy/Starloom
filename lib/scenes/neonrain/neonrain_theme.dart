@@ -2,7 +2,8 @@ import 'dart:ui' show Color;
 
 import '../../theme/palette.dart';
 
-/// Neon Rain: see neonrain_scene.dart.
+/// Neon Rain: see neonrain_scene.dart. Night blue-black glass, neon cyan
+/// highlights and magenta buttons, with a wet sheen on every slab.
 const StarTheme kNeonRain = StarTheme(
   id: 'neonrain',
   name: 'Neon Rain',
@@ -10,20 +11,21 @@ const StarTheme kNeonRain = StarTheme(
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
-  bg: Color(0xFF0B0A12),
-  bg2: Color(0xFF15131F),
-  surface: Color(0xFF2E2A40),
-  surfaceHi: Color(0xFF3E3856),
-  panel: Color(0xFF1E1B2C),
-  text: Color(0xFFEEE8F6),
-  subtext: Color(0xFFA9A3BA),
-  accent: Color(0xFFB98CFF),
-  accent2: Color(0xFF8A4CE0),
-  cool: Color(0xFF8FB8E8),
-  good: Color(0xFF5A9A72),
-  danger: Color(0xFFE0566E),
+  trim: Trim.wet,
+  bg: Color(0xFF070912),
+  bg2: Color(0xFF0E1122),
+  surface: Color(0xFF232845),
+  surfaceHi: Color(0xFF323A62),
+  panel: Color(0xFF151932),
+  text: Color(0xFFEAF2FF),
+  subtext: Color(0xFFA2ACCB),
+  accent: Color(0xFF4FE3F5),
+  accent2: Color(0xFFD62C8C),
+  cool: Color(0xFF7FB2F0),
+  good: Color(0xFF4FB59A),
+  danger: Color(0xFFFF5A7A),
   pebbles: [
-    Color(0xFF6A4E9A), Color(0xFF4E6A9A), Color(0xFF9A4E7A), Color(0xFF4E8A7A),
-    Color(0xFF8A6A4E), Color(0xFF5A5AA0), Color(0xFFA0506A), Color(0xFF4A7AA0),
+    Color(0xFFB8357E), Color(0xFF2F8FA8), Color(0xFF6A48B8), Color(0xFFB8782F),
+    Color(0xFF3A5FB0), Color(0xFF9A3FA8), Color(0xFF2FA88A), Color(0xFFA84A5F),
   ],
 );
