@@ -183,10 +183,11 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  test('glass skin: Light Show is glass, everything else clay', () {
+  test('glass skin: Light Show and Liquid Chrome are glass, everything else clay', () {
     expect(kLightShow.glass, isTrue);
+    expect(kChrome.glass, isTrue);
     expect(kLightShow.backdrop, BackdropKind.lightShow);
-    for (final t in kThemes.where((t) => t != kLightShow)) {
+    for (final t in kThemes.where((t) => t != kLightShow && t != kChrome)) {
       expect(t.skin, Skin.clay, reason: t.id);
     }
     Clay.current = kLightShow;
