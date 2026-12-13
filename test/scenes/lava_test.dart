@@ -89,44 +89,39 @@ void main() {
     expectSane(sim);
   });
 
-  test('the 808 heats the wax: blobs run hotter, rise faster and swell', () {
-    double meanHeat(LavaSim s) {
-      final live = s.blobs.where((b) => b.live).toList();
-      return live.fold(0.0, (a, b) => a + b.heat) / math.max(1, live.length);
-    }
-
-    double meanRise(LavaSim s) {
-      final hot = s.blobs.where((b) => b.live && b.heat > 0.5).toList();
-      return hot.fold(0.0, (a, b) => a + b.vy) / math.max(1, hot.length);
-    }
-
-    var heatQuiet = 0.0, heatSub = 0.0, riseQuiet = 0.0, riseSub = 0.0;
-    var samples = 0;
-    final quiet = LavaSim(seed: 3)..setSize(390, 844);
-    final sub = LavaSim(seed: 3)..setSize(390, 844);
-    for (var k = 0; k < 40; k++) {
-      run(quiet, 0.5, (m, t) {
-        m
-          ..play = 1
-          ..sub = 0;
-      });
-      run(sub, 0.5, (m, t) {
-        m
-          ..play = 1
-          ..sub = 1;
-      });
-      if (k >= 8) {
-        heatQuiet += meanHeat(quiet);
-        heatSub += meanHeat(sub);
-        riseQuiet += meanRise(quiet);
-        riseSub += meanRise(sub);
-        samples++;
+  test('the 808 heats the wax: it renders hotter, hot blobs rise faster and swell', () {
+    // The sim is chaotic: average over a few seeds.
+    var riseQuiet = 0.0, riseSub = 0.0;
+    var nQuiet = 0, nSub = 0;
+    for (var seed = 1; seed <= 4; seed++) {
+      final quiet = LavaSim(seed: seed)..setSize(390, 844);
+      final sub = LavaSim(seed: seed)..setSize(390, 844);
+      for (var k = 0; k < 40; k++) {
+        run(quiet, 0.5, (m, t) {
+          m
+            ..play = 1
+            ..sub = 0;
+        });
+        run(sub, 0.5, (m, t) {
+          m
+            ..play = 1
+            ..sub = 1;
+        });
+        if (k < 8) continue;
+        for (final b in quiet.blobs.where((b) => b.live && b.heat > 0.5)) {
+          riseQuiet += b.vy;
+          nQuiet++;
+        }
+        for (final b in sub.blobs.where((b) => b.live && b.heat > 0.5)) {
+          riseSub += b.vy;
+          nSub++;
+        }
       }
+      expect(sub.swell, greaterThan(1.05));
+      expect(quiet.swell, lessThan(1.01));
+      expect(sub.heatShift, greaterThan(quiet.heatShift + 0.04));
     }
-    expect(heatSub / samples, greaterThan(heatQuiet / samples + 0.05));
-    expect(riseSub / samples, greaterThan(riseQuiet / samples));
-    expect(sub.swell, greaterThan(1.05));
-    expect(quiet.swell, lessThan(1.01));
+    expect(riseSub / math.max(1, nSub), greaterThan(riseQuiet / math.max(1, nQuiet) * 1.2));
   });
 
   test('a kick squashes the blobs and pulses the bulb', () {

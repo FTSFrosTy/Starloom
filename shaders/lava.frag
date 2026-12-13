@@ -57,117 +57,134 @@ float vnoise(vec2 p) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-float smin(float a, float b, float k) {
-  float h = max(k - abs(a - b), 0.0) / k;
-  return min(a, b) - h * h * k * 0.25;
-}
+// Beyond this distance (lamp units) a blob no longer shapes, tints or
+// lights a pixel, so it is skipped (see acc).
+const float CUT = 0.36;
 
-// One blob: an egg stretched along its velocity, squashed by its wobble.
-float blobSd(vec2 p, vec4 b, vec4 v) {
+// One blob as (signed distance, outward gradient): an egg stretched along
+// its velocity and squashed by its wobble. The gradient is analytic (the
+// transform's transpose applied to the stretched direction), so shading
+// needs no extra field samples.
+vec3 blobSd(vec2 p, vec4 b, vec4 v) {
   vec2 q = p - b.xy;
   float w = v.z;
-  q *= vec2(1.0 / (1.0 + w), 1.0 + w);
+  vec2 W = vec2(1.0 / (1.0 + w), 1.0 + w);
+  vec2 q1 = q * W;
   vec2 vel = v.xy;
   float sp = length(vel);
-  float egg = 0.0;
-  if (sp > 1e-4) {
-    vec2 dir = vel / sp;
-    float s = clamp(sp * 2.2, 0.0, 0.32);
-    float a = dot(q, dir);
-    vec2 perp = q - a * dir;
-    q = a * dir / (1.0 + s) + perp * (1.0 + s * 0.45);
-    egg = dot(q, dir) / max(length(q), 1e-4) * clamp(sp * 5.0, 0.0, 1.0);
-  }
-  return length(q) - b.z * (1.0 + 0.13 * egg);
+  vec2 dir = sp > 1e-4 ? vel / sp : vec2(0.0, 1.0);
+  float s = clamp(sp * 2.2, 0.0, 0.32);
+  float a = dot(q1, dir);
+  vec2 qe = a * dir / (1.0 + s) + (q1 - a * dir) * (1.0 + s * 0.45);
+  float L = length(qe);
+  vec2 n = L > 1e-5 ? qe / L : vec2(0.0, 1.0);
+  float an = dot(n, dir);
+  float egg = an * clamp(sp * 5.0, 0.0, 1.0);
+  vec2 g = (an * dir / (1.0 + s) + (n - an * dir) * (1.0 + s * 0.45)) * W;
+  g /= max(length(g), 1e-4);
+  return vec3(L - b.z * (1.0 + 0.13 * egg), g);
 }
 
 // Wax pooled on the bottom (melted over the bulb) and a thin cool cap
-// stuck to the top.
-float poolBottom(vec2 p) {
+// stuck to the top, each as (distance, gradient).
+vec3 poolBottom(vec2 p) {
   float t = uTime;
-  float h = -0.5 + 0.05 + uG.z
-      + 0.011 * sin(p.x * 8.3 + t * 0.45)
-      + 0.007 * sin(p.x * 15.1 - t * 0.7 + 1.3)
-      + uH.x * 0.016 * sin(p.x * 23.0 + t * 9.0);
-  return p.y - h;
+  float a1 = p.x * 8.3 + t * 0.45, a2 = p.x * 15.1 - t * 0.7 + 1.3, a3 = p.x * 23.0 + t * 9.0;
+  float h = -0.5 + 0.05 + uG.z + 0.011 * sin(a1) + 0.007 * sin(a2) + uH.x * 0.016 * sin(a3);
+  float dh = 0.011 * 8.3 * cos(a1) + 0.007 * 15.1 * cos(a2) + uH.x * 0.016 * 23.0 * cos(a3);
+  vec2 g = vec2(-dh, 1.0);
+  return vec3((p.y - h) * inversesqrt(1.0 + dh * dh), g * inversesqrt(1.0 + dh * dh));
 }
 
-float poolTop(vec2 p) {
+vec3 poolTop(vec2 p) {
   float t = uTime;
-  float h = 0.5 - 0.018 - 0.008 * sin(p.x * 10.7 + t * 0.31) - 0.005 * sin(p.x * 23.0 - t * 0.5);
-  return h - p.y;
+  float a1 = p.x * 10.7 + t * 0.31, a2 = p.x * 23.0 - t * 0.5;
+  float h = 0.5 - 0.018 - 0.008 * sin(a1) - 0.005 * sin(a2);
+  float dh = -0.008 * 10.7 * cos(a1) - 0.005 * 23.0 * cos(a2);
+  vec2 g = vec2(dh, -1.0);
+  return vec3((h - p.y) * inversesqrt(1.0 + dh * dh), g * inversesqrt(1.0 + dh * dh));
 }
 
-// A slow, low warp so blob outlines breathe instead of staying round.
+// A slow, low warp so outlines breathe instead of staying perfect ellipses
+// (low frequencies only: it stays graceful and the gradient stays honest).
 vec2 warp(vec2 p) {
   float t = uTime;
-  return p + 0.010 * vec2(sin(p.y * 13.0 + t * 0.7) + 0.6 * sin(p.y * 29.0 - t * 1.1 + p.x * 7.0),
-                          sin(p.x * 11.0 - t * 0.6) + 0.6 * sin(p.x * 31.0 + t * 0.9 - p.y * 5.0));
+  return p + 0.008 * vec2(sin(p.y * 9.0 + t * 0.6) + 0.45 * sin(p.y * 17.0 - t * 0.9 + p.x * 5.0),
+                          sin(p.x * 8.0 - t * 0.5) + 0.45 * sin(p.x * 19.0 + t * 0.8 - p.y * 4.0));
 }
 
-float field(vec2 p) {
-  p = warp(p);
-  float k = uG.w;
-  float d = min(poolBottom(p), poolTop(p));
-  d = smin(d, blobSd(p, uB0, uV0), k);
-  d = smin(d, blobSd(p, uB1, uV1), k);
-  d = smin(d, blobSd(p, uB2, uV2), k);
-  d = smin(d, blobSd(p, uB3, uV3), k);
-  d = smin(d, blobSd(p, uB4, uV4), k);
-  d = smin(d, blobSd(p, uB5, uV5), k);
-  d = smin(d, blobSd(p, uB6, uV6), k);
-  d = smin(d, blobSd(p, uB7, uV7), k);
-  d = smin(d, blobSd(p, uB8, uV8), k);
-  d = smin(d, blobSd(p, uB9, uV9), k);
-  return d;
+// Smooth union carrying its gradient.
+vec3 smin3(vec3 a, vec3 b, float k) {
+  // Cubic smooth-min (C2, so joins and near-misses stay round, no cusps).
+  float h = max(k - abs(a.x - b.x), 0.0) / k;
+  float m = 0.5 * h * h;
+  float d = min(a.x, b.x) - h * h * h * k / 6.0;
+  vec2 g = a.x < b.x ? mix(a.yz, b.yz, m) : mix(b.yz, a.yz, m);
+  return vec3(d, g);
 }
 
-// Field plus what the shading needs: blended heat, blob-local coords (for
-// the thumbprint texture) and how much of a crease (smooth-min join) we're in.
-void acc(vec2 p, vec4 b, vec4 v, float k, inout float d, inout float dmin, inout vec4 hw, inout float wmax) {
-  float s = blobSd(p, b, v);
-  d = smin(d, s, k);
-  dmin = min(dmin, s);
-  float w = exp(-clamp(s, -0.12, 0.3) * 14.0) * step(1e-4, b.z);
+// Heat (and texture coords) blend weight: falls off with distance and
+// reaches exactly 0 at CUT, so skipping far blobs changes nothing.
+float hwt(float s) {
+  float x = clamp(s, -0.15, CUT);
+  return exp(-x * 9.0) * smoothstep(CUT, CUT * 0.55, x);
+}
+
+// Soft-min weight for the shading gradient: the blended gradient is smooth
+// across the middle of a join (no ridge where the nearest edge flips).
+float gwt(float s) {
+  float x = clamp(s, -0.15, CUT);
+  return exp(-x * 16.0) * smoothstep(CUT, CUT * 0.55, x);
+}
+
+// Adds one blob to the field: distance + gradient, blended heat and
+// blob-local coords (for the marbling) and the plain min (for creases).
+void acc(vec2 p, vec4 b, vec4 v, float k, inout vec3 d, inout float dmin, inout vec4 hw, inout vec3 sg, inout float rw) {
+  // Lower bound of blobSd (the stretch never shrinks space below 0.54x
+  // and the egg grows the radius at most 13%): far blobs cost one length.
+  if (0.54 * length(p - b.xy) - 1.13 * b.z > CUT) return;
+  vec3 s = blobSd(p, b, v);
+  d = smin3(d, s, k);
+  dmin = min(dmin, s.x);
+  float w = hwt(s.x) * step(1e-4, b.z);
   hw += vec4(b.w, (p - b.xy) + vec2(v.w * 7.3, v.w * 3.1), 1.0) * w;
-  wmax = max(wmax, w);
+  rw += b.z * w;
+  sg += vec3(s.yz, 1.0) * gwt(s.x) * step(1e-4, b.z);
 }
 
-float fieldFull(vec2 p, out float heat, out vec2 lq, out float crease, out float dom) {
+vec3 field(vec2 p, out float heat, out vec2 lq, out float crease, out vec2 sgrad, out float rad) {
   p = warp(p);
-  float k = uG.w;
-  float pb = poolBottom(p);
-  float pt = poolTop(p);
-  float d = min(pb, pt);
-  float dmin = d;
-  float wb = exp(-clamp(pb, -0.12, 0.3) * 14.0);
-  float wt = exp(-clamp(pt, -0.12, 0.3) * 14.0);
+  float k = uG.w * 1.35;
+  vec3 pb = poolBottom(p);
+  vec3 pt = poolTop(p);
+  vec3 d = pb.x < pt.x ? pb : pt;
+  // Clamp far away: any blob skipped is further than CUT.
+  if (d.x > CUT) d.x = CUT;
+  float dmin = d.x;
+  float wb = hwt(pb.x);
+  float wt = hwt(pt.x);
   // The pool is hottest right over the bulb.
   float poolHeat = 0.98 - 0.4 * smoothstep(0.1, 0.9, abs(p.x) / max(uMisc.z * 0.5, 0.1));
   vec4 hw = vec4(poolHeat * wb + 0.08 * wt, (p + vec2(3.0, 0.0)) * (wb + wt), wb + wt);
-  float wmax = 0.0;
-  acc(p, uB0, uV0, k, d, dmin, hw, wmax);
-  acc(p, uB1, uV1, k, d, dmin, hw, wmax);
-  acc(p, uB2, uV2, k, d, dmin, hw, wmax);
-  acc(p, uB3, uV3, k, d, dmin, hw, wmax);
-  acc(p, uB4, uV4, k, d, dmin, hw, wmax);
-  acc(p, uB5, uV5, k, d, dmin, hw, wmax);
-  acc(p, uB6, uV6, k, d, dmin, hw, wmax);
-  acc(p, uB7, uV7, k, d, dmin, hw, wmax);
-  acc(p, uB8, uV8, k, d, dmin, hw, wmax);
-  acc(p, uB9, uV9, k, d, dmin, hw, wmax);
+  vec3 sg = vec3(pb.yz, 1.0) * gwt(pb.x) + vec3(pt.yz, 1.0) * gwt(pt.x);
+  float rw = (wb + wt) * 0.1;
+  acc(p, uB0, uV0, k, d, dmin, hw, sg, rw);
+  acc(p, uB1, uV1, k, d, dmin, hw, sg, rw);
+  acc(p, uB2, uV2, k, d, dmin, hw, sg, rw);
+  acc(p, uB3, uV3, k, d, dmin, hw, sg, rw);
+  acc(p, uB4, uV4, k, d, dmin, hw, sg, rw);
+  acc(p, uB5, uV5, k, d, dmin, hw, sg, rw);
+  acc(p, uB6, uV6, k, d, dmin, hw, sg, rw);
+  acc(p, uB7, uV7, k, d, dmin, hw, sg, rw);
+  acc(p, uB8, uV8, k, d, dmin, hw, sg, rw);
+  acc(p, uB9, uV9, k, d, dmin, hw, sg, rw);
   float wsum = max(hw.w, 1e-5);
-  heat = hw.x / wsum;
+  heat = hw.w > 1e-5 ? hw.x / wsum : 0.3;
   lq = hw.yz / wsum;
-  crease = clamp((dmin - d) / max(k, 1e-4) * 3.0, 0.0, 1.0);
-  dom = wmax / wsum;
+  crease = clamp((dmin - d.x) / max(k, 1e-4) * 3.0, 0.0, 1.0);
+  sgrad = sg.z > 1e-6 ? sg.xy / sg.z : d.yz;
+  rad = hw.w > 1e-5 ? rw / wsum : 1.0;
   return d;
-}
-
-// Height of the wax dome at signed distance d (0 outside, 1 deep inside).
-float domeH(float d, float R) {
-  float t = clamp(-d / R, 0.0, 1.0);
-  return sqrt(max(1.0 - (1.0 - t) * (1.0 - t), 0.0)) + clamp(-d, 0.0, 0.2) * 0.4;
 }
 
 // Wax colour by heat: cool plum, hot magenta-pink, molten orange, white-gold.
@@ -175,11 +192,11 @@ vec3 waxColor(float h) {
   vec3 c0 = vec3(0.34, 0.035, 0.26);
   vec3 c1 = vec3(0.86, 0.10, 0.40);
   vec3 c2 = vec3(1.00, 0.36, 0.17);
-  vec3 c3 = vec3(1.00, 0.72, 0.38);
-  h = clamp(h, 0.0, 1.3);
+  vec3 c3 = vec3(1.00, 0.60, 0.36);
+  h = clamp(h, 0.0, 1.6);
   vec3 c = mix(c0, c1, smoothstep(0.0, 0.45, h));
   c = mix(c, c2, smoothstep(0.5, 0.98, h));
-  c = mix(c, c3, smoothstep(1.02, 1.32, h));
+  c = mix(c, c3, smoothstep(1.02, 1.4, h));
   return c;
 }
 
@@ -208,6 +225,7 @@ void main() {
   float bulb = uG.x;        // bulb brightness (pulses on the kick)
   float heatShift = uG.y;   // drops: everything runs hotter
   float warm = uH.y;        // liquid warmth
+  float scale = clamp(uH.w, 1.0, 2.0);
 
   // ---- liquid -----------------------------------------------------------
   float yb = p.y + 0.5; // 0 at the bottom
@@ -221,13 +239,13 @@ void main() {
   float bl = exp(-length(bq) * 3.1);
   vec3 bulbCol = mix(vec3(0.95, 0.20, 0.30), vec3(1.0, 0.48, 0.18), 0.35 + 0.35 * warm);
   liquid += bulbCol * bl * 0.42 * bulb;
-  // Light shafts fanning up from the bulb.
+  // A few broad, soft beams fanning up from the bulb.
   float ang = atan(p.x, yb + 0.35);
-  float shafts = vnoise(vec2(ang * 9.0, t * 0.12)) * 0.6 + vnoise(vec2(ang * 23.0 + 4.0, -t * 0.2)) * 0.4;
-  liquid += bulbCol * pow(shafts, 3.0) * exp(-yb * 2.2) * 0.12 * bulb;
+  float beams = vnoise(vec2(ang * 4.0, t * 0.08)) * 0.65 + vnoise(vec2(ang * 9.0 + 4.0, -t * 0.12)) * 0.35;
+  liquid += bulbCol * beams * beams * exp(-yb * 2.4) * 0.10 * bulb;
   // Caustics: strongest low down, warped by the flow.
   float ca = caustic(vec2(p.x, p.y * 0.8), flow * 0.35 + t * 0.15);
-  liquid += vec3(1.0, 0.45, 0.55) * ca * (0.05 + 0.08 * exp(-yb * 2.0)) * (0.7 + 0.3 * bulb);
+  liquid += vec3(1.0, 0.45, 0.55) * ca * (0.045 + 0.075 * exp(-yb * 2.0)) * (0.7 + 0.3 * bulb);
   // Out-of-focus wax further back in the lamp: soft, dim, slow.
   for (int j = 0; j < 4; j++) {
     float fj = float(j);
@@ -247,93 +265,103 @@ void main() {
   float heat;
   vec2 lq;
   float crease;
-  float dom;
-  float d = fieldFull(p, heat, lq, crease, dom);
+  vec2 sgrad;
+  float rad;
+  vec3 fd = field(p, heat, lq, crease, sgrad, rad);
+  float d = fd.x;
+  vec2 g = fd.yz;
   heat = clamp(heat + heatShift, 0.0, 1.35);
   vec3 wc = waxColor(heat);
 
   // Glow of the wax in the liquid around it.
   float od = max(d, 0.0);
   float hotness = 0.35 + 0.65 * smoothstep(0.2, 1.0, heat);
-  liquid += wc * exp(-od * 16.0) * 0.30 * hotness;
-  liquid += wc * exp(-od * 55.0) * 0.18 * hotness;
+  // (capped short of gold: a dim gold glow reads olive under the scrim)
+  vec3 gc = waxColor(min(heat, 0.95));
+  liquid += gc * exp(-od * 16.0) * 0.30 * hotness;
+  liquid += gc * exp(-od * 60.0) * 0.20 * hotness;
 
   vec3 col = liquid;
   float px = 1.0 / H;
-  if (d < 3.0 * px + 0.004) {
-    // Dome height from the distance (thick in the middle, curving away
-    // at the rim); its normal comes from a slightly wide central
-    // difference so the joins between blobs stay soft instead of creased.
-    float R = 0.055 * clamp(uH.w, 1.0, 2.0);
+  if (d < 2.0 * px) {
+    // A dome over the outline: steep at the rim, flat inside. Its slope
+    // comes straight from the field's gradient.
+    // The dome reaches its flat top before the middle of even a small
+    // blob, so its slope (and highlight) is smooth through the centre.
+    float R = min(0.09 * scale, 0.9 * rad);
     float depth = clamp(-d / R, 0.0, 1.0);
-    float e = 0.0055;
-    float hx1 = domeH(field(p + vec2(e, 0.0)), R);
-    float hx0 = domeH(field(p - vec2(e, 0.0)), R);
-    float hy1 = domeH(field(p + vec2(0.0, e)), R);
-    float hy0 = domeH(field(p - vec2(0.0, e)), R);
-    vec2 g = -vec2(hx1 - hx0, hy1 - hy0) / (2.0 * e) * R;
-    vec3 n = normalize(vec3(g * 0.9, 1.0));
-    float gl = length(g);
-    g = gl > 1e-4 ? g / gl : vec2(0.0, 1.0);
+    float u = 1.0 - depth;
+    float slope = u * inversesqrt(max(1.0 - u * u, 0.035));
+    // Shade with the soft gradient (shorter than 1 in the middle of a
+    // join, where the surface is a smooth saddle).
+    vec2 sgv = sgrad;
+    float gl = length(sgv);
+    vec2 gn = gl > 1e-4 ? sgv / gl : vec2(0.0, 1.0);
+    vec3 n = normalize(vec3(sgv * slope * 0.9, 1.0));
 
-    // Claymation: a faint thumbprint whorl and smudges pressed in.
-    vec2 tq = lq / clamp(uH.w, 1.0, 2.0);
-    float rr = length(tq * vec2(1.0, 1.25) + vec2(0.012, -0.018));
-    float ridge = cos(rr * 420.0 + vnoise(tq * 55.0) * 4.0);
-    float printMask = smoothstep(0.055, 0.01, rr) * smoothstep(0.7, 0.95, dom);
-    vec2 smudge = vec2(vnoise(tq * 22.0), vnoise(tq * 22.0 + 17.0)) - 0.5;
-    vec2 tdir = rr > 1e-4 ? (tq * vec2(1.0, 1.25)) / rr : vec2(0.0);
-    vec3 nb = normalize(n + vec3(tdir * ridge * 0.035 * printMask + smudge * 0.16, 0.0) * (0.3 + 0.7 * depth));
 
     // Lights: the bulb from below (wrapped, warm), a soft key from the
-    // upper left and the viewer.
+    // upper left, the viewer.
     vec3 Lb = normalize(vec3(0.0, -1.0, 0.45));
     vec3 Lk = normalize(vec3(-0.5, 0.6, 0.65));
-    float wrapB = clamp((dot(nb, Lb) + 0.6) / 1.6, 0.0, 1.0);
-    float diffK = max(dot(nb, Lk), 0.0);
+    float wrapB = clamp((dot(n, Lb) + 0.6) / 1.6, 0.0, 1.0);
+    float diffK = max(dot(n, Lk), 0.0);
     float bulbAt = mix(1.25, 0.35, smoothstep(-0.5, 0.45, p.y)) * bulb;
     vec3 Hk = normalize(Lk + vec3(0.0, 0.0, 1.0));
-    float spec = pow(max(dot(nb, Hk), 0.0), 34.0);
-    float sheen = pow(max(dot(nb, Hk), 0.0), 6.0);
-    float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.2);
+    float nh = max(dot(n, Hk), 0.0);
+    float spec = pow(nh, 48.0);
+    float sheen = pow(nh, 7.0);
+    float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.4);
+    float under = clamp(-gn.y * 0.5 + 0.5, 0.0, 1.0);
 
-    vec3 base = wc;
-    vec3 wax = base * (0.16 + 0.34 * diffK);
-    wax += base * wrapB * bulbAt * 0.75;
-    // Subsurface: the wax glows from within, most where it's hot and thick
-    // enough to hold the light, and shines through at the thin rim.
-    wax += base * (0.20 + 0.55 * heat) * (0.25 + 0.75 * depth) * 0.55;
-    wax += mix(base, vec3(1.0, 0.55, 0.3), 0.4) * exp(-depth * 4.0) * 0.35 * hotness;
-    // Rim light from the bulb, warmer underneath.
-    float under = clamp(-g.y * 0.5 + 0.5, 0.0, 1.0);
-    wax += mix(vec3(1.0, 0.30, 0.55), vec3(1.0, 0.55, 0.22), under) * fres * (0.35 + 0.55 * under * bulbAt);
-    // Satin sheen and a soft specular.
-    wax += vec3(1.0, 0.80, 0.85) * (sheen * 0.07 + spec * 0.42) * (0.6 + 0.4 * printMask);
+    // Translucent wax: the body is rich and a little dense in the middle;
+    // light from the bulb comes through the thin rim, hotter and brighter,
+    // most on the side facing the bulb.
+    vec3 hotC = waxColor(min(heat + 0.3, 1.12));
+    vec3 wax = wc * (0.20 + 0.30 * diffK);
+    wax += wc * wrapB * bulbAt * 0.62;
+    wax += wc * (0.16 + 0.50 * heat) * (0.30 + 0.70 * depth) * 0.55;
+    float thin = exp(-depth * 3.2);
+    wax += hotC * thin * (0.18 + 0.55 * under * bulbAt) * hotness;
+    // The liquid's caustic web plays over the wax too.
+    wax += hotC * ca * (0.10 + 0.12 * heat) * (0.4 + 0.6 * depth);
+    // Rim light and a cool fresnel edge.
+    wax += mix(vec3(1.0, 0.32, 0.58), vec3(1.0, 0.58, 0.26), under) * fres * (0.22 + 0.45 * under * bulbAt);
     // Creases where blobs join hold a little shadow.
-    wax *= 1.0 - 0.30 * crease * (1.0 - depth * 0.5);
+    wax *= 1.0 - 0.14 * crease * (1.0 - depth * 0.6);
 
-    float cover = smoothstep(1.5 * px, -1.5 * px, d);
+    // Hue-preserving roll-off: hot rims stay orange instead of clipping
+    // to yellow (which reads olive once the UI's scrim darkens it).
+    float mx = max(wax.r, max(wax.g, wax.b));
+    if (mx > 0.9) wax *= (0.9 + 0.1 * (1.0 - exp(-(mx - 0.9) * 6.0))) / mx;
+    // Satin sheen and a crisp highlight on top.
+    wax += vec3(1.0, 0.82, 0.88) * (sheen * 0.08 + spec * 0.55);
+    float cover = smoothstep(1.0 * px, -1.0 * px, d);
     col = mix(col, wax, cover);
   }
 
   // ---- glass ------------------------------------------------------------
   float hx = abs(p.x) / (0.5 * aspect);
-  // Curved-glass falloff toward the sides and a pair of tall highlights.
-  col *= mix(1.0, 0.62, smoothstep(0.55, 1.0, hx));
-  float s1 = (hx - 0.86) * 26.0;
-  float s2 = (hx - 0.93) * 60.0;
-  float streak = exp(-s1 * s1) * 0.6 + exp(-s2 * s2) * 0.5;
-  float streakSide = p.x < 0.0 ? 1.0 : 0.55;
-  col += vec3(0.85, 0.65, 0.95) * streak * streakSide * 0.07 * (0.6 + 0.4 * smoothstep(-0.5, 0.3, p.y));
+  // Curved-glass falloff toward the sides, and the lamp's glass catching
+  // the room: a broad soft band with a crisp line on the left, fainter on
+  // the right.
+  col *= mix(1.0, 0.6, smoothstep(0.5, 1.0, hx));
+  float sx = p.x / (0.5 * aspect);
+  float band = smoothstep(-0.97, -0.90, sx) * smoothstep(-0.70, -0.82, sx);
+  float lx = (sx + 0.93) * 140.0 * min(aspect, 1.0);
+  float line = exp(-lx * lx);
+  float bandR = smoothstep(0.80, 0.86, sx) * smoothstep(0.95, 0.88, sx);
+  float vfade = 0.55 + 0.45 * smoothstep(-0.5, 0.35, p.y);
+  col += vec3(0.85, 0.68, 0.98) * (band * 0.035 + line * 0.02 + bandR * 0.02) * vfade;
 
   // Hat glitter is drawn crisply in Dart; a faint shimmer here.
-  col += vec3(1.0, 0.8, 0.7) * uHits.z * 0.012 * vnoise(p * 140.0 + t);
+  col += vec3(1.0, 0.8, 0.7) * uHits.z * 0.010 * vnoise(p * 140.0 + t);
 
   // Keep every standard uniform live (unused ones must not be dropped).
   col += 1e-6 * (uHits.y + uHits.z + uLevels.x + uLevels.y + uLevels.w + kick + sub + lift + play
       + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.w + uH.z);
 
   // Dither against banding in the dark liquid.
-  col += (hash(frag + fract(t) * 17.0) - 0.5) / 255.0;
+  col += (hash(frag + fract(t) * 17.0) + hash(frag.yx + 3.1 + fract(t * 1.3) * 11.0) - 1.0) / 255.0;
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
