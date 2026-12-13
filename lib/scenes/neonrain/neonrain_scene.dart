@@ -26,7 +26,7 @@ class NeonRainScene extends Scene {
   String get id => 'neonrain';
 
   @override
-  int get maxPixels => 900;
+  int get maxPixels => 1600;
 
   @override
   List<double> get scrim => const [0.22, 0.4, 0.62];
@@ -89,7 +89,7 @@ class NeonRainScene extends Scene {
     // a stutter (off-on-off) like a tired transformer.
     if (newSnare && play > 0.2) {
       _signBoost = 1;
-      if (_rnd.nextDouble() < 0.45) _stutterT = 0;
+      if (_rnd.nextDouble() < 0.3) _stutterT = 0;
       if (_glitchCool <= 0 && _rnd.nextDouble() < 0.4) {
         _glitch = 1;
         _glitchT = 0.06 + 0.05 * _rnd.nextDouble();
@@ -103,11 +103,11 @@ class NeonRainScene extends Scene {
       _stutterT = 0;
     }
     _signBoost = math.max(0.0, _signBoost - dt * 4.5);
-    var lvl = 0.82 + 0.1 * play + 0.5 * _signBoost * play;
+    var lvl = 0.82 + 0.1 * play + 0.2 * _signBoost * play;
     if (_stutterT >= 0) {
       _stutterT += dt;
       final s = _stutterT;
-      if ((s > 0.03 && s < 0.07) || (s > 0.11 && s < 0.14)) lvl *= 0.25;
+      if ((s > 0.03 && s < 0.07) || (s > 0.11 && s < 0.14)) lvl *= 0.6;
       if (s > 0.2) _stutterT = -1;
     }
     _sign += (lvl - _sign) * math.min(1.0, dt * 40);
@@ -289,11 +289,12 @@ class NeonRainScene extends Scene {
       ..lineTo(w, base)
       ..close();
     canvas.drawPath(sky, ui.Paint()..color = const ui.Color(0xFF080914).withValues(alpha: 0.92));
+    // Windows: small soft points (out of focus behind the tubes).
     final winPaint = ui.Paint()
-      ..strokeWidth = cell
-      ..strokeCap = ui.StrokeCap.square;
-    canvas.drawPoints(ui.PointMode.points, winLo, winPaint..color = const ui.Color(0xFFFFB45A).withValues(alpha: 0.30 + 0.25 * f.lift * play));
-    canvas.drawPoints(ui.PointMode.points, winHi, winPaint..color = const ui.Color(0xFF8FD8FF).withValues(alpha: 0.24 + 0.25 * f.lift * play));
+      ..strokeWidth = cell * 0.8
+      ..strokeCap = ui.StrokeCap.round;
+    canvas.drawPoints(ui.PointMode.points, winLo, winPaint..color = const ui.Color(0xFFFFB45A).withValues(alpha: 0.22 + 0.2 * f.lift * play));
+    canvas.drawPoints(ui.PointMode.points, winHi, winPaint..color = const ui.Color(0xFF8FD8FF).withValues(alpha: 0.18 + 0.2 * f.lift * play));
 
     // Rain streaks falling past (more with the rain amount).
     final streaks = (n * (0.8 + 2.2 * _rain)).round();
@@ -330,8 +331,8 @@ class NeonRainScene extends Scene {
       lit.lineTo(x, base - span * lvl);
       final pk = math.max(lvl, 0.04 + 0.96 * _peakAt(x01));
       final py = base - span * pk - tubeW * 1.6;
-      caps.moveTo(x - tubeW * 0.9, py);
-      caps.lineTo(x + tubeW * 0.9, py);
+      caps.moveTo(x - tubeW * 0.75, py);
+      caps.lineTo(x + tubeW * 0.75, py);
     }
     // Unlit glass.
     canvas.drawPath(
@@ -375,7 +376,7 @@ class NeonRainScene extends Scene {
       ui.Paint()
         ..style = ui.PaintingStyle.stroke
         ..strokeCap = ui.StrokeCap.round
-        ..strokeWidth = math.max(1.4, tubeW * 0.55)
+        ..strokeWidth = math.max(1.2, tubeW * 0.42)
         ..shader = grad
         ..color = ui.Color.fromARGB(255, 255, 255, 255).withValues(alpha: (0.45 + 0.55 * f.snare) * (0.3 + 0.7 * play)),
     );
@@ -412,12 +413,12 @@ class NeonRainScene extends Scene {
         ]),
     );
     // Reflection: rows of rippling dashes, fading with depth.
-    final rows = small ? 3 : 5;
+    final rows = small ? 4 : 7;
     final pool = h - base - tubeW * 1.4;
     final reflPaint = ui.Paint()
       ..style = ui.PaintingStyle.stroke
       ..strokeCap = ui.StrokeCap.butt
-      ..strokeWidth = tubeW * 0.8
+      ..strokeWidth = tubeW * 0.7
       ..shader = grad;
     for (var r = 0; r < rows; r++) {
       final refl = ui.Path();
@@ -427,11 +428,11 @@ class NeonRainScene extends Scene {
         final reach = span * levels[i] * 0.5;
         if (rowH * r > reach) continue;
         final x = gap * (i + 0.5);
-        final wob = math.sin(f.time * 2.6 + i * 1.7 + r * 2.1) * tubeW * (0.3 + 0.25 * r);
+        final wob = math.sin(f.time * 2.6 + i * 1.7 + r * 1.3) * tubeW * (0.25 + 0.16 * r);
         refl.moveTo(x + wob, y0);
-        refl.lineTo(x + wob, y0 + math.min(rowH * 0.62, reach - rowH * r));
+        refl.lineTo(x + wob, y0 + math.min(rowH * 0.78, reach - rowH * r));
       }
-      reflPaint.color = const ui.Color(0xFFFFFFFF).withValues(alpha: 0.38 * (1 - r / rows));
+      reflPaint.color = const ui.Color(0xFFFFFFFF).withValues(alpha: 0.34 * math.pow(1 - r / rows, 1.5).toDouble());
       canvas.drawPath(refl, reflPaint);
     }
     // Ledge line plus the 808's warm glow along it.

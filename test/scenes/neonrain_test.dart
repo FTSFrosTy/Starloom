@@ -30,6 +30,8 @@ void play(NeonRainScene scene, FakeSong song, double to, {void Function(double t
   }
 }
 
+final frames = <ui.Image>[];
+
 void main() {
   test('silence: a calm drizzle, no lightning, finite state', () {
     final scene = NeonRainScene();
@@ -82,6 +84,46 @@ void main() {
     expect(maxStep, lessThan(0.2));
     // ...and they're at least ~7 s apart (each strike has two soft swells).
     expect(flashes, lessThanOrEqualTo(2 * (38 / 7).ceil()));
+  });
+
+  testWidgets('no strobe: kick + 808 + snare + lightning stay within the flash budget', (tester) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset('shaders/neonrain.frag');
+      const size = Size(72, 156);
+      final scene = NeonRainScene();
+      final lum = <double>[];
+      var maxLightning = 0.0;
+      play(scene, FakeSong.trap(seconds: 16, loudness: (t) => t < 6 ? 0.45 : 1.0), 15, each: (t, f) {
+        if (t < 7) return;
+        maxLightning = math.max(maxLightning, scene.lightning);
+        final sh = program.fragmentShader();
+        setSceneUniforms(sh, size, f);
+        scene.uniforms(sh, kSceneUniforms, f, size);
+        final rec = ui.PictureRecorder();
+        Canvas(rec).drawRect(Offset.zero & size, Paint()..shader = sh);
+        frames.add(rec.endRecording().toImageSync(72, 156));
+        sh.dispose();
+      });
+      for (final img in frames) {
+        final bd = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        var s = 0.0;
+        double lin(int v) => math.pow(v / 255, 2.2).toDouble();
+        for (var i = 0; i < bd.lengthInBytes; i += 4) {
+          s += 0.2126 * lin(bd.getUint8(i)) + 0.7152 * lin(bd.getUint8(i + 1)) + 0.0722 * lin(bd.getUint8(i + 2));
+        }
+        lum.add(s / (72 * 156));
+        img.dispose();
+      }
+      frames.clear();
+      expect(maxLightning, greaterThan(0.5), reason: 'the test should cover a lightning strike');
+      // Linear light, so a bright small sign counts fully: frame-to-frame
+      // and against the last second's median, under +25%.
+      for (var i = 60; i < lum.length; i++) {
+        expect(lum[i] / lum[i - 1], lessThan(1.25), reason: 'frame step at $i');
+        final win = lum.sublist(i - 60, i)..sort();
+        expect(lum[i] / win[30], lessThan(1.25), reason: 'frame $i vs the last second');
+      }
+    });
   });
 
   test('strip draws at every size, playing and paused', () async {
