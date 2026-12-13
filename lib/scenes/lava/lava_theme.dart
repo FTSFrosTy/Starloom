@@ -2,7 +2,8 @@ import 'dart:ui' show Color;
 
 import '../../theme/palette.dart';
 
-/// Lava Lamp: see lava_scene.dart.
+/// Lava Lamp: molten magenta-and-orange wax in deep purple liquid (see
+/// lava_scene.dart).
 const StarTheme kLava = StarTheme(
   id: 'lava',
   name: 'Lava Lamp',
@@ -10,20 +11,26 @@ const StarTheme kLava = StarTheme(
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
-  bg: Color(0xFF0B0A12),
-  bg2: Color(0xFF15131F),
-  surface: Color(0xFF2E2A40),
-  surfaceHi: Color(0xFF3E3856),
-  panel: Color(0xFF1E1B2C),
-  text: Color(0xFFEEE8F6),
-  subtext: Color(0xFFA9A3BA),
-  accent: Color(0xFFB98CFF),
-  accent2: Color(0xFF8A4CE0),
-  cool: Color(0xFF8FB8E8),
-  good: Color(0xFF5A9A72),
-  danger: Color(0xFFE0566E),
+  bg: Color(0xFF0D0614),
+  bg2: Color(0xFF1A0B22),
+  surface: Color(0xFF341841),
+  surfaceHi: Color(0xFF4A2058),
+  panel: Color(0xFF24102E),
+  text: Color(0xFFFFEEF2),
+  subtext: Color(0xFFCDA9C4),
+  accent: Color(0xFFFF8F52),
+  accent2: Color(0xFFD9306F),
+  cool: Color(0xFFB79CFF),
+  good: Color(0xFF6FBF8A),
+  danger: Color(0xFFFF5A6E),
   pebbles: [
-    Color(0xFF6A4E9A), Color(0xFF4E6A9A), Color(0xFF9A4E7A), Color(0xFF4E8A7A),
-    Color(0xFF8A6A4E), Color(0xFF5A5AA0), Color(0xFFA0506A), Color(0xFF4A7AA0),
+    Color(0xFFB0306A),
+    Color(0xFFD9653A),
+    Color(0xFF7A3A9A),
+    Color(0xFFC94A5A),
+    Color(0xFF9A2E80),
+    Color(0xFFE08A48),
+    Color(0xFF5E3A8E),
+    Color(0xFFB85A7A),
   ],
 );
