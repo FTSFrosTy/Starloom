@@ -45,9 +45,10 @@ void main() {
     final u = _uniforms(scene, playing);
     expect(u.length, 16);
     expect(u.every((v) => v.isFinite), isTrue);
-    // A kick ring is out there, and it was a real hit.
-    expect(u.sublist(0, 4).any((a) => a < 1.0), isTrue);
-    expect(u.sublist(4, 8).any((a) => a > 0.3), isTrue);
+    // A kick ring is running out across the pool, and it's a real wave.
+    expect(List.generate(4, (r) => u[r] > 0.3 && u[r] < 4 && u[4 + r] > 0.01).any((x) => x), isTrue);
+    // Ring heights stay sane for the shader's bounds.
+    expect(u.sublist(4, 8).every((a) => a >= 0 && a < 0.11), isTrue);
     // The crown stands up during the beat.
     expect(u[8], greaterThan(0.2));
 
@@ -68,6 +69,44 @@ void main() {
     expect(u.every((v) => v.isFinite), isTrue);
     expect(u[8], greaterThan(0.4));
     expect(u[4], greaterThan(0), reason: 'a fake ring stands in for the last kick');
+    expect(u[0], greaterThan(0.35), reason: 'and it has already run out a little');
+  });
+
+  test('ring fronts only move outwards, a new ring fades in without a pop', () {
+    final scene = ChromeScene();
+    final song = FakeSong.trap(seconds: 8);
+    final p = Pulse();
+    final f = SceneFrame();
+    p.tickAt(0);
+    var next = 0.0;
+    const dt = 1 / 60;
+    var last = List<double>.filled(8, 0);
+    var births = 0;
+    for (var t = 0.0; t < 7; t += dt) {
+      if (t >= next) {
+        p.feedAt(song.frame(t), t);
+        next += 1 / 30;
+      }
+      p.tickAt(t + dt);
+      f.readMusic(dt, p, p.sub);
+      scene.step(f, const Size(390, 844));
+      final u = List.of(scene.uniformValues(f));
+      if (t > 0.1) {
+        for (var r = 0; r < 4; r++) {
+          if (u[r] < last[r]) {
+            // Only a new kick restarts a ring, right at the centre, and quietly.
+            births++;
+            expect(u[r], closeTo(0.35 + dt * 3.2, 0.06));
+            expect(u[4 + r], lessThan(0.03));
+          } else {
+            // Fronts move at most ~3.2 units a second.
+            expect(u[r] - last[r], lessThanOrEqualTo(3.3 * dt + 1e-9));
+          }
+        }
+      }
+      last = u;
+    }
+    expect(births, greaterThan(5));
   });
 
   testWidgets('strip and front paint at every size, even tiny or silent', (tester) async {

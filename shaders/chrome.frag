@@ -4,6 +4,17 @@
 // Liquid Chrome: a pool of mirror-finish liquid metal in a dark studio.
 // A ferrofluid crown of spikes rises out of it with the 808, kicks send
 // rings across it, snares a quick shimmer, hats a sprinkle of glints.
+//
+// Built to run at full window resolution:
+// * The pool is found by bracketing between two planes (its wave bound)
+//   and a few secant steps, not a long march; normals are analytic.
+// * The crown is traced cell by cell through its hex grid: each spike is
+//   tested exactly where the ray passes closest to it, so tips and
+//   silhouettes are never missed, and rays above every tip skip the cell.
+// * Waves finer than a pixel fade out and turn into blur of the studio
+//   reflection instead, so the far pool and the light bars never shimmer.
+// * Spike silhouettes get a cheap one-sided antialias from the closest
+//   near miss.
 
 uniform vec2 uSize;
 uniform float uTime;
@@ -13,16 +24,19 @@ uniform vec4 uBandsLo;
 uniform vec4 uBandsHi;
 uniform vec4 uMisc;    // play, flow, aspect, 0
 
-uniform vec4 uRingAge; // seconds since the last 4 kicks (large = none)
-uniform vec4 uRingAmp; // how hard each of those kicks was
-uniform vec4 uFx;      // spikes (eased 808), wild (eased lift), snare age, sparkle
-uniform vec4 uFx2;     // light hue drift, crown turn, snare strength, calm undulation
+uniform vec4 uRingFront; // radius of the last 4 kicks' ring fronts
+uniform vec4 uRingAmp;   // their height now (already faded in and out)
+uniform vec4 uFx;        // spikes (eased 808), wild (eased lift), snare age, sparkle
+uniform vec4 uFx2;       // light hue drift, crown turn, snare strength, calm undulation
 
 out vec4 fragColor;
 
-const float CELL = 0.25;
+const float CELL = 0.25;     // spike spacing (world)
+const float FOOT = 0.5;      // spike foot radius, in cells: the hex's inner circle
+const float SINK = 0.015;    // spikes stand on a plane a touch under the liquid
 
 float pow2(float x) { return x * x; }
+vec4 pow2v(vec4 x) { return x * x; }
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -51,71 +65,127 @@ float bandAt(float k) {
 
 float crownRadius() { return 0.62 + 0.5 * uFx.x + 0.12 * uFx.y; }
 
-// The ferrofluid crown: a soft mound studded with sharp spikes.
-float crown(vec2 p, out float slope) {
-  slope = 0.0;
-  float spike = uFx.x;
-  float R = crownRadius();
-  float r2 = dot(p, p);
-  float env = exp(-r2 / (R * R));
-  float h = (0.05 + 0.3 * spike) * env;
-  if (spike < 0.004 || r2 > 6.0 * R * R) return h;
-  float a = uFx2.y;
-  float ca = cos(a), sa = sin(a);
-  vec2 q = mat2(ca, -sa, sa, ca) * p / CELL;
-  vec3 hc = hexCell(q);
-  vec2 cw = hc.xy * CELL;
-  float rc = length(cw);
-  float envc = exp(-rc * rc / (0.62 * R * R));
-  float b = bandAt(clamp(rc / R * 3.2, 0.0, 7.0));
-  float rnd = hash21(hc.xy + 7.0);
-  // Rings outside the crown stay small bumps.
-  envc *= smoothstep(1.8 * R, 0.8 * R, rc);
-  float tall = spike * envc * (0.5 + 0.75 * b) * (0.8 + 0.4 * rnd);
-  float cone = max(0.0, 1.0 - sqrt(hc.z * hc.z + 0.0012) / 0.56);
-  float sharp = mix(1.5, 2.6, clamp(spike + 0.3 * uFx.y, 0.0, 1.0));
-  slope = sharp * tall;
-  return h + 0.8 * tall * pow(cone, sharp);
+// A gaussian line of width 1/k, widened by blur b with its energy kept.
+float gline(float x, float k, float b) {
+  float s = inversesqrt(1.0 + pow2(k * b));
+  return exp(-pow2(x * k * s)) * s;
 }
 
-// Everything that moves the surface besides the crown.
-float waves(vec2 p, float far) {
+// The pool's height without the spikes (the crown's soft mound plus the
+// swell, the kick rings and the snare shimmer) and its gradient g.
+// lo, hi: how much of each wave survives at this pixel size (1 = all,
+// 0 = finer than a pixel).
+float pool(vec2 p, float far, vec4 lo, vec4 hi, out vec2 g) {
   float T = uMisc.y * 0.55 + uTime * 0.25;
   float calm = uFx2.w;
   float wild = uFx.y;
-  float h = 0.0;
-  // A slow, glassy swell (also there when paused).
   float fade = 0.3 + 0.7 * far;
-  h += 0.030 * calm * fade * sin(dot(p, vec2(0.55, 0.83)) * 1.3 + T * 0.9 + 0.6 * sin(p.x * 0.7 + T * 0.3));
-  h += 0.020 * calm * fade * sin(dot(p, vec2(-0.86, 0.5)) * 1.9 - T * 1.1 + 0.8 * sin(p.y * 0.9 - T * 0.2));
-  h += 0.010 * calm * fade * sin(dot(p, vec2(0.97, -0.24)) * 2.9 + T * 1.4);
-  h += 0.012 * (calm + wild) * sin(dot(p, vec2(0.2, -0.98)) * 3.7 + T * 1.7) * far;
-  h += 0.010 * wild * sin(dot(p, vec2(0.95, 0.3)) * 6.1 - T * 2.3) * far;
+  // The mound under the crown.
+  float R = crownRadius();
+  float iR2 = 1.0 / (R * R);
+  float h = (0.05 + 0.3 * uFx.x) * exp(-dot(p, p) * iR2);
+  g = -2.0 * iR2 * h * p;
+  // A slow, glassy swell (also there when paused).
+  float m1 = p.x * 0.7 + T * 0.3;
+  float ph = dot(p, vec2(0.715, 1.079)) + T * 0.9 + 0.6 * sin(m1);
+  float a = 0.030 * calm * fade * lo.x;
+  h += a * sin(ph);
+  g += a * cos(ph) * vec2(0.715 + 0.42 * cos(m1), 1.079);
+  float m2 = p.y * 0.9 - T * 0.2;
+  ph = dot(p, vec2(-1.634, 0.95)) - T * 1.1 + 0.8 * sin(m2);
+  a = 0.020 * calm * fade * lo.y;
+  h += a * sin(ph);
+  g += a * cos(ph) * vec2(-1.634, 0.95 + 0.72 * cos(m2));
+  ph = dot(p, vec2(2.813, -0.696)) + T * 1.4;
+  a = 0.010 * calm * fade * lo.z;
+  h += a * sin(ph);
+  g += a * cos(ph) * vec2(2.813, -0.696);
+  ph = dot(p, vec2(0.74, -3.626)) + T * 1.7;
+  a = 0.012 * (calm + wild) * far * lo.w;
+  h += a * sin(ph);
+  g += a * cos(ph) * vec2(0.74, -3.626);
+  if (wild > 0.001) {
+    ph = dot(p, vec2(5.795, 1.83)) - T * 2.3;
+    a = 0.010 * wild * far * hi.x;
+    h += a * sin(ph);
+    g += a * cos(ph) * vec2(5.795, 1.83);
+  }
   // Kick rings from the centre.
-  float r = length(p);
-  float fr = 7.0 + 4.0 * uBandsLo.y;
-  vec4 front = 0.35 + uRingAge * (2.4 + 0.8 * uLevels.x);
-  vec4 rr = r - front;
-  vec4 amp = uRingAmp * exp(-uRingAge * 1.25) * (0.07 + 0.03 * wild) * smoothstep(0.0, 0.08, uRingAge);
-  vec4 shape = sin(rr * fr) * exp(-rr * rr * 6.0);
-  h += dot(amp, shape) / (1.0 + 0.35 * r);
+  if (dot(uRingAmp, vec4(1.0)) > 1e-5) {
+    float r = length(p);
+    float fr = 7.0 + 4.0 * uBandsLo.y;
+    vec4 rr = r - uRingFront;
+    vec4 env = exp(-rr * rr * 6.0);
+    vec4 sn = sin(rr * fr);
+    vec4 cs = cos(rr * fr);
+    float damp = hi.y / (1.0 + 0.35 * r);
+    float hr = dot(uRingAmp, sn * env) * damp;
+    float dr = dot(uRingAmp, (cs * fr - 12.0 * rr * sn) * env) * damp - hr * 0.35 / (1.0 + 0.35 * r);
+    h += hr;
+    g += dr * p / max(r, 1e-4);
+  }
   // Snare: a fast shimmer sweeping across.
   float sa = uFx.z;
   if (sa < 1.2) {
-    float x = dot(p, vec2(0.8, 0.6));
-    float d = x - (-4.0 + sa * 11.0);
-    h += 0.007 * uFx2.z * exp(-sa * 3.0) * exp(-d * d * 1.5) * sin(p.x * 11.0 + p.y * 8.0 - sa * 24.0) * far;
+    float d = dot(p, vec2(0.8, 0.6)) - (-4.0 + sa * 11.0);
+    float e = 0.007 * uFx2.z * exp(-sa * 3.0) * exp(-d * d * 1.5) * far * hi.z;
+    float sp = p.x * 11.0 + p.y * 8.0 - sa * 24.0;
+    float hs = e * sin(sp);
+    h += hs;
+    g += e * cos(sp) * vec2(11.0, 8.0) - hs * 3.0 * d * vec2(0.8, 0.6);
   }
   return h;
 }
 
-float height(vec2 p, float far) {
-  float s;
-  return crown(p, s) + waves(p, far);
+// pool() without the gradient, for the search (keep the two in step).
+float poolH(vec2 p, float far, vec4 lo, vec4 hi) {
+  float T = uMisc.y * 0.55 + uTime * 0.25;
+  float calm = uFx2.w;
+  float wild = uFx.y;
+  float fade = 0.3 + 0.7 * far;
+  float R = crownRadius();
+  float h = (0.05 + 0.3 * uFx.x) * exp(-dot(p, p) / (R * R));
+  h += 0.030 * calm * fade * lo.x * sin(dot(p, vec2(0.715, 1.079)) + T * 0.9 + 0.6 * sin(p.x * 0.7 + T * 0.3));
+  h += 0.020 * calm * fade * lo.y * sin(dot(p, vec2(-1.634, 0.95)) - T * 1.1 + 0.8 * sin(p.y * 0.9 - T * 0.2));
+  h += 0.010 * calm * fade * lo.z * sin(dot(p, vec2(2.813, -0.696)) + T * 1.4);
+  h += 0.012 * (calm + wild) * far * lo.w * sin(dot(p, vec2(0.74, -3.626)) + T * 1.7);
+  if (wild > 0.001) {
+    h += 0.010 * wild * far * hi.x * sin(dot(p, vec2(5.795, 1.83)) - T * 2.3);
+  }
+  if (dot(uRingAmp, vec4(1.0)) > 1e-5) {
+    float r = length(p);
+    vec4 rr = r - uRingFront;
+    h += dot(uRingAmp, sin(rr * (7.0 + 4.0 * uBandsLo.y)) * exp(-rr * rr * 6.0)) * hi.y / (1.0 + 0.35 * r);
+  }
+  float sa = uFx.z;
+  if (sa < 1.2) {
+    float d = dot(p, vec2(0.8, 0.6)) - (-4.0 + sa * 11.0);
+    h += 0.007 * uFx2.z * exp(-sa * 3.0) * exp(-d * d * 1.5) * far * hi.z * sin(p.x * 11.0 + p.y * 8.0 - sa * 24.0);
+  }
+  return h;
 }
 
-float heightS(vec2 p, float far, out float slope) {
-  return crown(p, slope) + waves(p, far);
+// A spike: its shape (0 at the foot … 1 at the tip) at r cells out, and
+// that shape's slope per cell.
+float spikeShape(float rr2, float sharp, float tipr, out float slope) {
+  float rho = sqrt(rr2 + tipr);
+  float u = max(0.0, 1.0 - rho / FOOT);
+  float pu = pow(u, sharp - 1.0);
+  slope = sharp / FOOT * pu * sqrt(rr2) / rho;
+  return pu * u;
+}
+
+// A spike's height above its cell's tangent plane at dv (world, from the
+// cell centre), and how fast that falls outwards (per world unit). The
+// paraboloid D keeps the plane, where the spike has faded, under the real
+// liquid however the waves curve (D comes from their curvature), so the
+// spike always rises out of the pool and never leaves a flat shard.
+float spikeRel(vec2 dv, float A, float D, float sharp, float tipr, out float fall) {
+  float rr2 = dot(dv, dv) / (CELL * CELL);
+  float sl;
+  float sh = spikeShape(rr2, sharp, tipr, sl);
+  fall = (A * sl + 2.0 * D * sqrt(rr2) / (FOOT * FOOT)) / CELL;
+  return A * sh - D * rr2 / (FOOT * FOOT);
 }
 
 // The electric palette, round and round: cyan, blue, violet, magenta.
@@ -132,8 +202,9 @@ vec3 hue(float t) {
 
 // A dark studio: a thin light line on the horizon, tall strip lights
 // standing round the pool, a softbox overhead, all on black so the chrome
-// gets crisp highlights. The colours drift and swing on drops.
-vec3 studio(vec3 r) {
+// gets crisp highlights. The colours drift and swing on drops. b blurs
+// every light by that angle (rough or sub-pixel ripples).
+vec3 studio(vec3 r, float b) {
   float lift = uFx.y;
   float drift = uFx2.x;
   vec3 cyan = mix(vec3(0.16, 0.82, 1.0), hue(0.1 + drift), 0.5 * lift);
@@ -148,36 +219,91 @@ vec3 studio(vec3 r) {
   vec3 line = mix(cyan, violet, smoothstep(0.15, 1.1, abs(az + 0.5 * sin(drift * 5.0))));
   float ad = max(0.0, abs(az) - 0.7);
   float ahead = exp(-ad * ad * 3.0);
-  c += mix(line, silver, 0.45) * exp(-abs(el - 0.012) * 70.0) * 1.6 * ahead;
+  float kl = 70.0 / (1.0 + 70.0 * b);
+  c += mix(line, silver, 0.45) * exp(-abs(el - 0.012) * kl) * (kl / 70.0) * 1.6 * ahead;
   c += mix(line, silver, 0.3) * exp(-abs(el) * 13.0) * (0.11 + 0.12 * lift) * (0.4 + 0.6 * ahead);
   // Long horizontal light bars ahead: in the rippling pool they become
   // the flowing chrome lines.
-  vec3 bars = silver * exp(-pow2((el - 0.085) * 60.0)) * 1.1
-      + mix(silver, cyan, 0.65) * exp(-pow2((el - 0.19) * 40.0)) * 0.95
-      + silver * exp(-pow2((el - 0.34) * 30.0)) * 0.55
-      + mix(silver, violet, 0.7) * exp(-pow2((el - 0.56) * 22.0)) * 0.2;
+  vec3 bars = silver * gline(el - 0.085, 60.0, b) * 1.1
+      + mix(silver, cyan, 0.65) * gline(el - 0.19, 40.0, b) * 0.95
+      + silver * gline(el - 0.34, 30.0, b) * 0.55
+      + mix(silver, violet, 0.7) * gline(el - 0.56, 22.0, b) * 0.2;
   c += bars * exp(-ad * ad * 1.5) * (0.85 + 0.3 * lift);
-  // Strip lights standing round the pool.
+  // Strip lights standing round the pool (blur in azimuth grows near the pole).
   float vert = smoothstep(-0.1, 0.06, el) * (1.0 - smoothstep(0.4, 0.7, el));
-  float s1 = az - 0.95;
-  float s2 = az + 0.9;
-  float s3 = az - 2.0;
-  float s4 = az + 2.05;
-  float s5 = abs(az) - 3.14159;
-  vec3 strips = violet * exp(-s1 * s1 * 60.0) * 2.2
-      + cyan * exp(-s2 * s2 * 60.0) * 2.2
-      + cyan * exp(-s3 * s3 * 18.0) * 2.4
-      + violet * exp(-s4 * s4 * 18.0) * 2.4
-      + silver * exp(-s5 * s5 * 7.0) * 2.2;
+  float ba = b * inversesqrt(max(1.0 - el * el, 0.1));
+  vec3 strips = violet * gline(az - 0.95, 7.746, ba) * 2.2
+      + cyan * gline(az + 0.9, 7.746, ba) * 2.2
+      + cyan * gline(az - 2.0, 4.243, ba) * 2.4
+      + violet * gline(az + 2.05, 4.243, ba) * 2.4
+      + silver * gline(abs(az) - 3.14159, 2.646, ba) * 2.2;
   c += strips * vert;
+  // A thin ring light high overhead: crisp rims on the domes and spike
+  // shoulders, a faint wandering line in the near pool.
+  c += mix(silver, cyan, 0.25) * gline(el - 0.8, 26.0, b) * 0.4;
   // Overhead softbox.
   if (el > 0.4) {
     vec2 cp = r.xz / el;
     vec2 d = abs(cp - vec2(0.0, -0.45)) - vec2(0.8, 0.28);
-    float box = 1.0 - smoothstep(-0.15, 0.15, max(d.x, d.y));
+    float w = 0.15 + 2.0 * b / el;
+    float box = 1.0 - smoothstep(-w, w, max(d.x, d.y));
     c += silver * box * 1.7;
   }
   return c;
+}
+
+// The colour of the chrome at pos (normal n, seen along rd from t away,
+// its reflection blurred by blur).
+vec3 shade(vec3 pos, vec3 n, vec3 rd, float t, float blur, float fw) {
+  float spike = uFx.x;
+  float R = crownRadius();
+  vec3 v = -rd;
+  vec3 r = reflect(rd, n);
+  // Reflections from just under the horizon would look into the pool
+  // itself: keep them on the horizon line.
+  r.y = max(r.y, -0.02);
+  float ndv = clamp(dot(n, v), 0.0, 1.0);
+  vec3 env = studio(r, blur);
+  // Polished chrome: bright everywhere, a touch brighter at grazing angles.
+  float fres = 0.62 + 0.38 * pow(1.0 - ndv, 4.0);
+  vec3 col = env * vec3(0.86, 0.9, 0.98) * fres;
+  // Valleys between spikes catch less of the studio.
+  float r2 = dot(pos.xz, pos.xz);
+  float mound = (0.05 + 0.3 * spike) * exp(-r2 / (R * R));
+  float rise = clamp((pos.y - mound) / max(0.05, 0.6 * spike), 0.0, 1.0);
+  float inCrown = exp(-r2 / pow2(R * 1.4)) * smoothstep(0.02, 0.2, spike);
+  // (Low round domes stay bright: only a tall crown shades its valleys.)
+  float valley = inCrown * smoothstep(0.15, 0.5, spike);
+  col *= mix(1.0, 0.45 + 0.75 * rise, valley);
+  // Thin-film iridescence in the highlights.
+  float lum = dot(env, vec3(0.3, 0.5, 0.2));
+  vec3 film = hue(ndv * 1.3 + 0.25 * pos.y + uFx2.x);
+  col += film * smoothstep(0.1, 1.2, lum) * (0.3 + 0.3 * uFx.y) * (0.5 + 0.7 * inCrown);
+  col = mix(col, col * film * 1.7, (0.12 + 0.2 * inCrown) * (1.0 - ndv));
+  // Snare: a sheen of light racing across the surface.
+  if (uFx.z < 1.2) {
+    float sx = dot(pos.xz, vec2(0.8, 0.6)) - (-4.0 + uFx.z * 11.0);
+    float sheen = uFx2.z * exp(-uFx.z * 3.5) * exp(-sx * sx * 0.9);
+    col += (col * 1.4 + film * 0.12) * sheen;
+  }
+  // Hat glints sprinkled on the bright parts of the surface (gone where
+  // they would be smaller than a few pixels, so they never fizz).
+  float gVis = uFx.w * (1.0 - smoothstep(0.004, 0.011, fw));
+  if (gVis > 0.002) {
+    vec2 gp = pos.xz * 16.0;
+    vec2 gi = floor(gp);
+    float g = hash21(gi + floor(uTime * 9.0) * 0.37);
+    vec2 gf = fract(gp) - 0.5;
+    float star = max(0.0, 1.0 - length(gf) * 3.0);
+    star = star * star + 0.5 * max(0.0, 1.0 - abs(gf.x) * 14.0) * max(0.0, 1.0 - abs(gf.y) * 2.2) + 0.5 * max(0.0, 1.0 - abs(gf.y) * 14.0) * max(0.0, 1.0 - abs(gf.x) * 2.2);
+    col += vec3(0.9, 0.97, 1.0) * star * step(0.93, g) * gVis * smoothstep(0.25, 1.0, lum) * 1.6;
+  }
+  // Distance haze into the horizon.
+  float fog = 1.0 - exp(-max(0.0, t - 6.0) * 0.045);
+  if (fog > 0.001) {
+    col = mix(col, studio(normalize(vec3(rd.x, 0.02, rd.z)), blur) * 0.7, fog);
+  }
+  return col;
 }
 
 void main() {
@@ -198,122 +324,230 @@ void main() {
   vec3 up = cross(fw, rt);
   float focal = mix(1.75, 2.15, portrait);
   vec3 rd = normalize(uv.x * rt + uv.y * up + focal * fw);
+  // One pixel's angle.
+  float pa = 1.0 / max(scale * focal, 1.0);
 
   float spike = uFx.x;
-  float top = 0.25 + 1.55 * spike + 0.05 * uFx.y;
-  float bottom = -0.2;
+  float wild = uFx.y;
+  float R = crownRadius();
+  float moundA = 0.05 + 0.3 * spike;
+  // Low fields raise soft round domes, strong ones needles.
+  float sharp = mix(1.15, 2.6, clamp(spike + 0.3 * wild, 0.0, 1.0));
+  float tipr = mix(0.03, 0.0012, smoothstep(0.1, 0.55, spike));
+  // Scale so every tip still reaches its full height, round or sharp.
+  float tipN = 1.0 / max(pow(1.0 - sqrt(tipr) / FOOT, sharp), 0.1);
+  float fr = 7.0 + 4.0 * uBandsLo.y;
   vec3 col;
-  float hitT = -1.0;
-  vec3 pos = vec3(0.0);
+
   if (rd.y < -0.0005) {
-    float t0 = max(0.0, (ro.y - top) / -rd.y);
-    float t1 = (ro.y - bottom) / -rd.y;
-    // Outside a cylinder round the crown the pool stays below slabTop,
-    // so the march jumps straight down to it there.
-    const float slabTop = 0.18;
-    float tSlab = (ro.y - slabTop) / -rd.y;
-    float Rb = crownRadius() * 2.2;
-    float ca = dot(rd.xz, rd.xz);
-    float cb = dot(ro.xz, rd.xz);
-    float cc = dot(ro.xz, ro.xz) - Rb * Rb;
-    float disc = cb * cb - ca * cc;
-    float tc0 = 1e9, tc1 = -1.0;
-    if (disc > 0.0 && ca > 1e-6) {
-      float sq = sqrt(disc);
-      tc0 = (-cb - sq) / ca;
-      tc1 = (-cb + sq) / ca;
-    }
-    float t = t0;
-    float lastT = t0;
-    float lastD = 1.0;
-    bool hit = false;
-    for (int i = 0; i < 60; i++) {
-      bool inC = t >= tc0 && t < tc1;
-      if (!inC && t < tSlab) {
-        // Nothing to hit up here: drop to the slab (or the crown).
-        float tj = t < tc0 ? min(tSlab, tc0) : tSlab;
-        t = max(t, tj) + 1e-4;
-        lastT = t;
-      } else {
-        vec3 p = ro + rd * t;
-        float far = 1.0 / (1.0 + 0.04 * t * t);
-        float slope;
-        float d = p.y - heightS(p.xz, far, slope);
-        if (d < 0.0) {
-          // Refine between the last two samples.
-          float a = lastT, b = t;
-          for (int j = 0; j < 5; j++) {
-            float m = 0.5 * (a + b);
-            vec3 pm = ro + rd * m;
-            if (pm.y - height(pm.xz, far) < 0.0) { b = m; } else { a = m; }
-          }
-          t = 0.5 * (a + b);
-          hit = true;
-          break;
-        }
-        lastT = t;
-        lastD = d;
-        // Needle-sharp spikes need small steps; the open pool doesn't.
-        float k = inC ? 0.7 / (1.0 + 3.2 * slope) : 0.7;
-        t += max(0.006 + 0.0015 * t, d * k);
-      }
-      if (t > t1) {
-        t = t1;
-        hit = true;
+    float down = -rd.y;
+    vec2 o = ro.xz;
+    vec2 dxz = rd.xz;
+    float dd = max(dot(dxz, dxz), 1e-6);
+    // How far the pool can reach above / below 0 along this ray.
+    float snareA = uFx.z < 1.2 ? 0.007 * uFx2.z * exp(-uFx.z * 3.0) : 0.0;
+    float wmax = 0.06 * uFx2.w + 0.012 * (uFx2.w + wild) + 0.01 * wild + dot(uRingAmp, vec4(1.0)) + snareA;
+    vec2 cl = o + dxz * max(0.0, -dot(o, dxz) / dd);
+    float hiB = wmax + moundA * exp(-dot(cl, cl) / (R * R));
+    float tLo = min((ro.y + wmax) / down, 90.0);
+    float tHi = min((ro.y - hiB) / down, tLo);
+
+    // Waves finer than a pixel at this distance fade out (the pixel's
+    // footprint on the pool stretches as the view grazes it).
+    float stretch = inversesqrt(max(down, 0.03));
+    float fwB = 0.5 * (tHi + tLo) * pa * stretch;
+    vec4 k1 = vec4(1.3, 1.9, 2.9, 3.7);
+    vec4 k2 = vec4(6.1, fr, 13.6, 1.0);
+    vec4 lo = exp(-0.5 * pow2(fwB) * k1 * k1);
+    vec4 hi = exp(-0.5 * pow2(fwB) * k2 * k2);
+
+    // ---- the pool: bracket between the planes, then secant steps -----
+    vec2 g;
+    float ta0 = tHi;
+    float ga = ro.y + rd.y * ta0 - poolH(o + dxz * ta0, 1.0 / (1.0 + 0.04 * ta0 * ta0), lo, hi);
+    float tb0 = tLo;
+    float gb = -1.0;
+    for (int i = 1; i <= 6; i++) {
+      float tt = mix(tHi, tLo, float(i) / 6.0);
+      float gg = ro.y + rd.y * tt - poolH(o + dxz * tt, 1.0 / (1.0 + 0.04 * tt * tt), lo, hi);
+      if (gg < 0.0) {
+        tb0 = tt;
+        gb = gg;
         break;
       }
+      ta0 = tt;
+      ga = gg;
     }
-    if (!hit) t = min(t, t1);
-    hitT = t + 1e-6 * lastD;
-    pos = ro + rd * t;
-  }
+    for (int j = 0; j < 3; j++) {
+      float tm = ta0 + (tb0 - ta0) * clamp(ga / max(ga - gb, 1e-6), 0.02, 0.98);
+      float gm = ro.y + rd.y * tm - poolH(o + dxz * tm, 1.0 / (1.0 + 0.04 * tm * tm), lo, hi);
+      if (gm < 0.0) { tb0 = tm; gb = gm; } else { ta0 = tm; ga = gm; }
+    }
+    float tBase = ta0 + (tb0 - ta0) * clamp(ga / max(ga - gb, 1e-6), 0.0, 1.0);
+    float tHit = tBase;
 
-  if (hitT > 0.0) {
-    float t = hitT;
-    float far = 1.0 / (1.0 + 0.04 * t * t);
-    float e = 0.0025 + 0.0012 * t;
-    float h0 = height(pos.xz, far);
-    float hx = height(pos.xz + vec2(e, 0.0), far);
-    float hz = height(pos.xz + vec2(0.0, e), far);
-    vec3 n = normalize(vec3(h0 - hx, e, h0 - hz));
-    vec3 v = -rd;
-    vec3 r = reflect(rd, n);
-    float ndv = clamp(dot(n, v), 0.0, 1.0);
-    vec3 env = studio(r);
-    // Polished chrome: bright everywhere, a touch brighter at grazing angles.
-    float fres = 0.62 + 0.38 * pow(1.0 - ndv, 4.0);
-    vec3 tint = vec3(0.86, 0.9, 0.98);
-    col = env * tint * fres;
-    // Valleys between spikes catch less of the studio.
-    float mound = (0.05 + 0.3 * spike) * exp(-dot(pos.xz, pos.xz) / pow(crownRadius(), 2.0));
-    float rise = clamp((pos.y - mound) / max(0.05, 0.6 * spike), 0.0, 1.0);
-    float inCrown = exp(-dot(pos.xz, pos.xz) / pow(crownRadius() * 1.4, 2.0)) * smoothstep(0.02, 0.2, spike);
-    col *= mix(1.0, 0.45 + 0.75 * rise, inCrown);
-    // Thin-film iridescence in the highlights.
-    float lum = dot(env, vec3(0.3, 0.5, 0.2));
-    vec3 film = hue(ndv * 1.3 + 0.25 * pos.y + uFx2.x);
-    col += film * smoothstep(0.1, 1.2, lum) * (0.3 + 0.3 * uFx.y) * (0.5 + 0.7 * inCrown);
-    col = mix(col, col * film * 1.7, (0.12 + 0.2 * inCrown) * (1.0 - ndv));
-    // Snare: a sheen of light racing across the surface.
-    if (uFx.z < 1.2) {
-      float sx = dot(pos.xz, vec2(0.8, 0.6)) - (-4.0 + uFx.z * 11.0);
-      float sheen = uFx2.z * exp(-uFx.z * 3.5) * exp(-sx * sx * 0.9);
-      col += (col * 1.4 + film * 0.12) * sheen;
+    // ---- the crown: walk the hex cells the ray crosses -------------------
+    bool onSpike = false;
+    vec2 hitC = vec2(0.0);   // the hit spike's centre (world xz)
+    vec4 hitP = vec4(0.0);   // its plane (height, slope x, slope z) and height
+    float edgeCov = 0.0;     // closest near miss: coverage, t, spike
+    float edgeT = 0.0;
+    vec2 edgeC = vec2(0.0);
+    vec4 edgeP = vec4(0.0);
+    float hitD = 0.0, edgeD = 0.0;
+    // The liquid's curvature bound, all but the kick rings (per cell).
+    float kapS = 0.31 * uFx2.w + 0.164 * (uFx2.w + wild) + 0.372 * wild + 185.0 * snareA + 2.0 * moundA / (R * R);
+    float Rc = 1.8 * R + 0.6 * CELL;
+    float cb = dot(o, dxz);
+    float disc = cb * cb - dd * (dot(o, o) - Rc * Rc);
+    if (spike > 0.004 && disc > 0.0) {
+      float sq = sqrt(disc);
+      float topC = moundA + 1.2 * spike * tipN + wmax + 0.02;
+      float t = max(max((-cb - sq) / dd, (ro.y - topC) / down), 0.0);
+      float tEnd = min((-cb + sq) / dd, tBase);
+      float ca = cos(uFx2.y), sa = sin(uFx2.y);
+      // Ray in (rotated) cell units.
+      vec2 qo = vec2(ca * o.x + sa * o.y, -sa * o.x + ca * o.y) / CELL;
+      vec2 qd = vec2(ca * dxz.x + sa * dxz.y, -sa * dxz.x + ca * dxz.y) / CELL;
+      vec3 vn = vec3(qd.x, 0.5 * qd.x + 0.8660254 * qd.y, -0.5 * qd.x + 0.8660254 * qd.y);
+      vec3 vinv = 1.0 / max(abs(vn), vec3(1e-5));
+      vec3 vsg = sign(vn) + vec3(1e-6);
+      for (int i = 0; i < 26; i++) {
+        if (t >= tEnd) break;
+        float tq = t + 1e-4;
+        vec2 q = qo + qd * tq;
+        vec3 hc = hexCell(q);
+        vec2 dq = q - hc.xy;
+        // Where the ray leaves this hexagon (three pairs of sides).
+        vec3 u = vec3(dq.x, 0.5 * dq.x + 0.8660254 * dq.y, -0.5 * dq.x + 0.8660254 * dq.y);
+        vec3 te = (0.5 - u * vsg) * vinv;
+        float tOut = min(tq + min(te.x, min(te.y, te.z)), tEnd);
+        // This cell's spike.
+        vec2 cq = hc.xy * CELL;
+        float rc = length(cq);
+        float envc = exp(-rc * rc / (0.62 * R * R)) * smoothstep(1.8 * R, 0.8 * R, rc);
+        float yOut = ro.y + rd.y * tOut;
+        float floorC = moundA * exp(-rc * rc / (R * R)) + wmax + 0.02;
+        float A = 0.0;
+        // Skip the cell at once when the ray stays above the tallest spike
+        // it could hold.
+        if (yOut < floorC + 1.2 * spike * envc * tipN) {
+          A = 0.8 * spike * envc * (0.5 + 0.75 * bandAt(clamp(rc / R * 3.2, 0.0, 7.0))) * (0.8 + 0.4 * hash21(hc.xy + 7.0));
+          // Tiny spikes would only be specks breaking the mirror: let them
+          // sink right in.
+          A *= smoothstep(0.012, 0.05, A) * tipN;
+        }
+        if (A > 0.002 && yOut < floorC + A) {
+          vec2 cw = vec2(ca * cq.x - sa * cq.y, sa * cq.x + ca * cq.y);
+          vec2 gc;
+          float tc = clamp(dot(cw - o, dxz) / dd, t, tOut);
+          float b0 = pool(cw, 1.0 / (1.0 + 0.04 * tc * tc), lo, hi, gc) - SINK;
+          vec4 P = vec4(b0, gc, A);
+          // How sharply the liquid can curve across this cell.
+          vec4 rr = abs(rc - uRingFront);
+          float kap = kapS + fr * fr * 1.3 * dot(uRingAmp, exp(-6.0 * pow2v(max(rr - 0.2, 0.0)))) / (1.0 + 0.35 * rc);
+          float D = 0.5 * kap * pow2(FOOT * CELL) + 0.004;
+          // Gap between the ray and the spike at a few points: closest
+          // approach first, then on towards the cell's far side.
+          float sl;
+          vec2 dv = o + dxz * tc - cw;
+          float gS = ro.y + rd.y * tc - (b0 + dot(gc, dv) + spikeRel(dv, A, D, sharp, tipr, sl));
+          float ta = t, tb = tc;
+          bool hit = gS < 0.0;
+          if (!hit) {
+            // A near miss: how much of this pixel the silhouette covers.
+            float slope = sl + length(gc);
+            float dist = gS * inversesqrt(1.0 + slope * slope);
+            float cov = 0.5 * clamp(1.0 - dist / (tc * pa), 0.0, 1.0);
+            if (cov > edgeCov) {
+              edgeCov = cov;
+              edgeT = tc;
+              edgeC = cw;
+              edgeP = P;
+              edgeD = D;
+            }
+            ta = tc;
+            for (int k = 1; k <= 3; k++) {
+              float tt = mix(tc, tOut, float(k) / 3.0);
+              dv = o + dxz * tt - cw;
+              float gg = ro.y + rd.y * tt - (b0 + dot(gc, dv) + spikeRel(dv, A, D, sharp, tipr, sl));
+              if (gg < 0.0) {
+                tb = tt;
+                hit = true;
+                break;
+              }
+              ta = tt;
+            }
+          }
+          if (hit) {
+            for (int k = 0; k < 7; k++) {
+              float tm = 0.5 * (ta + tb);
+              dv = o + dxz * tm - cw;
+              float gm = ro.y + rd.y * tm - (b0 + dot(gc, dv) + spikeRel(dv, A, D, sharp, tipr, sl));
+              if (gm < 0.0) { tb = tm; } else { ta = tm; }
+            }
+            tHit = 0.5 * (ta + tb);
+            onSpike = true;
+            hitC = cw;
+            hitP = P;
+            hitD = D;
+            break;
+          }
+        }
+        t = tOut + 1e-4;
+      }
     }
-    // Hat glints sprinkled on the bright parts of the surface.
-    vec2 gp = pos.xz * 16.0;
-    vec2 gi = floor(gp);
-    float g = hash21(gi + floor(uTime * 9.0) * 0.37);
-    vec2 gf = fract(gp) - 0.5;
-    float star = max(0.0, 1.0 - length(gf) * 3.0);
-    star = star * star + 0.5 * max(0.0, 1.0 - abs(gf.x) * 14.0) * max(0.0, 1.0 - abs(gf.y) * 2.2) + 0.5 * max(0.0, 1.0 - abs(gf.y) * 14.0) * max(0.0, 1.0 - abs(gf.x) * 2.2);
-    col += vec3(0.9, 0.97, 1.0) * star * step(0.93, g) * uFx.w * smoothstep(0.25, 1.0, lum) * 1.6 * far;
-    // Distance haze into the horizon.
-    float fog = 1.0 - exp(-max(0.0, t - 6.0) * 0.045);
-    col = mix(col, studio(normalize(vec3(rd.x, 0.02, rd.z))) * 0.7, fog);
+
+    // ---- shading -------------------------------------------------------
+    vec3 pos = ro + rd * tHit;
+    float far = 1.0 / (1.0 + 0.04 * tHit * tHit);
+    float fwP = tHit * pa * stretch;
+    vec3 n;
+    float blur;
+    if (onSpike) {
+      vec2 dv = pos.xz - hitC;
+      float rr2 = dot(dv, dv) / (CELL * CELL);
+      float sl;
+      spikeRel(dv, hitP.w, hitD, sharp, tipr, sl);
+      vec2 grad = hitP.yz - sl * dv / max(length(dv), 1e-5);
+      n = normalize(vec3(-grad.x, 1.0, -grad.y));
+      // Curvature round the spike: normals turn fast near thin tips.
+      float tilt = length(grad) * inversesqrt(1.0 + dot(grad, grad));
+      blur = min(0.6, 2.0 * tHit * pa * tilt / max(sqrt(rr2 + tipr) * CELL, 1e-3)) + 0.5 * pa;
+    } else {
+      // Exact normals at the hit, with the filter for this distance.
+      lo = exp(-0.5 * pow2(fwP) * k1 * k1);
+      hi = exp(-0.5 * pow2(fwP) * k2 * k2);
+      pool(pos.xz, far, lo, hi, g);
+      n = normalize(vec3(-g.x, 1.0, -g.y));
+      // The ripples that faded out still roughen the reflection.
+      float calm = uFx2.w;
+      float fade = 0.3 + 0.7 * far;
+      vec4 s1 = vec4(0.039 * fade, 0.038 * fade, 0.029 * fade, 0.0444 * (1.0 + wild) * far) * calm;
+      float rp = length(pos.xz);
+      vec4 rr = rp - uRingFront;
+      float ringA = dot(uRingAmp, exp(-rr * rr * 6.0)) / (1.0 + 0.35 * rp);
+      vec4 s2 = vec4(0.061 * wild * far, ringA * fr, snareA * 13.6 * far, 0.0);
+      float lost = sqrt(max(0.0, dot(s1 * s1, max(vec4(0.0), 1.0 - lo * lo)) + dot(s2 * s2, max(vec4(0.0), 1.0 - hi * hi))));
+      float curv = fwP * (dot(s1 * k1, lo) + dot(s2 * k2, hi));
+      blur = 2.0 * (lost + curv) + 0.5 * pa;
+    }
+    col = shade(pos, n, rd, tHit, blur, fwP);
+
+    // Antialias the nearest spike silhouette this ray just missed.
+    if (edgeCov > 0.0 && edgeT < tHit) {
+      vec3 ep = ro + rd * edgeT;
+      vec2 dv = ep.xz - edgeC;
+      float sl;
+      ep.y = edgeP.x + dot(edgeP.yz, dv) + spikeRel(dv, edgeP.w, edgeD, sharp, tipr, sl);
+      vec2 grad = edgeP.yz - sl * dv / max(length(dv), 1e-5);
+      vec3 en = normalize(vec3(-grad.x, 1.0, -grad.y));
+      vec3 ec = shade(ep, en, rd, edgeT, 0.5 * pa + 0.05, edgeT * pa);
+      col = mix(col, ec, edgeCov);
+    }
   } else {
-    // Above the horizon: the dark studio itself, softened.
-    col = studio(rd);
+    // Above the horizon: the dark studio itself.
+    col = studio(rd, 0.5 * pa);
   }
 
   // The kick lifts the whole room only a little.
@@ -323,10 +557,11 @@ void main() {
   col = pow(max(col, vec3(0.0)), vec3(0.95));
   vec2 vq = frag / uSize - 0.5;
   col *= 1.0 - 0.55 * dot(vq, vq);
-  col += (hash21(frag + fract(uTime) * 17.0) - 0.5) / 255.0;
+  float tnoise = hash21(frag + fract(uTime) * 17.0) + hash21(frag.yx + 3.7 + fract(uTime * 1.3) * 11.0) - 1.0;
+  col += tnoise / 255.0;
 
   // Keep every standard uniform live (unused ones must not be dropped).
-  col += 1e-6 * (uHits.z + uHits.w + uLevels.y + uLevels.z + uLevels.w
+  col += 1e-6 * (uHits.z + uHits.w + uLevels.x + uLevels.y + uLevels.z + uLevels.w
       + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.z + uMisc.w + aspect);
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

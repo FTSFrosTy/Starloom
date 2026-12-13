@@ -22,8 +22,11 @@ class ChromeScene extends Scene {
   @override
   String get id => 'chrome';
 
+  /// The shader is cheap enough (analytic pool, cell-by-cell crown) to
+  /// render at the full window size on a 1440p PC or an iPhone, so the
+  /// chrome stays razor sharp; only beyond that (4K) is it upscaled.
   @override
-  int get maxPixels => 820;
+  int get maxPixels => 2560;
 
   // Darker at the bottom, where most of the list rows sit.
   @override
@@ -34,6 +37,7 @@ class ChromeScene extends Scene {
   int _lastKicks = 0, _lastSnares = 0;
   final List<double> _ringAge = [99, 99, 99, 99];
   final List<double> _ringAmp = [0, 0, 0, 0];
+  final List<double> _ringFront = [0, 0, 0, 0];
   int _nextRing = 0;
   double _spike = 0, _wild = 0, _snareAge = 99, _snareAmp = 0, _sparkle = 0;
   double _drift = 0, _turn = 0;
@@ -92,13 +96,17 @@ class ChromeScene extends Scene {
       _wild = _ease(_wild, wildT, 1.2, 0.6, dt);
       _sparkle = _ease(_sparkle, f.hat * play, 30, 7, dt);
     }
+    // Ring fronts run out faster when the bass drives harder (moved
+    // here, so a change of drive never makes a ring jump).
     for (var i = 0; i < 4; i++) {
       _ringAge[i] += dt;
+      _ringFront[i] += dt * (2.4 + 0.8 * f.drive);
     }
     _snareAge += dt;
     if (f.kicks != _lastKicks) {
       if (f.kicks > _lastKicks) {
         _ringAge[_nextRing] = 0;
+        _ringFront[_nextRing] = 0.35;
         _ringAmp[_nextRing] = (0.55 + 0.45 * math.max(f.kick, f.drive)) * play;
         _nextRing = (_nextRing + 1) % 4;
         _stripRipple = 1;
@@ -142,14 +150,18 @@ class ChromeScene extends Scene {
 
   final List<double> _u = List<double>.filled(16, 0);
 
-  /// The extra uniforms (after the standard ones): ring ages, ring
-  /// strengths, then uFx and uFx2 (see shaders/chrome.frag).
+  /// The extra uniforms (after the standard ones): ring front radii,
+  /// ring heights now, then uFx and uFx2 (see shaders/chrome.frag).
   List<double> uniformValues(SceneFrame f) {
     // A still with no kick seen yet (Settings card): fake the last one.
     final none = _ringAge.every((a) => a > 50);
     for (var r = 0; r < 4; r++) {
-      _u[r] = none && r == 0 ? 0.25 + (1 - f.kick) * 0.4 : _ringAge[r];
-      _u[4 + r] = none && r == 0 ? f.kick * f.play : _ringAmp[r];
+      final fake = none && r == 0;
+      final age = fake ? 0.25 + (1 - f.kick) * 0.4 : _ringAge[r];
+      final hit = fake ? f.kick * f.play : _ringAmp[r];
+      _u[r] = fake ? 0.35 + age * (2.4 + 0.8 * f.drive) : _ringFront[r];
+      // Fades in over 80 ms (no pop), then dies away.
+      _u[4 + r] = age > 12 ? 0 : hit * math.exp(-age * 1.25) * (0.07 + 0.03 * _wild) * _smooth(0, 0.08, age);
     }
     _u[8] = _spike;
     _u[9] = _wild;
@@ -201,9 +213,10 @@ class ChromeScene extends Scene {
     final b = _bandAt(_bands, (rc / r * 3.2).clamp(0.0, 7.0));
     final rnd = _hash(qx + 7, qy + 7);
     final tall = _spike * envc * (0.5 + 0.75 * b) * (0.8 + 0.4 * rnd);
-    final sharp = 1.5 + 1.1 * (_spike + 0.3 * _wild).clamp(0.0, 1.0);
-    final cone = 1 - math.sqrt(0.0012) / 0.56;
-    return mound + 0.8 * tall * math.pow(cone, sharp);
+    // The shader scales each spike so its (rounded) tip reaches 0.8 * tall,
+    // standing on the liquid's level a touch under the mound.
+    final a = 0.8 * tall;
+    return mound - 0.015 + a * _smooth(0.012, 0.05, a);
   }
 
   /// World position of a cell's tip.
