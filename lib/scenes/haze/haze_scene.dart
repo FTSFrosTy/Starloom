@@ -1,21 +1,462 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/painting.dart';
 
 import '../../theme/palette.dart';
 import '../scene.dart';
+import 'haze_bowl.dart';
+import 'haze_strip.dart';
 
-/// Velvet Smoke. (Placeholder: to be built.)
+/// Velvet Smoke: a dark room full of slow, thick violet smoke, lit from
+/// low down by a hand-made clay ember bowl.
+///
+/// * kick: the embers flare and a soft wave rolls out through the smoke;
+///   a few sparks jump from the bowl.
+/// * 808 (sub): the smoke swells, billows bigger and thickens.
+/// * snare / clap: heat lightning flickers inside a cloud (local).
+/// * hi-hats: dust motes sparkle in the light.
+/// * lift (drops, hooks): light shafts open up and the light warms.
+/// * phase: the smoke breathes in time between kicks.
+/// * silence: the smoke keeps drifting, slow and calm.
 class HazeScene extends Scene {
   @override
   String get id => 'haze';
 
+  // Soft subject: a lower render size looks the same and costs far less.
+  @override
+  int get maxPixels => 600;
+
+  @override
+  List<double> get scrim => const [0.22, 0.42, 0.52];
+
+  // ---- smoothed music state ---------------------------------------------
+  double _flare = 0, _swell = 0, _warm = 0, _rays = 0.1, _breath = 0, _sway = 0;
+  double _clock = 0;
+  double _lastTime = -1;
+  int _kicks = -1, _snares = -1, _hats = -1;
+
+  // Two kick waves, newest first: age (s), strength.
+  double _w1Age = 9, _w1Str = 0, _w2Age = 9, _w2Str = 0;
+
+  // The latest heat-lightning flash.
+  double _fx = 0, _fy = 0.7, _fAge = 9, _fStr = 0, _fR = 0.2;
+
+  final math.Random _rng = math.Random(99);
+
+  // Light / floor in shader units (x from centre, y up, both / height).
+  double _lx = 0, _ly = 0.2, _floorY = 0.12;
+  Size _size = const Size(390, 844);
+  double _aspect = 390 / 844;
+
+  // ---- dust motes (shader units) ----------------------------------------
+  static const int _nMotes = 110;
+  final Float64List _mx = Float64List(_nMotes), _my = Float64List(_nMotes);
+  final Float64List _ms = Float64List(_nMotes), _mSeed = Float64List(_nMotes), _mSpark = Float64List(_nMotes);
+  bool _motesReady = false;
+
+  // ---- sparks from the bowl ---------------------------------------------
+  static const int _nSparks = 28;
+  final Float64List _sx = Float64List(_nSparks), _sy = Float64List(_nSparks);
+  final Float64List _svx = Float64List(_nSparks), _svy = Float64List(_nSparks), _sLife = Float64List(_nSparks);
+  int _nextSpark = 0;
+
+  final HazeStrip _strip = HazeStrip();
+  final Paint _p = Paint();
+  final Paint _glint = Paint()
+    ..strokeCap = StrokeCap.round
+    ..blendMode = BlendMode.plus;
+
+  // Incense ribbons, drawn crisp at full resolution.
+  final List<Path> _ribbonPaths = [Path(), Path(), Path()];
+  final Paint _ribbonPaint = Paint();
+  final Paint _ribbonCore = Paint();
+  Size _ribbonSize = Size.zero;
+
+  // Read-outs for tests.
+  @visibleForTesting
+  double get flare => _flare;
+  @visibleForTesting
+  double get swell => _swell;
+  @visibleForTesting
+  double get warmth => _warm;
+  @visibleForTesting
+  double get flash => _flashLevel();
+  @visibleForTesting
+  double get waveAge => _w1Age;
+  @visibleForTesting
+  double get sparkle => _mSpark.fold(0.0, math.max);
+  @visibleForTesting
+  int get sparksAlive => _sLife.where((l) => l > 0).length;
+
+  /// Where the bowl stands for a scene of [size]: rim centre and width.
+  static (Offset rim, double width) bowlFor(Size size) {
+    final w = size.width, h = size.height;
+    final bw = (math.min(w, h) * 0.30).clamp(20.0, 190.0);
+    final base = h * (h > w * 1.2 ? 0.865 : 0.9);
+    final rimY = base - bw * (HazeBowl.bottom + 0.05);
+    return (Offset(w / 2, rimY), bw);
+  }
+
+  void _layout(Size size) {
+    if (size.isEmpty || size == _size && _motesReady) return;
+    final aspect = size.width / size.height;
+    if (_motesReady && (aspect - _aspect).abs() > 0.01) {
+      // Spread the dust over the new width.
+      final k = aspect / _aspect;
+      for (var i = 0; i < _nMotes; i++) {
+        _mx[i] *= k;
+      }
+    }
+    _size = size;
+    _aspect = aspect;
+    final (rim, bw) = bowlFor(size);
+    final lightY = rim.dy - bw * 0.03;
+    _lx = (rim.dx - size.width / 2) / size.height;
+    _ly = (size.height - lightY) / size.height;
+    _floorY = (size.height - (rim.dy + bw * (HazeBowl.bottom + 0.05))) / size.height;
+    if (!_motesReady) {
+      _motesReady = true;
+      final r = math.Random(3);
+      for (var i = 0; i < _nMotes; i++) {
+        _mx[i] = (r.nextDouble() - 0.5) * _aspect * (i.isEven ? 0.45 : 1);
+        _my[i] = r.nextDouble();
+        _ms[i] = 0.4 + r.nextDouble() * r.nextDouble() * 1.6;
+        _mSeed[i] = r.nextDouble() * 100;
+      }
+    }
+  }
+
+  @override
+  void step(SceneFrame f, Size size) {
+    _layout(size);
+    // A frame that jumps (a preview, a test) is treated as one 60th.
+    var dt = f.dt;
+    if (_lastTime < 0 || dt <= 0) dt = 1 / 60;
+    final first = _lastTime < 0;
+    _lastTime = f.time;
+    final play = f.play.clamp(0.0, 1.0);
+    if (first) {
+      // The first frame (a theme card's still) starts settled, not easing
+      // up from nothing.
+      _clock = f.time;
+      _swell = (f.sub * play).clamp(0.0, 1.0);
+      _warm = (f.lift * play).clamp(0.0, 1.0);
+      _rays = 0.1 + 0.9 * math.pow(_warm, 1.4);
+      _flare = (f.kick * play).clamp(0.0, 1.0);
+    }
+
+    // Clock for the smoke: calm drift, a little quicker when the music drives.
+    _clock += dt * (0.45 + 0.55 * play) * (1 + 0.55 * f.drive * play + 0.25 * _swell);
+
+    double ease(double v, double to, double up, double down) {
+      final r = to > v ? up : down;
+      return v + (to - v) * math.min(1.0, r * dt);
+    }
+
+    // Kick: instant flare that sinks slowly.
+    final k = f.kick * play;
+    _flare = k > _flare ? _flare + (k - _flare) * math.min(1.0, 30 * dt) : _flare * math.exp(-3.2 * dt);
+    _swell = ease(_swell, (f.sub * play).clamp(0.0, 1.0), 3.0, 0.9);
+    _sway = ease(_sway, (f.sub * play + 0.3 * f.drive * play).clamp(0.0, 1.0), 2.0, 0.6);
+    _warm = ease(_warm, (f.lift * play).clamp(0.0, 1.0), 1.2, 0.5);
+    _rays = ease(_rays, 0.1 + 0.9 * math.pow((f.lift * play).clamp(0.0, 1.0), 1.4), 1.0, 0.45);
+    final br = 0.5 - 0.5 * math.cos(f.phase * math.pi * 2);
+    _breath = ease(_breath, br * play, 12, 12);
+
+    // New hits.
+    if (_kicks < 0 || f.kicks < _kicks) _kicks = f.kicks;
+    if (_snares < 0 || f.snares < _snares) _snares = f.snares;
+    if (_hats < 0 || f.hats < _hats) _hats = f.hats;
+    if (f.kicks > _kicks) {
+      _kicks = f.kicks;
+      _onKick(f.kick.clamp(0.4, 1.0) * math.max(0.3, play));
+    }
+    if (f.snares > _snares) {
+      _snares = f.snares;
+      _onSnare(f.snare.clamp(0.5, 1.0) * math.max(0.3, play));
+    }
+    if (f.hats > _hats) {
+      _hats = f.hats;
+      _onHat(f.hat.clamp(0.4, 1.0));
+    }
+
+    _w1Age += dt;
+    _w2Age += dt;
+    _fAge += dt;
+
+    _stepMotes(dt, play);
+    _stepSparks(dt);
+    _strip.step(f, dt, _flare);
+  }
+
+  void _onKick(double s) {
+    _w2Age = _w1Age;
+    _w2Str = _w1Str;
+    _w1Age = 0;
+    _w1Str = s;
+    final n = 2 + (s * 3).round();
+    for (var i = 0; i < n; i++) {
+      final j = _nextSpark;
+      _nextSpark = (_nextSpark + 1) % _nSparks;
+      final (_, bw) = bowlFor(_size);
+      final spread = bw / _size.height * 0.32;
+      _sx[j] = _lx + (_rng.nextDouble() - 0.5) * spread;
+      _sy[j] = _ly + 0.005;
+      _svx[j] = (_rng.nextDouble() - 0.5) * 0.10;
+      _svy[j] = 0.10 + _rng.nextDouble() * 0.22 * s;
+      _sLife[j] = 0.7 + _rng.nextDouble() * 0.6;
+    }
+  }
+
+  void _onSnare(double s) {
+    // A cloud somewhere up in the room, never twice in the same place.
+    for (var tries = 0; tries < 6; tries++) {
+      final x = (_rng.nextDouble() - 0.5) * _aspect * 0.85;
+      final y = 0.45 + _rng.nextDouble() * 0.48;
+      if ((x - _fx).abs() + (y - _fy).abs() > 0.25 || tries == 5) {
+        _fx = x;
+        _fy = y;
+        break;
+      }
+    }
+    _fAge = 0;
+    _fStr = s;
+    _fR = 0.10 + _rng.nextDouble() * 0.07;
+  }
+
+  void _onHat(double s) {
+    // Sparkle a handful of motes, mostly ones already in the light.
+    final n = 6 + (s * 8).round();
+    for (var i = 0; i < n; i++) {
+      var best = _rng.nextInt(_nMotes);
+      final other = _rng.nextInt(_nMotes);
+      if (_moteLight(other) > _moteLight(best)) best = other;
+      _mSpark[best] = math.max(_mSpark[best], 0.6 + 0.4 * s);
+    }
+  }
+
+  double _moteLight(int i) {
+    final dx = _mx[i] - _lx, dy = _my[i] - _ly;
+    return 1 / (1 + 9 * (dx * dx + dy * dy));
+  }
+
+  void _stepMotes(double dt, double play) {
+    final t = _clock;
+    final half = _aspect / 2 + 0.02;
+    final push = _w1Str * math.exp(-_w1Age * 2.5);
+    for (var i = 0; i < _nMotes; i++) {
+      final s = _mSeed[i];
+      var vx = 0.012 * math.sin(_my[i] * 5.0 + t * 0.35 + s) + 0.006 * math.sin(t * 0.21 + s * 3);
+      var vy = 0.010 + 0.006 * math.sin(t * 0.3 + s * 1.7);
+      // Warm air rises over the bowl.
+      final dx = _mx[i] - _lx;
+      final dy = _my[i] - _ly;
+      vy += 0.04 * math.exp(-dx * dx / 0.02) * (dy > 0 ? 1 : 0.3);
+      // The kick wave nudges motes outwards.
+      final d = math.sqrt(dx * dx + dy * dy);
+      if (push > 0.01 && d > 0.001) {
+        final r = 0.06 + _w1Age * 0.85;
+        final w = math.exp(-math.pow((d - r) / 0.1, 2).toDouble()) * push;
+        vx += dx / d * w * 0.25;
+        vy += dy / d * w * 0.25;
+      }
+      final speed = 0.6 + 0.4 * play;
+      _mx[i] += vx * dt * speed * _ms[i];
+      _my[i] += vy * dt * speed * (0.6 + 0.4 * _ms[i]);
+      if (_my[i] > 1.03) {
+        _my[i] -= 1.06;
+        _mx[i] = (_rng.nextDouble() - 0.5) * _aspect * (i.isEven ? 0.45 : 1);
+      }
+      if (_my[i] < -0.03) _my[i] += 1.06;
+      if (_mx[i] > half) _mx[i] -= half * 2;
+      if (_mx[i] < -half) _mx[i] += half * 2;
+      _mSpark[i] *= math.exp(-dt * 6.5);
+    }
+  }
+
+  void _stepSparks(double dt) {
+    for (var j = 0; j < _nSparks; j++) {
+      if (_sLife[j] <= 0) continue;
+      _sLife[j] -= dt * 0.9;
+      _svy[j] -= dt * 0.05;
+      _svx[j] *= math.exp(-dt * 0.8);
+      _sx[j] += _svx[j] * dt + 0.01 * math.sin(_sLife[j] * 9 + j) * dt;
+      _sy[j] += _svy[j] * dt;
+    }
+  }
+
+  @override
+  void uniforms(ui.FragmentShader shader, int i, SceneFrame f, Size size) {
+    void put(double v) => shader.setFloat(i++, v.isFinite ? v : 0);
+    // uLight
+    put(_lx);
+    put(_ly);
+    put(_flare);
+    put(_swell);
+    // uWave
+    put(math.min(_w1Age, 9));
+    put(_w1Str);
+    put(math.min(_w2Age, 9));
+    put(_w2Str);
+    // uFlash
+    put(_fx);
+    put(_fy);
+    put(_flashLevel());
+    put(_fR);
+    // uMood
+    put(_warm);
+    put(_breath);
+    put(_rays);
+    put(_floorY);
+    // uDrift
+    put(_clock);
+    put(0);
+    put(_sway);
+    put(0);
+  }
+
+  /// Heat lightning: a quick double flicker.
+  double _flashLevel() {
+    final a = _fAge;
+    if (a > 1) return 0;
+    final first = math.exp(-a * 14);
+    final second = a > 0.08 ? 0.75 * math.exp(-(a - 0.08) * 9) : 0.0;
+    return _fStr * (first + second) * 0.9;
+  }
+
+  @override
+  void paintFront(Canvas canvas, Size size, SceneFrame f, StarTheme theme) {
+    if (size.isEmpty) return;
+    final w = size.width, h = size.height;
+    Offset at(double x, double y) => Offset(w / 2 + x * h, h - y * h);
+    final glow = 1 + 0.9 * _flare + 0.1 * _breath;
+    final scale = (h / 844).clamp(0.6, 1.6);
+
+    // Dust motes drifting in the light; hats make them sparkle.
+    for (var i = 0; i < _nMotes; i++) {
+      final dx = _mx[i] - _lx, dy = _my[i] - _ly;
+      final d2 = dx * dx + dy * dy;
+      final lit = glow / (1 + 16 * d2);
+      final tw = 0.75 + 0.25 * math.sin(_clock * 1.7 + _mSeed[i] * 7);
+      final sp = _mSpark[i] * (0.12 + 0.88 * math.min(1.0, lit * 1.6));
+      final a = ((lit * 0.6 * tw + sp * 0.9) * (dy > -0.02 ? 1 : 0.4)).clamp(0.0, 1.0);
+      if (a < 0.03) continue;
+      final o = at(_mx[i], _my[i]);
+      final r = (0.55 + 0.5 * _ms[i]) * scale;
+      final warmth = (lit * 1.3).clamp(0.0, 1.0);
+      final c = Color.lerp(const Color(0xFFC8B4F0), const Color(0xFFFFD49A), warmth)!;
+      if (sp > 0.25) {
+        _p
+          ..blendMode = BlendMode.plus
+          ..color = c.withValues(alpha: 0.16 * sp);
+        canvas.drawCircle(o, r * (3 + 4 * sp), _p);
+      }
+      _p
+        ..blendMode = BlendMode.srcOver
+        ..color = Color.lerp(c, const Color(0xFFFFF6E8), sp)!.withValues(alpha: a);
+      canvas.drawCircle(o, r * (1 + 0.6 * sp), _p);
+      if (sp > 0.55) {
+        final g = r * (4 + 7 * sp);
+        _glint
+          ..strokeWidth = 0.8 * scale
+          ..color = const Color(0xFFFFF0D8).withValues(alpha: 0.55 * (sp - 0.5) * 2);
+        canvas.drawLine(o - Offset(g, 0), o + Offset(g, 0), _glint);
+        canvas.drawLine(o - Offset(0, g * 0.7), o + Offset(0, g * 0.7), _glint);
+      }
+    }
+    _p.blendMode = BlendMode.srcOver;
+
+    // The bowl, with incense curling up off its coals.
+    final (rim, bw) = bowlFor(size);
+    _paintIncense(canvas, size, rim, bw);
+    HazeBowl.instance.paint(canvas, rim, bw, glow: glow, time: f.time, detail: bw >= 34 ? 1 : 0);
+
+    // Sparks thrown up by the kick.
+    for (var j = 0; j < _nSparks; j++) {
+      final l = _sLife[j];
+      if (l <= 0) continue;
+      final o = at(_sx[j], _sy[j]);
+      final tail = at(_sx[j] - _svx[j] * 0.035, _sy[j] - _svy[j] * 0.035);
+      final a = l.clamp(0.0, 1.0);
+      final c = Color.lerp(const Color(0xFFE0401A), const Color(0xFFFFE6B0), a)!;
+      _glint
+        ..strokeWidth = (0.9 + 0.8 * a) * scale
+        ..color = c.withValues(alpha: a);
+      canvas.drawLine(tail, o, _glint);
+    }
+  }
+
+  /// Three thin ribbons of smoke rising off the coals: smooth near the
+  /// bowl, then swaying, widening and fading as they rise. The 808 makes
+  /// them fatter and wilder; the kick sends a ripple up them.
+  void _paintIncense(Canvas canvas, Size size, Offset rim, double bw) {
+    final h = size.height;
+    final top = rim.dy - h * (0.36 + 0.12 * _swell);
+    final base = rim.dy - bw * 0.02;
+    if (_ribbonSize != size) {
+      _ribbonSize = size;
+      _ribbonPaint.shader = ui.Gradient.linear(Offset(0, base), Offset(0, rim.dy - h * 0.38),
+          const [Color(0x00FFD8C8), Color(0x50FFC8C0), Color(0x34D8A0E0), Color(0x00A080D0)], const [0.0, 0.08, 0.5, 1.0]);
+      _ribbonCore.shader = ui.Gradient.linear(Offset(0, base), Offset(0, rim.dy - h * 0.38),
+          const [Color(0x00FFF0E0), Color(0x90FFE8D8), Color(0x40E8C0F0), Color(0x00C0A0E0)], const [0.0, 0.07, 0.35, 0.8]);
+    }
+    final t = _clock;
+    final len = base - top;
+    if (len <= 4) return;
+    final unit = math.min(size.width, h);
+    final kickRipple = _w1Str * math.exp(-_w1Age * 2.2);
+    const seg = 30;
+    for (var r = 0; r < 3; r++) {
+      final path = _ribbonPaths[r]..reset();
+      final ph = r * 2.1 + 0.7;
+      for (var k = 0; k <= seg; k++) {
+        final s = k / seg;
+        final x = _ribbonX(s, r, ph, t, kickRipple, rim.dx, unit) - _ribbonHalf(s, unit);
+        k == 0 ? path.moveTo(x, base - s * len) : path.lineTo(x, base - s * len);
+      }
+      for (var k = seg; k >= 0; k--) {
+        final s = k / seg;
+        path.lineTo(_ribbonX(s, r, ph, t, kickRipple, rim.dx, unit) + _ribbonHalf(s, unit), base - s * len);
+      }
+      path.close();
+      _ribbonPaint.color = Color.fromARGB((255 * (0.75 - 0.15 * r)).round(), 0, 0, 0);
+      canvas.drawPath(path, _ribbonPaint);
+    }
+    // A brighter thread up the middle of the first ribbon.
+    final core = _ribbonPaths[0]..reset();
+    for (var k = 0; k <= seg; k++) {
+      final s = k / seg * 0.8;
+      final x = _ribbonX(s, 0, 0.7, t, kickRipple, rim.dx, unit);
+      k == 0 ? core.moveTo(x, base - s * len) : core.lineTo(x, base - s * len);
+    }
+    _ribbonCore
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(0.8, unit * 0.0035)
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(core, _ribbonCore);
+  }
+
+  /// Where ribbon [r] is at height [s] (0 at the coals, 1 at its tip).
+  double _ribbonX(double s, int r, double ph, double t, double ripple, double x0, double unit) {
+    final grow = math.pow(s, 1.4).toDouble();
+    final amp = (0.010 + 0.075 * grow) * (1 + 0.45 * _swell);
+    var x = amp * (0.62 * math.sin(s * (6.0 + 1.3 * r + 2.5 * s) - t * (1.25 + 0.17 * r) + ph) +
+        0.38 * math.sin(s * (10.5 - r) + 0.8 * math.sin(t * 0.37 + ph) - t * (1.9 - 0.25 * r)));
+    // Laminar near the coals, turbulent higher up.
+    x += 0.022 * s * s * math.sin(s * 23 - t * 3.1 + ph * 3) * (1 + _swell);
+    x += 0.045 * grow * math.sin(t * 0.19 + ph);
+    // The kick's ripple running up the ribbon.
+    x += 0.03 * ripple * math.sin(s * 18 - _w1Age * 14) * s;
+    return x0 + (x + (r - 1) * 0.004 * (1 + 5 * s)) * unit;
+  }
+
+  double _ribbonHalf(double s, double unit) => unit * (0.0025 + 0.02 * math.pow(s, 1.1) * (1 + 0.6 * _swell));
+
   @override
   void paintStrip(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
-    final n = f.bands.length;
-    final w = size.width / n;
-    for (var i = 0; i < n; i++) {
-      final h = size.height * (0.08 + 0.9 * f.bands[i]);
-      canvas.drawRect(ui.Rect.fromLTWH(i * w + w * 0.15, size.height - h, w * 0.7, h), ui.Paint()..color = theme.accent.withValues(alpha: 0.5 + 0.5 * math.min(1.0, f.kick)));
-    }
+    _strip.paint(canvas, size, f);
   }
 }
