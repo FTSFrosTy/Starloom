@@ -3,7 +3,7 @@ import 'dart:ui' show Color;
 import '../../theme/palette.dart';
 
 /// Neon Rain: see neonrain_scene.dart. Night blue-black glass, neon cyan
-/// highlights and magenta buttons, with a wet sheen on every slab.
+/// highlights and magenta buttons on deep, quiet slabs.
 const StarTheme kNeonRain = StarTheme(
   id: 'neonrain',
   name: 'Neon Rain',
@@ -11,12 +11,12 @@ const StarTheme kNeonRain = StarTheme(
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
-  trim: Trim.wet,
-  bg: Color(0xFF070912),
-  bg2: Color(0xFF0E1122),
-  surface: Color(0xFF232845),
-  surfaceHi: Color(0xFF323A62),
-  panel: Color(0xFF151932),
+  trim: Trim.none,
+  bg: Color(0xFF060810),
+  bg2: Color(0xFF0C0F1E),
+  surface: Color(0xFF1B2038),
+  surfaceHi: Color(0xFF2A3256),
+  panel: Color(0xFF12152A),
   text: Color(0xFFEAF2FF),
   subtext: Color(0xFFA2ACCB),
   accent: Color(0xFF4FE3F5),
