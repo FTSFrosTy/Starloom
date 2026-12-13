@@ -122,6 +122,10 @@ class LavaSim {
       }
     }
     setAspect(w / h);
+    // A narrower view has smaller blobs: keep every blob within range.
+    for (final b in blobs) {
+      if (b.live) b.r = math.min(b.r, rMax * 1.2);
+    }
   }
 
   /// Sets the screen shape, keeping blobs where they were proportionally.
@@ -177,7 +181,7 @@ class LavaSim {
     final bulbTo = 0.82 + 0.12 * play + 0.10 * lift + 0.38 * kick;
     bulb = ease(bulb, bulbTo, bulbTo > bulb ? 25 : 5);
     swell = ease(swell, 1 + 0.10 * sub + 0.04 * lift, 5);
-    heatShift = ease(heatShift, 0.17 * lift + 0.04 * sub, 1.5);
+    heatShift = ease(heatShift, 0.17 * lift + 0.07 * sub, 1.5);
     warmth = ease(warmth, lift, 1.2);
     poolSwell = ease(poolSwell, 0.010 * sub + 0.008 * lift, 3);
     poolWobble = ease(poolWobble, kick, 20);
@@ -259,7 +263,7 @@ class LavaSim {
         b.x += (a.x - b.x) * pull;
         b.y += (a.y - b.y) * pull;
         final avg = (a.heat * a.area + b.heat * b.area) / math.max(1e-6, a.area + b.area);
-        final mix = math.min(1.0, 2.5 * dt);
+        final mix = math.min(1.0, 4.0 * dt);
         a.heat += (avg - a.heat) * mix;
         b.heat += (avg - b.heat) * mix;
         if (b.r < 0.01) {
@@ -297,7 +301,9 @@ class LavaSim {
         final dx = b.x - a.x, dy = b.y - a.y;
         final dist = math.sqrt(dx * dx + dy * dy);
         final reach = a.r + b.r;
-        final gap = 0.06 * scale;
+        // Wider than the shader's smooth-union reach, so blobs that may not
+        // merge don't hang together in a chain.
+        final gap = 0.095 * scale;
         if (dist > reach + gap) continue;
         final nx = dist > 1e-5 ? dx / dist : 1.0, ny = dist > 1e-5 ? dy / dist : 0.0;
         final merged = math.sqrt(a.area + b.area);
