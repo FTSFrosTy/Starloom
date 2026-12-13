@@ -2,28 +2,30 @@ import 'dart:ui' show Color;
 
 import '../../theme/palette.dart';
 
-/// Liquid Chrome: see chrome_scene.dart.
+/// Liquid Chrome: see chrome_scene.dart. Glossy glass panels over a pool
+/// of liquid metal; silver on near-black with an electric cyan and violet.
 const StarTheme kChrome = StarTheme(
   id: 'chrome',
   name: 'Liquid Chrome',
-  blurb: 'A pool of liquid chrome that ripples and spikes with the bass.',
+  blurb: 'A pool of liquid chrome: ferrofluid spikes rise with the 808, kicks ripple it.',
   dark: true,
   backdrop: BackdropKind.scene,
+  skin: Skin.glass,
   motes: MoteStyle.none,
-  bg: Color(0xFF0B0A12),
-  bg2: Color(0xFF15131F),
-  surface: Color(0xFF2E2A40),
-  surfaceHi: Color(0xFF3E3856),
-  panel: Color(0xFF1E1B2C),
-  text: Color(0xFFEEE8F6),
-  subtext: Color(0xFFA9A3BA),
-  accent: Color(0xFFB98CFF),
-  accent2: Color(0xFF8A4CE0),
-  cool: Color(0xFF8FB8E8),
-  good: Color(0xFF5A9A72),
-  danger: Color(0xFFE0566E),
+  bg: Color(0xFF05060A),
+  bg2: Color(0xFF0B0D13),
+  surface: Color(0xFF1C2130),
+  surfaceHi: Color(0xFF2A3246),
+  panel: Color(0xFF11141D),
+  text: Color(0xFFEEF3FA),
+  subtext: Color(0xFFA6B1C4),
+  accent: Color(0xFF5CE1FF),
+  accent2: Color(0xFF7457F0),
+  cool: Color(0xFFB8C6DC),
+  good: Color(0xFF45C08A),
+  danger: Color(0xFFFF5C7A),
   pebbles: [
-    Color(0xFF6A4E9A), Color(0xFF4E6A9A), Color(0xFF9A4E7A), Color(0xFF4E8A7A),
-    Color(0xFF8A6A4E), Color(0xFF5A5AA0), Color(0xFFA0506A), Color(0xFF4A7AA0),
+    Color(0xFF3E6E9A), Color(0xFF6A4EC0), Color(0xFF2E8AA6), Color(0xFF9A4EA8),
+    Color(0xFF4E7A8A), Color(0xFF5A5AB8), Color(0xFF7A8698), Color(0xFF3A5E9E),
   ],
 );
