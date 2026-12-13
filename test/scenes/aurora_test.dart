@@ -44,6 +44,29 @@ void main() {
     }
   });
 
+  test('aurora: shader resolution follows the window, within budget', () {
+    final scene = AuroraScene();
+    expect(scene.maxPixels, 860, reason: 'before any frame');
+    for (final (size, want) in const [(Size(390, 844), 860), (Size(1400, 900), 980), (Size(1920, 1080), 1340), (Size(3840, 2160), 1340)]) {
+      scene.step(SceneFrame()..dt = 1 / 60, size);
+      expect(scene.maxPixels, inInclusiveRange(860, 1340));
+      expect(scene.maxPixels, closeTo(want, 1));
+    }
+  });
+
+  test('aurora: the landscape has its detail at every size', () {
+    for (final s in const [Size(390, 844), Size(1400, 900), Size(132, 132)]) {
+      final land = AuroraLand(s);
+      expect(land.pines, isNotEmpty);
+      expect(land.streaks.length % 4, 0);
+      expect(land.sparkles.length.isEven, isTrue);
+      for (final pk in land.peaks) {
+        expect(pk.grain.length.isEven, isTrue);
+        expect(pk.depth, inInclusiveRange(0.0, 1.0));
+      }
+    }
+  });
+
   test('aurora: strip and front paint at odd sizes and in silence', () async {
     final scene = AuroraScene();
     final quiet = SceneFrame();

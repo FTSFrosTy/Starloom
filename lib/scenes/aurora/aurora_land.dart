@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
 /// Where the far shore of the frozen lake sits, as a fraction of the
@@ -26,19 +27,31 @@ class AuroraPeak {
     required this.left,
     required this.right,
     required this.layer,
+    required this.prints,
+    required this.grain,
   });
 
   final Path body, shadow, rock, rim, dents, snow, snowDrop;
+
+  /// Thumbprint whorls pressed into the clay (big peaks only).
+  final Path prints;
+
+  /// Fine grain specks on the clay, as points.
+  final Float32List grain;
   final double top, base, snowLine, left, right;
 
   /// 0 = the hazy far range, 1 = the big peaks, 2 = snowy foothills.
   final int layer;
+
+  /// How far back it stands (0 front .. 1 back): more mist, less contrast.
+  double depth = 1;
 }
 
 /// A small clay pine on the snow bank.
 class AuroraPine {
-  AuroraPine(this.tree, this.snow);
+  AuroraPine(this.tree, this.snow, this.x, this.top, this.ground);
   final Path tree, snow;
+  final double x, top, ground;
 }
 
 /// The clay landscape for one screen size (built once, reused every frame).
@@ -51,7 +64,13 @@ class AuroraLand {
   late final double horizon; // px from the top
   final List<AuroraPeak> peaks = [];
   final List<AuroraPine> pines = [];
-  late final Path shore, banks, bankRim;
+  late final Path shore, shoreLit, forest;
+  Path banks = Path(), bankRim = Path(), backBanks = Path();
+  late final Float32List sparkles;
+
+  /// Streaks of polish across the ice that break up the reflection
+  /// (pairs of points for PointMode.lines).
+  late final Float32List streaks;
   double bankTop = 0;
 
   /// Line widths scale with the screen (a 132 px card vs a 1400 px PC).
@@ -85,25 +104,64 @@ class AuroraLand {
       hs.add(h * (0.07 + 0.1 * math.pow(edge, 0.9) + 0.09 * rnd.nextDouble()) * (a < 0.8 ? 0.92 : 1.0));
     }
     final order = List<int>.generate(nm, (i) => i)..sort((p, q) => hs[q].compareTo(hs[p]));
+    var j = 0;
     for (final i in order) {
       final hw = math.max(w / nm * (a < 0.8 ? 0.62 : 0.8), hs[i] * (a < 0.8 ? 0.9 : 1.3));
-      peaks.add(_cone(xs[i], horizon + 3, hs[i], hw * (0.75 + 0.45 * rnd.nextDouble()), hw * (0.75 + 0.45 * rnd.nextDouble()), rnd, 1));
+      peaks.add(_cone(xs[i], horizon + 3, hs[i], hw * (0.75 + 0.45 * rnd.nextDouble()), hw * (0.75 + 0.45 * rnd.nextDouble()), rnd, 1)
+        ..depth = nm < 2 ? 0 : 0.55 * (1 - j / (nm - 1)));
+      j++;
     }
 
-    // A lumpy snowy shore along the horizon, hiding where peaks meet ice.
-    shore = Path()..moveTo(-4, horizon + 4);
-    final steps = math.max(24, (w / 12).round());
+    // The far shore: a thin dark strip of land with a lit snowy lip,
+    // hiding where the peaks meet the ice.
+    shore = Path()..moveTo(-4, horizon + unit * 3);
+    shoreLit = Path();
+    final steps = math.max(24, (w / 10).round());
+    final lip = <Offset>[];
     for (var i = 0; i <= steps; i++) {
       final x = w * i / steps;
-      final y = horizon - unit * (1.2 + 1.0 * math.sin(i * 1.7) + 0.8 * math.sin(i * 0.63 + 2));
-      shore.lineTo(x, y);
+      lip.add(Offset(x, horizon - unit * (0.8 + 0.7 * math.sin(i * 1.7) + 0.5 * math.sin(i * 0.63 + 2))));
+    }
+    for (final p in lip) {
+      shore.lineTo(p.dx, p.dy);
     }
     shore.lineTo(w + 4, horizon + unit * 3);
     for (var i = steps; i >= 0; i--) {
-      final x = w * i / steps;
-      shore.lineTo(x, horizon + unit * (2.6 + 1.0 * math.sin(i * 1.1 + 0.5)));
+      shore.lineTo(w * i / steps, horizon + unit * (2.4 + 0.8 * math.sin(i * 1.1 + 0.5)));
     }
     shore.close();
+    shoreLit.moveTo(lip.first.dx, lip.first.dy);
+    for (final p in lip.skip(1)) {
+      shoreLit.lineTo(p.dx, p.dy);
+    }
+
+    // Little pine forests along the shore, in clumps: they give the
+    // peaks their scale.
+    forest = Path();
+    final fr = math.Random(23);
+    final treeH = h * 0.016 * (a < 0.8 ? 0.85 : 1.0);
+    var x = -treeH;
+    while (x < w + treeH) {
+      final clump = 0.5 + 0.5 * math.sin(x / w * 13 + 1.1) * math.sin(x / w * 5.3 + 0.4);
+      if (clump > 0.5) {
+        final th = treeH * (0.3 + 1.6 * (clump - 0.5) * (0.5 + 0.8 * fr.nextDouble()));
+        _shorePine(forest, x, horizon + unit * 0.6, th);
+        x += th * (0.25 + 0.3 * fr.nextDouble());
+      } else {
+        x += treeH * 0.6;
+      }
+    }
+
+    final st = <double>[];
+    final rs = math.Random(41);
+    for (var i = 0; i < 14; i++) {
+      final k = math.pow((i + 0.5 + 0.4 * rs.nextDouble()) / 14, 1.7).toDouble();
+      final y = horizon + unit * 4 + (h - horizon) * 0.7 * k;
+      final x0 = rs.nextDouble() * w * 0.8 - w * 0.1;
+      final len = w * (0.15 + 0.45 * rs.nextDouble()) * (0.6 + k);
+      st.addAll([x0, y, x0 + len, y]);
+    }
+    streaks = Float32List.fromList(st);
 
     // Foreground snow banks at the bottom corners, with a few pines.
     banks = Path();
@@ -131,15 +189,35 @@ class AuroraLand {
     }
 
     final bh = h * 0.085;
+    // A lower, darker bank behind each, for depth.
+    final front = banks, frontRim = bankRim;
+    banks = Path();
+    bankRim = Path();
+    bank(-w * 0.1, w * (a < 0.8 ? 0.8 : 0.52), w * 0.1, bh * 0.8);
+    bank(w * (a < 0.8 ? 0.35 : 0.55), w * 1.1, w * 0.84, bh * 0.85);
+    backBanks = banks;
+    banks = front;
+    bankRim = frontRim;
     bank(-w * 0.08, w * (a < 0.8 ? 0.62 : 0.4), -w * 0.02, bh);
     bank(w * (a < 0.8 ? 0.55 : 0.68), w * 1.08, w * 1.04, bh * 1.15);
     bankTop = h - bh * 1.15;
 
-    final pineH = h * (a < 0.8 ? 0.075 : 0.1);
-    pines.add(_pine(w * 0.06, h + 2 - bh * 0.92, pineH, 3));
-    pines.add(_pine(w * 0.16, h + 2 - bh * 0.72, pineH * 0.72, 5));
-    pines.add(_pine(w * 0.95, h + 2 - bh * 1.05, pineH * 1.1, 8));
-    if (a > 0.8) pines.add(_pine(w * 0.86, h + 2 - bh * 0.8, pineH * 0.7, 9));
+    // Frost glints on the near snow (twinkle with the hats).
+    final sr = math.Random(31);
+    final sp = <double>[];
+    for (var i = 0; i < 260 && sp.length < 120; i++) {
+      final p = Offset(sr.nextDouble() * w, h - sr.nextDouble() * bh * 1.15);
+      if (banks.contains(p)) sp.addAll([p.dx, p.dy]);
+    }
+    sparkles = Float32List.fromList(sp);
+
+    final pineH = h * (a < 0.8 ? 0.085 : 0.11);
+    pines.add(_pine(w * 0.035, h + 2 - bh * 0.95, pineH * 1.05, 3));
+    pines.add(_pine(w * 0.1, h + 2 - bh * 0.88, pineH * 0.78, 4));
+    pines.add(_pine(w * 0.17, h + 2 - bh * 0.7, pineH * 0.55, 5));
+    pines.add(_pine(w * 0.965, h + 2 - bh * 1.1, pineH * 1.15, 8));
+    pines.add(_pine(w * 0.9, h + 2 - bh * 1.0, pineH * 0.82, 9));
+    if (a > 0.8) pines.add(_pine(w * 0.835, h + 2 - bh * 0.82, pineH * 0.55, 10));
   }
 
   AuroraPeak _cone(double cx, double base, double height, double wl, double wr, math.Random rnd, int layer) {
@@ -303,7 +381,36 @@ class AuroraLand {
     snow.close();
     final snowDrop = snow.shift(Offset(unit * 0.8, height * 0.025 + unit * 1.2));
 
+    // Thumbprints: a few rings of fine ridges pressed into the lit face,
+    // under the snow line.
+    final prints = Path();
+    if (layer == 1 && height > 30) {
+      for (var j = 0; j < 2; j++) {
+        final t = 0.5 + 0.35 * rnd.nextDouble();
+        final e = at(t, j == 0 ? false : true);
+        final c = Offset(cx + (e.dx - cx) * (0.3 + 0.25 * rnd.nextDouble()), math.max(e.dy, snowY + height * 0.12));
+        if (c.dy > base - height * 0.08) continue;
+        final r0 = height * (0.05 + 0.03 * rnd.nextDouble());
+        final a0 = rnd.nextDouble() * 6.28;
+        for (var ring = 0; ring < 4; ring++) {
+          final rr = r0 * (0.3 + 0.2 * ring);
+          prints.addArc(Rect.fromCenter(center: c, width: rr * 2.4, height: rr * 1.5), a0 + ring * 0.7, 3.4 + 0.5 * math.sin(ring * 2.0 + a0));
+        }
+      }
+    }
+
+    // Grain: fine specks scattered over the clay.
+    final g = <double>[];
+    final gr = math.Random(layer * 1000 + (cx * 7).round());
+    final want = layer == 0 ? 0 : (height * (wl + wr) / 900).clamp(10, 160).round();
+    for (var i = 0; i < want * 3 && g.length < want * 2; i++) {
+      final px = cx - wl + gr.nextDouble() * (wl + wr), py = top + gr.nextDouble() * height;
+      if (body.contains(Offset(px, py))) g.addAll([px, py]);
+    }
+
     return AuroraPeak(
+      prints: prints,
+      grain: Float32List.fromList(g),
       body: body,
       shadow: shadow,
       rock: rock,
@@ -320,37 +427,91 @@ class AuroraLand {
     );
   }
 
+  /// A tiny far pine: a narrow spire of three drooping tiers.
+  void _shorePine(Path p, double x, double ground, double ht) {
+    final hw = ht * 0.2;
+    p.moveTo(x, ground - ht);
+    for (var k = 1; k <= 3; k++) {
+      final y = ground - ht * (1 - k / 3.2);
+      final wk = hw * (0.45 + 0.55 * k / 3);
+      p
+        ..lineTo(x + wk, y)
+        ..lineTo(x + wk * 0.35, y - ht * 0.06);
+    }
+    p
+      ..lineTo(x + hw * 0.3, ground + 1)
+      ..lineTo(x - hw * 0.3, ground + 1);
+    for (var k = 3; k >= 1; k--) {
+      final y = ground - ht * (1 - k / 3.2);
+      final wk = hw * (0.45 + 0.55 * k / 3);
+      p
+        ..lineTo(x - wk * 0.35, y - ht * 0.06)
+        ..lineTo(x - wk, y);
+    }
+    p.close();
+  }
+
+  /// A clay spruce: drooping, jagged tiers with snow piled on each.
   AuroraPine _pine(double x, double ground, double ht, int seed) {
     final rnd = math.Random(seed);
     final tree = Path();
     final snow = Path();
-    // Trunk.
-    tree.addRect(Rect.fromLTWH(x - ht * 0.04, ground - ht * 0.16, ht * 0.08, ht * 0.2));
-    const tiers = 4;
+    const tiers = 6;
+    final top = ground - ht;
+    // Tier tips, top to bottom.
+    final ys = <double>[], ws = <double>[];
     for (var k = 0; k < tiers; k++) {
-      final f0 = k / tiers;
-      final apex = ground - ht * (0.42 + 0.58 * (k + 1) / tiers);
-      final baseY = ground - ht * (0.12 + 0.62 * f0);
-      final hw = ht * (0.34 - 0.065 * k) * (0.9 + 0.2 * rnd.nextDouble());
-      final lean = (rnd.nextDouble() - 0.5) * ht * 0.03;
-      tree
-        ..moveTo(x + lean, apex)
-        ..quadraticBezierTo(x + hw * 0.4, apex + (baseY - apex) * 0.55, x + hw, baseY)
-        ..quadraticBezierTo(x, baseY + ht * 0.05, x - hw, baseY)
-        ..quadraticBezierTo(x - hw * 0.4, apex + (baseY - apex) * 0.55, x + lean, apex)
-        ..close();
-      // A lumpy cap of snow over each tier.
-      final sy = apex + (baseY - apex) * 0.5;
-      final sw = hw * 0.62;
+      final f = (k + 1) / tiers;
+      ys.add(top + ht * (0.1 + 0.74 * f) + ht * 0.02 * (rnd.nextDouble() - 0.5));
+      ws.add(ht * (0.07 + 0.29 * f) * (0.88 + 0.24 * rnd.nextDouble()));
+    }
+    final trunk = ht * 0.045;
+    // The right-hand outline from the apex down; the left mirrors it with
+    // a little wobble.
+    final pts = <Offset>[];
+    var from = Offset(0, top);
+    for (var k = 0; k < tiers; k++) {
+      final tip = Offset(ws[k], ys[k] + ht * 0.015);
+      final ctl = Offset(ws[k] * 0.5, ys[k] - ht * 0.05);
+      for (var j = 1; j <= 4; j++) {
+        final t = j / 4;
+        pts.add(Offset.lerp(Offset.lerp(from, ctl, t)!, Offset.lerp(ctl, tip, t)!, t)!);
+      }
+      pts
+        ..add(Offset(ws[k] * 0.8, ys[k] - ht * 0.012))
+        ..add(Offset(ws[k] * 0.63, ys[k] + ht * 0.01))
+        ..add(Offset(ws[k] * 0.42, ys[k] - ht * 0.012));
+      from = Offset(ws[k] * 0.24, ys[k] - ht * 0.02);
+      if (k < tiers - 1) pts.add(from);
+    }
+    pts
+      ..add(Offset(trunk, ys.last))
+      ..add(Offset(trunk, ground + 4));
+    tree.moveTo(x, top);
+    for (final p in pts) {
+      tree.lineTo(x + p.dx, p.dy);
+    }
+    for (var i = pts.length - 1; i >= 0; i--) {
+      final p = pts[i];
+      tree.lineTo(x - p.dx * (1 + 0.06 * math.sin(i * 1.9 + seed)), p.dy + ht * 0.006 * math.sin(i * 2.7));
+    }
+    tree.close();
+
+    // Snow resting on the upper side of each tier: a lumpy crescent.
+    for (var k = 0; k < tiers; k++) {
+      final y0 = k == 0 ? top : ys[k - 1] + ht * 0.005;
+      final sw = ws[k] * (0.5 + 0.15 * rnd.nextDouble());
+      final yb = ys[k] - ht * 0.05;
+      final lean = (rnd.nextDouble() - 0.5) * sw * 0.2;
       snow
-        ..moveTo(x + lean, apex - ht * 0.01)
-        ..quadraticBezierTo(x + sw * 0.5, apex + (sy - apex) * 0.4, x + sw, sy)
-        ..quadraticBezierTo(x + sw * 0.55, sy + ht * 0.035, x + sw * 0.2, sy - ht * 0.005)
-        ..quadraticBezierTo(x - sw * 0.1, sy + ht * 0.04, x - sw * 0.45, sy + ht * 0.005)
-        ..quadraticBezierTo(x - sw * 0.8, sy + ht * 0.03, x - sw, sy)
-        ..quadraticBezierTo(x - sw * 0.5, apex + (sy - apex) * 0.4, x + lean, apex - ht * 0.01)
+        ..moveTo(x + lean, y0 - ht * 0.012)
+        ..quadraticBezierTo(x + sw * 0.55, y0 + (yb - y0) * 0.45, x + sw, yb)
+        ..quadraticBezierTo(x + sw * 0.6, yb + ht * 0.03, x + sw * 0.25, yb - ht * 0.004)
+        ..quadraticBezierTo(x, yb + ht * 0.028, x - sw * 0.3, yb)
+        ..quadraticBezierTo(x - sw * 0.7, yb + ht * 0.03, x - sw * 0.95, yb - ht * 0.006)
+        ..quadraticBezierTo(x - sw * 0.5, y0 + (yb - y0) * 0.45, x + lean, y0 - ht * 0.012)
         ..close();
     }
-    return AuroraPine(tree, snow);
+    return AuroraPine(tree, snow, x, top, ground);
   }
 }
