@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
 
 import '../models/models.dart' show Song;
+import '../scenes/stage_fx.dart';
 import '../services/app_scope.dart';
 import '../services/player_service.dart';
 import '../theme/palette.dart';
@@ -104,10 +105,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                     : RightClick(
                                         onMenu: (at) => song == null ? null : songMenu(context, at, song),
                                         child: Center(
-                                        child: ClayRecord(
-                                          spinning: player.playing,
-                                          seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
-                                          cover: _coverFor(context, song, player),
+                                        child: StageCover(
+                                          player: player,
+                                          child: ClayRecord(
+                                            spinning: player.playing,
+                                            seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
+                                            cover: _coverFor(context, song, player),
+                                          ),
                                         ),
                                       ),
                                       ),
@@ -337,17 +341,20 @@ class _Controls extends StatelessWidget {
           onTap: player.toggleShuffle,
         ),
         ClayIconButton(icon: Icons.skip_previous_rounded, tooltip: 'Previous', size: 58, seed: 52, onTap: player.previous),
-        BeatGlow(
+        StageButton(
           player: player,
-          spread: 1.3,
-          child: ClayIconButton(
-            icon: player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            tooltip: player.playing ? 'Pause' : 'Play',
-            size: 82,
-            seed: 53,
-            color: Clay.pumpkin,
-            boil: true,
-            onTap: player.togglePlay,
+          child: BeatGlow(
+            player: player,
+            spread: 1.3,
+            child: ClayIconButton(
+              icon: player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              tooltip: player.playing ? 'Pause' : 'Play',
+              size: 82,
+              seed: 53,
+              color: Clay.pumpkin,
+              boil: true,
+              onTap: player.togglePlay,
+            ),
           ),
         ),
         ClayIconButton(icon: Icons.skip_next_rounded, tooltip: 'Next', size: 58, seed: 54, onTap: player.next),
