@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/chrome/chrome_scene.dart';
@@ -33,6 +34,14 @@ SceneFrame _run(ChromeScene scene, double seconds, {double stopAt = 999}) {
 List<double> _uniforms(ChromeScene scene, SceneFrame f) => List.of(scene.uniformValues(f));
 
 void main() {
+  test('renders at full window size on a 1440p PC, a bit less on phones', () {
+    for (final (p, px) in const [(TargetPlatform.windows, 2560), (TargetPlatform.iOS, 2000), (TargetPlatform.android, 2000)]) {
+      debugDefaultTargetPlatformOverride = p;
+      expect(ChromeScene().maxPixels, px, reason: '$p');
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   test('the theme uses the glass skin and is a scene', () {
     expect(kChrome.skin, Skin.glass);
     expect(kChrome.backdrop, BackdropKind.scene);

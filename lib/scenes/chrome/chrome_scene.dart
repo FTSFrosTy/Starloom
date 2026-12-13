@@ -2,8 +2,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+
 import '../../theme/palette.dart';
 import '../scene.dart';
+import 'chrome_strip.dart';
 
 /// Liquid Chrome: a pool of mirror-finish liquid metal in a dark studio
 /// (shaders/chrome.frag).
@@ -23,10 +26,15 @@ class ChromeScene extends Scene {
   String get id => 'chrome';
 
   /// The shader is cheap enough (analytic pool, cell-by-cell crown) to
-  /// render at the full window size on a 1440p PC or an iPhone, so the
-  /// chrome stays razor sharp; only beyond that (4K) is it upscaled.
+  /// render at the full window size on a 1440p PC, so the chrome stays
+  /// razor sharp; only beyond that (4K) is it upscaled. Phones stop at
+  /// 2000 px (on an iPhone that's still ~2.4 pixels per point, sharp at
+  /// that density) to spare the battery, and 120 Hz screens.
   @override
-  int get maxPixels => 2560;
+  int get maxPixels => switch (defaultTargetPlatform) {
+        TargetPlatform.iOS || TargetPlatform.android => 2000,
+        _ => 2560,
+      };
 
   // Darker at the bottom, where most of the list rows sit.
   @override
@@ -219,11 +227,39 @@ class ChromeScene extends Scene {
     return mound - 0.015 + a * _smooth(0.012, 0.05, a);
   }
 
-  /// World position of a cell's tip.
-  (double, double, double) _tip(double qx, double qy) {
+  /// World position of a cell's tip, riding the liquid as the shader's
+  /// spike does.
+  (double, double, double) _tip(double qx, double qy, SceneFrame f) {
     final ca = math.cos(_turn), sa = math.sin(_turn);
     final x = qx * _cell, z = qy * _cell;
-    return (ca * x - sa * z, _tipHeight(qx, qy), sa * x + ca * z);
+    final wx = ca * x - sa * z, wz = sa * x + ca * z;
+    return (wx, _tipHeight(qx, qy) + _liquid(wx, wz, f), wz);
+  }
+
+  /// The shader's pool waves at (x, z) (poolH() without the mound).
+  double _liquid(double x, double z, SceneFrame f) {
+    final u = uniformValues(f);
+    final t = f.flow * 0.55 + f.time * 0.25;
+    final dx = x, dy = 1.55, dz = z + 5.0;
+    final dist2 = dx * dx + dy * dy + dz * dz;
+    final far = 1 / (1 + 0.04 * dist2);
+    final fade = 0.3 + 0.7 * far;
+    var h = 0.030 * fade * math.sin(0.715 * x + 1.079 * z + t * 0.9 + 0.6 * math.sin(x * 0.7 + t * 0.3));
+    h += 0.020 * fade * math.sin(-1.634 * x + 0.95 * z - t * 1.1 + 0.8 * math.sin(z * 0.9 - t * 0.2));
+    h += 0.010 * fade * math.sin(2.813 * x - 0.696 * z + t * 1.4);
+    h += 0.012 * (1 + _wild) * far * math.sin(0.74 * x - 3.626 * z + t * 1.7);
+    h += 0.010 * _wild * far * math.sin(5.795 * x + 1.83 * z - t * 2.3);
+    final r = math.sqrt(x * x + z * z);
+    final fr = 7.0 + 4.0 * (f.bands.length > 1 ? f.bands[1] : 0);
+    for (var i = 0; i < 4; i++) {
+      final rr = r - u[i];
+      h += u[4 + i] * math.sin(rr * fr) * math.exp(-rr * rr * 6) / (1 + 0.35 * r);
+    }
+    if (_snareAge < 1.2) {
+      final d = 0.8 * x + 0.6 * z - (-4.0 + _snareAge * 11.0);
+      h += 0.007 * _snareAmp * math.exp(-_snareAge * 3) * math.exp(-d * d * 1.5) * far * math.sin(x * 11 + z * 8 - _snareAge * 24);
+    }
+    return h;
   }
 
   /// Glints on [count] of the taller spikes.
@@ -283,7 +319,7 @@ class ChromeScene extends Scene {
     for (var g = 0; g < _maxGlints; g++) {
       final age = _glintAge[g];
       if (age > 0.35) continue;
-      final (x, y, z) = _tip(_glintQx[g], _glintQy[g]);
+      final (x, y, z) = _tip(_glintQx[g], _glintQy[g], f);
       final at = _project(x, y, z, size);
       if (at == null) continue;
       // Snaps on, fades and shrinks.
@@ -318,240 +354,10 @@ class ChromeScene extends Scene {
   // ---- the strip -----------------------------------------------------------
 
   static const _white = ui.Color(0xFFFFFFFF);
-  final ui.Path _spikePath = ui.Path();
-  final ui.Paint _spikePaint = ui.Paint();
-  final ui.Paint _specPaint = ui.Paint();
-  final ui.Paint _shadePaint = ui.Paint();
+  final ChromeStrip _strip = ChromeStrip();
 
   @override
   void paintStrip(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
-    final w = size.width, h = size.height;
-    if (w <= 0 || h <= 0) return;
-    final play = f.play.clamp(0.0, 1.0);
-    final n = (w / 21).round().clamp(7, 45) | 1; // odd: one spike in the middle
-    final base = h * 0.72; // the pool's surface
-    final maxH = base - h * 0.05;
-    final step = w / n;
-    final mid = (n - 1) / 2;
-    final bass = math.max(f.sub, 0.75 * f.drive) * play;
-
-    // Behind the crown: a soft glow that breathes with the 808.
-    final glowC = ui.Offset(w / 2, base);
-    final glowR = math.max(w * 0.32, h * 1.2);
-    canvas.drawRect(
-      ui.Offset.zero & size,
-      ui.Paint()
-        ..shader = ui.Gradient.radial(glowC, glowR, [
-          theme.accent.withValues(alpha: 0.10 + 0.14 * bass + 0.08 * f.kick * play),
-          theme.accent2.withValues(alpha: 0.05 + 0.06 * bass),
-          theme.accent2.withValues(alpha: 0),
-        ], const [0, 0.5, 1]),
-    );
-
-    // Tip positions.
-    final tipX = List<double>.filled(n, 0);
-    final tipY = List<double>.filled(n, 0);
-    final mound = List<double>.filled(n + 1, 0);
-    var highest = base;
-    for (var i = 0; i < n; i++) {
-      final u = ((i - mid).abs() / math.max(1, mid)).clamp(0.0, 1.0);
-      final s = u * (_slots - 1);
-      final a = s.floor(), b = math.min(_slots - 1, a + 1);
-      final v = _stripH[a] + (_stripH[b] - _stripH[a]) * (s - a);
-      // Small spikes ride the outside, tall ones crowd the middle.
-      final crown = 0.6 + 0.4 * math.cos(u * math.pi * 0.5);
-      tipX[i] = (i + 0.5) * step;
-      final lift = 1 - math.pow(1 - v.clamp(0.0, 1.0), 1.7);
-      tipY[i] = base - maxH * (0.1 + 0.9 * lift * crown);
-      highest = math.min(highest, tipY[i]);
-    }
-    for (var i = 0; i <= n; i++) {
-      final u = ((i - 0.5 - mid).abs() / math.max(1, mid)).clamp(0.0, 1.0);
-      mound[i] = base - h * (0.03 + 0.1 * bass) * (1 - u * u);
-    }
-
-    final lift = f.lift.clamp(0.0, 1.0) * play;
-    final cyan = ui.Color.lerp(theme.accent, const ui.Color(0xFF9EF3FF), 0.3)!;
-    final violet = ui.Color.lerp(theme.accent2, const ui.Color(0xFFE06BFF), 0.35 * lift)!;
-    // Each spike is a little chrome cone reflecting the studio: sky, a
-    // hard horizon line, then the coloured floor light.
-    final colors = [
-      const ui.Color(0xFFFFFFFF),
-      const ui.Color(0xFFB4C0D8),
-      const ui.Color(0xFF55607E),
-      const ui.Color(0xFF161A28),
-      const ui.Color(0xFFE6F4FF),
-      violet,
-      cyan,
-      const ui.Color(0xFFE9F6FF),
-    ];
-    const stops = [0.0, 0.2, 0.42, 0.54, 0.6, 0.74, 0.9, 1.0];
-    final specW = math.max(1.0, math.min(2.2, step * 0.09));
-    _specPaint
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = specW
-      ..strokeCap = ui.StrokeCap.round;
-    final body = ui.Path();
-    // Short spikes first, so the tall ones stand in front of them.
-    final order = List<int>.generate(n, (i) => i)..sort((a, b) => tipY[b].compareTo(tipY[a]));
-    for (final i in order) {
-      final tx = tipX[i], ty = tipY[i];
-      final tall = (base - ty) / maxH;
-      final half = step * (0.62 + 0.5 * tall);
-      final lx = tx - half, rx = tx + half;
-      final ly = mound[i], ry = mound[i + 1];
-      _spikePath
-        ..reset()
-        ..moveTo(lx, base)
-        ..lineTo(lx, ly)
-        ..cubicTo(lx + half * 0.55, ly, tx - half * 0.1, ty + (ly - ty) * 0.35, tx, ty)
-        ..cubicTo(tx + half * 0.1, ty + (ry - ty) * 0.35, rx - half * 0.55, ry, rx, ry)
-        ..lineTo(rx, base)
-        ..close();
-      body.addPath(_spikePath, ui.Offset.zero);
-      _spikePaint.shader = ui.Gradient.linear(ui.Offset(0, ty), ui.Offset(0, base), colors, stops);
-      canvas.drawPath(_spikePath, _spikePaint);
-      // The right flank turns away from the lights.
-      _spikePath
-        ..reset()
-        ..moveTo(tx, ty)
-        ..cubicTo(tx + half * 0.1, ty + (ry - ty) * 0.35, rx - half * 0.55, ry, rx, ry)
-        ..lineTo(tx, ry)
-        ..close();
-      _shadePaint.shader = ui.Gradient.linear(ui.Offset(tx - half * 0.05, 0), ui.Offset(rx - half * 0.3, 0), const [
-        ui.Color(0x00000008),
-        ui.Color(0x66000008),
-      ]);
-      canvas.drawPath(_spikePath, _shadePaint);
-      // A bright streak down the lit flank.
-      _spikePath
-        ..reset()
-        ..moveTo(tx - 0.4, ty + 1.5)
-        ..quadraticBezierTo(tx - half * 0.12, ty + (ly - ty) * 0.42, tx - half * 0.34, ty + (ly - ty) * 0.8);
-      _specPaint.shader = ui.Gradient.linear(ui.Offset(0, ty), ui.Offset(0, base), [
-        _white.withValues(alpha: 0.95),
-        _white.withValues(alpha: 0.35),
-        _white.withValues(alpha: 0.0),
-      ], const [0, 0.45, 0.85]);
-      canvas.drawPath(_spikePath, _specPaint);
-    }
-    // The pool's surface rolls over the roots of the spikes.
-    final band = ui.Path()..moveTo(0, base);
-    var bandTop = base;
-    for (var i = 0; i <= n; i++) {
-      final y = mound[i] + h * 0.035;
-      bandTop = math.min(bandTop, y);
-      if (i == 0) {
-        band.lineTo(0, y);
-      } else {
-        final px = (i - 1) * step, x = i * step;
-        band.cubicTo(px + step * 0.5, mound[i - 1] + h * 0.035, x - step * 0.5, y, x, y);
-      }
-    }
-    band
-      ..lineTo(w, base)
-      ..close();
-    canvas.drawPath(
-      band,
-      ui.Paint()
-        ..shader = ui.Gradient.linear(ui.Offset(0, bandTop), ui.Offset(0, base), [
-          const ui.Color(0xFF2A3148),
-          violet,
-          cyan,
-          const ui.Color(0xFFF2FAFF),
-        ], const [0.0, 0.45, 0.8, 1.0]),
-    );
-    body.addPath(band, ui.Offset.zero);
-
-    // Iridescent sheen drifting across the crown.
-    final sheenShift = (f.time * 0.07) % 1.0;
-    canvas.drawPath(
-      body,
-      ui.Paint()
-        ..blendMode = ui.BlendMode.plus
-        ..shader = ui.Gradient.linear(ui.Offset(-w * sheenShift, 0), ui.Offset(w * (1 - sheenShift) + w, 0), [
-          cyan.withValues(alpha: 0.0),
-          violet.withValues(alpha: 0.22),
-          cyan.withValues(alpha: 0.16),
-          const ui.Color(0x00FFFFFF),
-          violet.withValues(alpha: 0.18),
-          cyan.withValues(alpha: 0.0),
-        ], const [0.0, 0.2, 0.38, 0.5, 0.75, 1.0]),
-    );
-
-    // The pool: a mirror of the crown, broken up by the last kick's ripple.
-    final rip = _stripRipple * play;
-    final floorH = h - base;
-    canvas.save();
-    canvas.clipRect(ui.Rect.fromLTWH(0, base, w, floorH));
-    canvas.translate(0, base);
-    canvas.scale(1, -0.42 * (1 - 0.15 * rip));
-    canvas.translate(0, -base);
-    canvas.drawPath(
-      body,
-      ui.Paint()
-        ..shader = ui.Gradient.linear(ui.Offset(0, base), ui.Offset(0, base - floorH / 0.42), [
-          cyan.withValues(alpha: 0.55),
-          const ui.Color(0xFF5A6480).withValues(alpha: 0.35),
-          const ui.Color(0x00000000),
-        ], const [0, 0.35, 1]),
-    );
-    canvas.restore();
-    // Ripple lines on the pool.
-    final ripple = ui.Path();
-    final rows = h < 70 ? 2 : 3;
-    for (var r = 0; r < rows; r++) {
-      final y = base + floorH * (0.3 + 0.24 * r);
-      final amp = (0.6 + 1.8 * rip) * (1 + r * 0.3);
-      final phase = f.flow * 2.2 + r * 1.7;
-      ripple.moveTo(0, y);
-      const segs = 24;
-      for (var s = 1; s <= segs; s++) {
-        final x = w * s / segs;
-        ripple.lineTo(x, y + amp * math.sin(x / w * math.pi * (8 + 4 * rip) + phase + r));
-      }
-    }
-    canvas.drawPath(
-      ripple,
-      ui.Paint()
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 0.8
-        ..color = const ui.Color(0xFF0B0C12).withValues(alpha: 0.55),
-    );
-    // The surface line, lit brighter on the kick.
-    canvas.drawRect(
-      ui.Rect.fromLTWH(0, base - 0.6, w, 1.2),
-      ui.Paint()
-        ..shader = ui.Gradient.linear(ui.Offset.zero, ui.Offset(w, 0), [
-          _white.withValues(alpha: 0),
-          _white.withValues(alpha: 0.45 + 0.45 * f.kick * play),
-          _white.withValues(alpha: 0),
-        ], const [0, 0.5, 1]),
-    );
-
-    // Hats: little four-point glints on the tallest tips.
-    final spark = (_sparkle + 0.35 * f.hat) * play;
-    if (spark > 0.05) {
-      final glint = ui.Paint()..color = _white.withValues(alpha: math.min(1.0, spark));
-      final seed = (f.hats * 7) % n;
-      final count = math.min(n, 2 + n ~/ 8);
-      final arm = math.max(2.5, math.min(7.0, h * 0.07)) * (0.7 + 0.5 * spark);
-      for (var k = 0; k < count; k++) {
-        final i = (seed + k * 5 + k * k * 3) % n;
-        _glint(canvas, ui.Offset(tipX[i], tipY[i] + 1), arm, glint);
-      }
-    }
-  }
-
-  static void _glint(ui.Canvas canvas, ui.Offset c, double arm, ui.Paint paint) {
-    final t = arm * 0.16;
-    final p = ui.Path()
-      ..moveTo(c.dx, c.dy - arm)
-      ..quadraticBezierTo(c.dx + t, c.dy - t, c.dx + arm, c.dy)
-      ..quadraticBezierTo(c.dx + t, c.dy + t, c.dx, c.dy + arm)
-      ..quadraticBezierTo(c.dx - t, c.dy + t, c.dx - arm, c.dy)
-      ..quadraticBezierTo(c.dx - t, c.dy - t, c.dx, c.dy - arm)
-      ..close();
-    canvas.drawPath(p, paint);
+    _strip.paint(canvas, size, f, theme, _stripH, _stripRipple, _sparkle);
   }
 }

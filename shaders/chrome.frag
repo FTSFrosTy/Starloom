@@ -425,7 +425,7 @@ void main() {
         // This cell's spike.
         vec2 cq = hc.xy * CELL;
         float rc = length(cq);
-        float envc = exp(-rc * rc / (0.62 * R * R)) * smoothstep(1.8 * R, 0.8 * R, rc);
+        float envc = exp(-rc * rc / (0.62 * R * R)) * (1.0 - smoothstep(0.8 * R, 1.8 * R, rc));
         float yOut = ro.y + rd.y * tOut;
         float floorC = moundA * exp(-rc * rc / (R * R)) + wmax + 0.02;
         float A = 0.0;
@@ -504,11 +504,13 @@ void main() {
     float fwP = tHit * pa * stretch;
     vec3 n;
     float blur;
+    float wl = 1.0;
     if (onSpike) {
       vec2 dv = pos.xz - hitC;
       float rr2 = dot(dv, dv) / (CELL * CELL);
       float sl;
-      spikeRel(dv, hitP.w, hitD, sharp, tipr, sl);
+      // Height above the liquid around it (for the meniscus below).
+      wl = spikeRel(dv, hitP.w, hitD, sharp, tipr, sl) - SINK;
       vec2 grad = hitP.yz - sl * dv / max(length(dv), 1e-5);
       n = normalize(vec3(-grad.x, 1.0, -grad.y));
       // Curvature round the spike: normals turn fast near thin tips.
@@ -533,6 +535,14 @@ void main() {
       blur = 2.0 * (lost + curv) + 0.5 * pa;
     }
     col = shade(pos, n, rd, tHit, blur, fwP);
+    // Where a spike meets the liquid it melts into the pool's own
+    // reflection (a soft meniscus, not a hard, stair-stepped crease); far
+    // off or tiny, more of the spike melts so it never turns to specks.
+    float melt = 1.0 - smoothstep(-0.005, 0.04 + 3.0 * fwP, wl);
+    if (melt > 0.003) {
+      vec3 np = normalize(vec3(-hitP.y, 1.0, -hitP.z));
+      col = mix(col, shade(pos, np, rd, tHit, 0.5 * pa + 0.03, fwP), melt);
+    }
 
     // Antialias the nearest spike silhouette this ray just missed.
     if (edgeCov > 0.0 && edgeT < tHit) {
