@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/scene.dart';
+import 'package:starloom/scenes/warp/warp_planet.dart';
 import 'package:starloom/scenes/warp/warp_scene.dart';
 import 'package:starloom/scenes/warp/warp_theme.dart';
 import 'package:starloom/services/pulse.dart';
@@ -67,6 +68,20 @@ void main() {
     }
     expect(scene.zoom, closeTo(1, 0.002));
     paintAll(scene, size, f);
+  });
+
+  test('warp: the planet stays clear of the header and the PC side panels', () {
+    // Phone: low on the right edge, below the header and its buttons.
+    final (pc, pr) = WarpPlanet.place(const Size(390, 844))!;
+    expect(pc.dy - pr * 0.6, greaterThan(844 * 0.5));
+    // PC: in the middle column (the side panels cover ~20% each side).
+    for (final size in const [Size(1400, 900), Size(1536, 864), Size(1920, 1080)]) {
+      final (c, r) = WarpPlanet.place(size)!;
+      expect(c.dx + r * 2.2, lessThan(size.width * 0.78), reason: '$size');
+      expect(c.dx - r * 2.2, greaterThan(size.width * 0.2), reason: '$size');
+    }
+    // The settings card is too small for it.
+    expect(WarpPlanet.place(const Size(132, 132)), isNull);
   });
 
   test('warp: uniforms are all finite', () async {

@@ -39,7 +39,9 @@ class WarpStrip {
   }();
   final ui.Path _top = ui.Path(), _bot = ui.Path(), _shape = ui.Path();
   final ui.Paint _paint = ui.Paint();
-  static final ui.Paint _add = ui.Paint()..blendMode = ui.BlendMode.plus;
+  static final ui.Paint _add = ui.Paint()
+    ..blendMode = ui.BlendMode.plus
+    ..color = const ui.Color(0xFFFFFFFF);
 
   // Band colours: deep bass magenta → violet → blue → teal → icy air.
   static const List<int> _bandRgb = [
@@ -183,29 +185,30 @@ class WarpStrip {
       final fade = ((0.95 - z) / 0.2).clamp(0.0, 1.0) * (dist < 0.9 ? 1.0 : (1.05 - dist) / 0.15);
       final a = fade * (0.35 + 0.65 * lvl) * (0.7 + 0.3 * _seed[i]);
       if (a < 0.02) continue;
-      final th = unit * (0.6 + 1.6 * (1 - z) + 1.2 * lvl);
+      // Thin, needle-like streaks with a pointed bright head.
+      final th = math.max(0.5, unit * (0.3 + 0.75 * (1 - z) + 0.45 * lvl));
       var tail = tx;
-      if ((hx - tx).abs() < th * 1.5) tail = hx - _side[i] * th * 1.5;
+      if ((hx - tx).abs() < th * 6) tail = hx - _side[i] * th * 6;
       final o = nv * 2;
       _pos[o] = tail;
       _pos[o + 1] = y;
       _pos[o + 2] = hx;
       _pos[o + 3] = y - th;
-      _pos[o + 4] = hx + _side[i] * th * 0.8;
+      _pos[o + 4] = hx + _side[i] * th * 2.5;
       _pos[o + 5] = y;
       _pos[o + 6] = hx;
       _pos[o + 7] = y + th;
       final rgb = _bandRgb[b];
-      _col[nv] = _argb(a * (0.15 + 0.5 * _warp), rgb);
-      _col[nv + 1] = _argb(a * 0.35, rgb);
+      _col[nv] = _argb(0, rgb);
+      _col[nv + 1] = _argb(a * 0.5, rgb);
       _col[nv + 2] = _argb(a, _headRgb[b]);
-      _col[nv + 3] = _argb(a * 0.35, rgb);
+      _col[nv + 3] = _argb(a * 0.5, rgb);
       nv += 4;
     }
     if (nv > 0) {
       final verts = ui.Vertices.raw(ui.VertexMode.triangles, Float32List.sublistView(_pos, 0, nv * 2),
           colors: Int32List.sublistView(_col, 0, nv), indices: Uint16List.sublistView(_idx, 0, nv ~/ 4 * 6));
-      canvas.drawVertices(verts, ui.BlendMode.dst, _add);
+      canvas.drawVertices(verts, ui.BlendMode.modulate, _add);
       verts.dispose();
     }
 
@@ -276,12 +279,12 @@ class WarpStrip {
     canvas.translate(cx, cy);
     canvas.scale(core);
     _paint.shader = ui.Gradient.radial(ui.Offset.zero, 1, const [
-      ui.Color(0xFFFFFFFF),
-      ui.Color(0xAAFF8AD8),
-      ui.Color(0x33B45CFF),
+      ui.Color(0xFFFFE6F6),
+      ui.Color(0x88FF6AD0),
+      ui.Color(0x22B45CFF),
       ui.Color(0x00000000),
-    ], const [0, 0.18, 0.5, 1]);
-    _paint.color = ui.Color.fromRGBO(255, 255, 255, (0.75 + 0.25 * _kick).clamp(0.0, 1.0));
+    ], const [0, 0.12, 0.45, 1]);
+    _paint.color = ui.Color.fromRGBO(255, 255, 255, (0.5 + 0.35 * _kick).clamp(0.0, 1.0));
     canvas.drawCircle(ui.Offset.zero, 1, _paint);
     canvas.restore();
     final flareW = w * (0.18 + 0.30 * _kick + 0.12 * _warp);
