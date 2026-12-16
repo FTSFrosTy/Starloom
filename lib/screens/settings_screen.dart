@@ -10,6 +10,7 @@ import '../models/models.dart';
 import '../services/auto_lyrics.dart';
 import '../services/listen_log.dart';
 import '../services/online_lyrics.dart';
+import '../services/spotify_history.dart';
 import '../services/app_scope.dart';
 import '../services/updater.dart';
 import '../services/youtube_account.dart';
@@ -316,10 +317,14 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
             if (ListenLog.instance != null)
-              const _Section(
+              _Section(
                 title: 'Listening history',
                 seed: 1013,
-                children: [_ListeningHistory()],
+                children: [
+                  const _ListeningHistory(),
+                  // Spotify's export is a folder of files: PC only.
+                  if (!Platform.isIOS) const _SpotifyImport(),
+                ],
               ),
             if (AutoLyrics.instance.supported)
               const _Section(
@@ -923,6 +928,162 @@ class _ListeningHistoryState extends State<_ListeningHistory> {
               onTap: (s?.listens ?? 0) == 0 ? null : _delete,
             ),
           ]),
+        ],
+      ),
+    );
+  }
+}
+
+/// Settings → Listening history → Import Spotify history (PC only). Reads
+/// Spotify's Extended Streaming History folder on this PC; nothing is
+/// uploaded.
+class _SpotifyImport extends StatefulWidget {
+  const _SpotifyImport();
+
+  @override
+  State<_SpotifyImport> createState() => _SpotifyImportState();
+}
+
+class _SpotifyImportState extends State<_SpotifyImport> {
+  String? _phase;
+  double _progress = 0;
+  SpotifyImportReport? _report;
+  String? _error;
+
+  Future<void> _pick() async {
+    final library = AppScope.of(context).library;
+    final dir = await fs.getDirectoryPath(confirmButtonText: 'Use this folder');
+    if (dir == null || !mounted) return;
+    setState(() {
+      _phase = 'Reading';
+      _progress = 0;
+      _report = null;
+      _error = null;
+    });
+    try {
+      final result = await readSpotifyFolderInBackground(dir, library.songs, onProgress: (phase, f) {
+        if (!mounted) return;
+        setState(() {
+          _phase = phase;
+          _progress = f;
+        });
+      });
+      if (result == null) {
+        _error = 'No Streaming_History_Audio files in that folder. Pick my_spotify_data, '
+            'or the "$spotifyHistoryFolder" folder inside it.';
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _phase = 'Saving';
+          _progress = 0;
+        });
+      }
+      final report = await saveSpotifyImport(ListenLog.instance!, result, onProgress: (f) {
+        if (mounted) setState(() => _progress = f);
+      });
+      _report = report;
+    } catch (e) {
+      _error = 'Couldn\'t import: $e';
+    } finally {
+      if (mounted) setState(() => _phase = null);
+    }
+  }
+
+  static String _n(int v) => v.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  static String _date(DateTime d) => '${_months[d.month - 1]} ${d.day} ${d.year}';
+
+  static String _time(DateTime d) {
+    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    return '$h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  static String _len(int ms) {
+    final s = (ms / 1000).round();
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  static String _record(SpotifyCheckRecord? r) {
+    if (r == null) return '-';
+    final s = r.localStart;
+    return '"${r.title}" ${_date(s)}, ${_time(s)} to ${_time(r.localEnd)}, played ${_len(r.msPlayed)}';
+  }
+
+  List<Widget> _summary(SpotifyImportReport r) {
+    final small = TextStyle(color: Clay.ash, fontSize: 12.5);
+    String day(int? ms) => ms == null ? '?' : _date(DateTime.fromMillisecondsSinceEpoch(ms));
+    return [
+      const SizedBox(height: 8),
+      Text(
+        '${_n(r.records)} records read from ${r.files} ${r.files == 1 ? 'file' : 'files'}. '
+        '${_n(r.listens)} songs kept (${_n(r.added)} new)'
+        '${r.listens > 0 ? ', ${day(r.firstMs)} to ${day(r.lastMs)}' : ''}.',
+        style: TextStyle(color: Clay.bone, fontSize: 13.5),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        'Skipped: ${_n(r.podcasts)} podcast/audiobook, ${_n(r.noName)} with no song name'
+        '${r.duplicates > 0 ? ', ${_n(r.duplicates)} repeated in the export' : ''}'
+        '${r.badTime > 0 ? ', ${_n(r.badTime)} with no time' : ''}.\n'
+        'Local files: ${_n(r.localFiles)} kept, ${_n(r.localNoTitle)} with no title (left out).\n'
+        'Songs: ${_n(r.distinctSongs)} different, ${_n(r.matchedSongs)} found in your library, '
+        '${_n(r.unmatchedSongs)} not (they still count, they just can\'t play).'
+        '${r.badFiles.isEmpty ? '' : '\nCouldn\'t read: ${r.badFiles.join(', ')}'}',
+        style: small,
+      ),
+      if (r.topArtists.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Check (raw records, all lengths, times in this PC\'s time zone)', style: TextStyle(color: Clay.bone, fontSize: 13)),
+        for (final a in r.topArtists)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${a.artist}: ${_n(a.records)}\n  first ${_record(a.first)}\n  last ${_record(a.last)}',
+              style: small,
+            ),
+          ),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _phase != null;
+    final r = _report;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Spotify history', style: TextStyle(color: Clay.bone, fontSize: 15)),
+          const SizedBox(height: 4),
+          Text(
+            'Ask Spotify for your Extended Streaming History (Account › Privacy), then pick the my_spotify_data folder. '
+            'It\'s read on this PC and never uploaded. Only time, song, artist, album and time played are kept. '
+            'Importing again adds nothing twice.',
+            style: TextStyle(color: Clay.ash, fontSize: 12.5),
+          ),
+          const SizedBox(height: 8),
+          ClayButton(
+            label: busy ? 'Importing…' : 'Import Spotify history',
+            icon: Icons.history_rounded,
+            seed: 1017,
+            onTap: busy ? null : _pick,
+          ),
+          if (busy) ...[
+            const SizedBox(height: 8),
+            Text('$_phase… ${(_progress * 100).round()}%', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+            const SizedBox(height: 4),
+            LinearProgressIndicator(value: _progress.clamp(0.0, 1.0), minHeight: 6, color: Clay.candle, backgroundColor: Clay.bruise),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(color: Clay.rose, fontSize: 12.5)),
+          ],
+          if (r != null && !busy) ..._summary(r),
         ],
       ),
     );
