@@ -8,6 +8,7 @@ import 'package:flutter/painting.dart';
 import '../../theme/palette.dart';
 import '../scene.dart';
 import 'haze_bowl.dart';
+import 'haze_story.dart';
 import 'haze_strip.dart';
 import 'haze_wisps.dart';
 
@@ -67,6 +68,10 @@ class HazeScene extends Scene {
   int _nextSpark = 0;
 
   final HazeStrip _strip = HazeStrip();
+
+  /// Acts, smoke rings, the drop's eruption and vortex, smoke shapes.
+  @visibleForTesting
+  final HazeStory story = HazeStory();
   final HazeWisps _wisps = HazeWisps();
   final Paint _p = Paint();
   final Paint _glint = Paint()
@@ -201,9 +206,11 @@ class HazeScene extends Scene {
     if (_kicks < 0 || f.kicks < _kicks) _kicks = f.kicks;
     if (_snares < 0 || f.snares < _snares) _snares = f.snares;
     if (_hats < 0 || f.hats < _hats) _hats = f.hats;
+    var kickHit = 0.0;
     if (f.kicks > _kicks) {
       _kicks = f.kicks;
-      _onKick(f.kick.clamp(0.4, 1.0) * math.max(0.3, play));
+      kickHit = f.kick.clamp(0.4, 1.0) * math.max(0.3, play);
+      _onKick(kickHit);
     }
     if (f.snares > _snares) {
       _snares = f.snares;
@@ -217,6 +224,11 @@ class HazeScene extends Scene {
     _w1Age += dt;
     _w2Age += dt;
     _fAge += dt;
+
+    final (_, bw) = bowlFor(_size, sink: _sinkEased);
+    story.step(dt,
+        play: play, lift: f.lift, kick: play > 0.4 ? kickHit : 0, lx: _lx, ly: _ly, coalW: bw / _size.height * 0.17, aspect: _aspect);
+    _moon = 0.8 + 0.12 * math.sin(_clock * 0.23) + 0.08 * math.sin(_clock * 0.61 + 1.3);
 
     _stepMotes(dt, play);
     _stepSparks(dt);
@@ -287,6 +299,10 @@ class HazeScene extends Scene {
       final dx = _mx[i] - _lx;
       final dy = _my[i] - _ly;
       vy += 0.04 * math.exp(-dx * dx / 0.02) * (dy > 0 ? 1 : 0.3);
+      // The drop's vortex carries them round the bowl.
+      final (wx, wy) = story.swirlAt(_mx[i], _my[i]);
+      vx += wx / math.max(0.4, _ms[i]);
+      vy += wy / math.max(0.4, _ms[i]);
       // The kick wave nudges motes outwards.
       final d = math.sqrt(dx * dx + dy * dy);
       if (push > 0.01 && d > 0.001) {
@@ -326,7 +342,7 @@ class HazeScene extends Scene {
     // uLight
     put(_lx);
     put(_ly);
-    put(_flare);
+    put(math.min(1.3, _flare + 0.45 * story.erupt));
     put(_swell);
     // uWave
     put(math.min(_w1Age, 9));
@@ -348,6 +364,54 @@ class HazeScene extends Scene {
     put(0);
     put(_sway);
     put(0);
+    final s = story;
+    // uAct: plum, red velvet, moonlight weights; moonlight strength.
+    put(s.weights[0]);
+    put(s.weights[1]);
+    put(s.weights[2]);
+    put(_moon);
+    // uVort: centre, winding, strength.
+    put(s.vortexX);
+    put(s.vortexY);
+    put(s.spin);
+    put(s.vortex);
+    // uRing0..3: centre, radius, alpha.
+    for (var r = 0; r < HazeStory.ringCount; r++) {
+      final a = s.ringAlpha(r);
+      put(s.rx[r]);
+      put(s.ry[r]);
+      put(s.rr[r]);
+      put(a);
+    }
+    // uShape: centre, size, envelope; uShape2: kind, turn, erosion, eruption.
+    put(s.shapeX);
+    put(s.shapeY);
+    put(s.shapeSize);
+    put(s.shapeEnv);
+    put(s.shapeKind.toDouble());
+    put(s.shapeRot + s.shapeAge.clamp(0.0, 10.0) * 0.12);
+    put(s.shapeErode);
+    put(s.erupt);
+  }
+
+  // Moonlight through the window: slow clouds passing outside.
+  double _moon = 0.9;
+
+  /// The slatted moonbeam at (x, y), 0..1 (matches haze.frag).
+  double _beam(double x, double y) {
+    const bdx = 0.418, bdy = -0.908; // normalize(0.46, -1)
+    final ox = -0.5 * _aspect - 0.06, oy = 1.10;
+    final vx = x - ox, vy = y - oy;
+    final along = vx * bdx + vy * bdy;
+    if (along < 0) return 0;
+    final across = vx * -bdy + vy * bdx;
+    final u = across / (1 + 0.35 * along);
+    final ww = 0.20 + 0.10 * math.min(_aspect, 1.6);
+    if (u < 0.02 || u > ww) return 0;
+    final s = 0.5 + 0.5 * math.cos(u * 2 * math.pi * 11 / ww);
+    final slat = ((s - 0.15) / 0.4).clamp(0.0, 1.0);
+    final fall = math.min(1.0, along / 0.25) * math.exp(-along * 0.55);
+    return slat * fall;
   }
 
   /// Heat lightning: a quick double flicker.
@@ -364,7 +428,10 @@ class HazeScene extends Scene {
     if (size.isEmpty) return;
     final w = size.width, h = size.height;
     Offset at(double x, double y) => Offset(w / 2 + x * h, h - y * h);
-    final glow = 1 + 0.9 * _flare + 0.1 * _breath;
+    final glow = 1 + 0.9 * _flare + 0.1 * _breath + 0.6 * story.erupt;
+    final wR = story.weights[1], wM = story.weights[2];
+    final moteFar = Color.lerp(Color.lerp(const Color(0xFFC8B4F0), const Color(0xFFE8A0A8), wR / math.max(1e-3, 1 - wM))!,
+        const Color(0xFFB8D0FF), wM)!;
     final scale = (h / 844).clamp(0.6, 1.6);
 
     // Dust motes drifting in the light; hats make them sparkle.
@@ -373,13 +440,15 @@ class HazeScene extends Scene {
       final d2 = dx * dx + dy * dy;
       final lit = glow / (1 + 16 * d2);
       final tw = 0.75 + 0.25 * math.sin(_clock * 1.7 + _mSeed[i] * 7);
-      final sp = _mSpark[i] * (0.12 + 0.88 * math.min(1.0, lit * 1.6));
-      final a = ((lit * 0.6 * tw + sp * 0.9) * (dy > -0.02 ? 1 : 0.4)).clamp(0.0, 1.0);
+      // Dust caught in the moonbeams shines cold.
+      final mb = wM > 0.01 ? _beam(_mx[i], _my[i]) * wM * _moon : 0.0;
+      final sp = _mSpark[i] * (0.12 + 0.88 * math.min(1.0, lit * 1.6 + mb));
+      final a = ((lit * 0.6 * tw + mb * 0.7 * tw + sp * 0.9) * (dy > -0.02 ? 1 : 0.4)).clamp(0.0, 1.0);
       if (a < 0.03) continue;
       final o = at(_mx[i], _my[i]);
       final r = (0.55 + 0.5 * _ms[i]) * scale;
       final warmth = (lit * 1.3).clamp(0.0, 1.0);
-      final c = Color.lerp(const Color(0xFFC8B4F0), const Color(0xFFFFD49A), warmth)!;
+      final c = Color.lerp(moteFar, const Color(0xFFFFD49A), warmth * (1 - 0.6 * math.min(1.0, mb * 2)))!;
       if (sp > 0.25) {
         _p
           ..blendMode = BlendMode.plus
@@ -406,6 +475,9 @@ class HazeScene extends Scene {
     _wisps.paint(canvas, w, h, _clock, _lx, _ly, glow, _swell, _w1Str * math.exp(-_w1Age * 2.2), _w1Age, _warm);
     _paintIncense(canvas, size, rim, bw);
     HazeBowl.instance.paint(canvas, rim, bw, glow: glow, time: f.time, detail: bw >= 34 ? 1 : 0);
+
+    // The drop's fountain of embers.
+    story.paintEmbers(canvas, w, h, scale);
 
     // Sparks thrown up by the kick.
     for (var j = 0; j < _nSparks; j++) {

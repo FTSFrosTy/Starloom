@@ -27,6 +27,14 @@ uniform vec4 uWave;    // kick wave 1: age, strength; wave 2: age, strength
 uniform vec4 uFlash;   // snare heat lightning: x, y, intensity, radius
 uniform vec4 uMood;    // warmth (lift), breath (phase), rays, floor y
 uniform vec4 uDrift;   // smoke clock, 0, bass sway, 0
+uniform vec4 uAct;     // act weights: candlelit plum, red velvet, moonlight; moon strength
+uniform vec4 uVort;    // drop vortex: centre x, y, winding (rad), strength
+uniform vec4 uRing0;   // smoke rings: centre x, y, radius, alpha
+uniform vec4 uRing1;
+uniform vec4 uRing2;
+uniform vec4 uRing3;
+uniform vec4 uShape;   // smoke shape: centre x, y, size, envelope
+uniform vec4 uShape2;  // kind, turn, erosion, drop eruption
 
 out vec4 fragColor;
 
@@ -86,6 +94,57 @@ float fbm5(vec2 p) {
   return s / 0.96875;
 }
 
+// Three act palettes, mixed by the act weights.
+vec3 act3(vec3 plum, vec3 red, vec3 moon) {
+  return plum * uAct.x + red * uAct.y + moon * uAct.z;
+}
+
+// A smoke ring: a torus seen from just below, lit from the bowl under it.
+// Returns (density, lit density).
+vec2 smokeRing(vec2 p, vec4 R, float t) {
+  if (R.w < 0.004) return vec2(0.0);
+  vec2 d = p - R.xy;
+  vec2 e = vec2(d.x, d.y / 0.38);
+  float rr = length(e);
+  float th = 0.30 * R.z + 0.008;
+  float dr = rr - R.z;
+  if (abs(dr) > th * 3.0) return vec2(0.0);
+  vec2 dir = e / max(rr, 1e-4);
+  // Rolling billows round the torus, and a soft, torn outline.
+  float n = noise(dir * 2.6 + R.xy * 9.0 + vec2(t * 0.6, -t * 0.4) + dr * 30.0);
+  float k = dr / (th * (0.75 + 0.5 * n));
+  float dens = exp(-k * k * 1.4) * (0.65 + 0.6 * n) * R.w;
+  // Front (lower) half nearer the coals: lit; back half in its own shadow.
+  float lit = 0.35 + 0.65 * smoothstep(0.4, -0.9, dir.y) + 0.35 * smoothstep(0.0, -1.0, k);
+  return vec2(dens, dens * lit);
+}
+
+// Distance (in shape units) to the abstract shape the smoke draws.
+float shapeDist(vec2 q, float kind) {
+  if (kind < 0.5) {
+    // An infinity loop (lemniscate).
+    q *= 1.15;
+    float r2 = dot(q, q);
+    float F = r2 * r2 - (q.x * q.x - q.y * q.y);
+    vec2 g = vec2(4.0 * q.x * r2 - 2.0 * q.x, 4.0 * q.y * r2 + 2.0 * q.y);
+    return abs(F) / max(length(g), 0.35) / 1.15;
+  } else if (kind < 1.5) {
+    // A five-petal rose.
+    float r = length(q);
+    float a = atan(q.y, q.x + 1e-5);
+    return abs(r - 0.95 * abs(cos(2.5 * a))) * 0.6;
+  } else if (kind < 2.5) {
+    // A spiral, two and a half turns.
+    float r = length(q);
+    float a = atan(q.y, q.x + 1e-5) / 6.2832;
+    float v = r * 2.6 - a;
+    return abs(fract(v + 0.5) - 0.5) / 2.6 + max(r - 1.0, 0.0);
+  }
+  // A braid: two strands crossing.
+  float s = 0.38 * sin(q.x * 3.4);
+  return min(abs(q.y - s), abs(q.y + s)) + max(abs(q.x) - 1.05, 0.0);
+}
+
 void main() {
   vec2 fc = FlutterFragCoord().xy;
   float H = max(uSize.y, 1.0);
@@ -118,6 +177,17 @@ void main() {
     ring += uWave.w * exp(-a2 * 2.0) * smoothstep(0.0, 0.12, a2) * exp(-e2 * e2);
   }
   vec2 ps = p - dir * ring * 0.06;
+  // The drop's vortex: the smoke winds round the bowl, tightest close in.
+  if (uVort.z > 0.01) {
+    vec2 vq = ps - uVort.xy;
+    vq.y *= 1.6;
+    float vr = length(vq);
+    float ang = uVort.z * exp(-vr * 3.2) * min(1.0, vr / 0.03);
+    float ca = cos(ang), sa = sin(ang);
+    vq = vec2(ca * vq.x - sa * vq.y, sa * vq.x + ca * vq.y) * (1.0 + 0.10 * uVort.w * exp(-vr * 2.0));
+    vq.y /= 1.6;
+    ps = uVort.xy + vq;
+  }
   // The 808 sways the whole body of smoke a little.
   ps.x += sway * 0.02 * sin(p.y * 3.0 + t * 0.7);
 
@@ -128,19 +198,45 @@ void main() {
 
   // The light changes colour with distance: amber by the coals, rose
   // further out, violet in the far corners. Drops push the warmth out.
-  vec3 amber = mix(vec3(1.00, 0.46, 0.22), vec3(1.00, 0.56, 0.28), warm);
-  vec3 rose = mix(vec3(0.78, 0.24, 0.58), vec3(0.92, 0.30, 0.50), warm);
-  vec3 vio = vec3(0.50, 0.28, 0.85);
+  vec3 amber = mix(act3(vec3(1.00, 0.46, 0.22), vec3(1.00, 0.30, 0.13), vec3(1.00, 0.50, 0.26)),
+                   act3(vec3(1.00, 0.56, 0.28), vec3(1.00, 0.40, 0.16), vec3(1.00, 0.58, 0.32)), warm);
+  vec3 rose = mix(act3(vec3(0.78, 0.24, 0.58), vec3(0.86, 0.10, 0.20), vec3(0.50, 0.34, 0.70)),
+                  act3(vec3(0.92, 0.30, 0.50), vec3(0.95, 0.16, 0.22), vec3(0.62, 0.40, 0.70)), warm);
+  vec3 vio = act3(vec3(0.50, 0.28, 0.85), vec3(0.60, 0.08, 0.24), vec3(0.24, 0.38, 0.80));
   float reach = 1.0 + 0.35 * warm + 0.25 * flare;
   vec3 warmCol = mix(amber, rose, smoothstep(0.01 * reach, 0.17 * reach, dl));
   warmCol = mix(warmCol, vio, smoothstep(0.30 * reach, 0.95 * reach, dl));
-  vec3 shadowCol = vec3(0.028, 0.012, 0.046);
-  vec3 ambCol = mix(vec3(0.21, 0.11, 0.36), vec3(0.25, 0.11, 0.31), warm);
-  vec3 flashCol = vec3(0.80, 0.66, 1.00);
+  vec3 shadowCol = act3(vec3(0.028, 0.012, 0.046), vec3(0.040, 0.007, 0.014), vec3(0.008, 0.016, 0.040));
+  vec3 ambCol = mix(act3(vec3(0.21, 0.11, 0.36), vec3(0.30, 0.05, 0.09), vec3(0.09, 0.15, 0.32)),
+                    act3(vec3(0.25, 0.11, 0.31), vec3(0.34, 0.06, 0.08), vec3(0.12, 0.15, 0.32)), warm);
+  vec3 flashCol = act3(vec3(0.80, 0.66, 1.00), vec3(1.00, 0.60, 0.55), vec3(0.70, 0.84, 1.00));
+  vec3 moonCol = vec3(0.62, 0.78, 1.00);
+  float erupt = uShape2.w;
 
   // ---- the room behind the smoke --------------------------------------
-  vec3 col = mix(vec3(0.010, 0.006, 0.018), vec3(0.026, 0.012, 0.042), smoothstep(0.0, 1.0, p.y));
+  vec3 col = mix(act3(vec3(0.010, 0.006, 0.018), vec3(0.016, 0.004, 0.006), vec3(0.004, 0.008, 0.020)),
+                 act3(vec3(0.026, 0.012, 0.042), vec3(0.036, 0.008, 0.014), vec3(0.012, 0.022, 0.050)), smoothstep(0.0, 1.0, p.y));
   col += warmCol * I * 0.28;
+  float halfW = 0.5 * uMisc.z;
+
+  // Candlelit plum: far-off candles, out of focus, behind the smoke.
+  if (uAct.x > 0.01) {
+    vec3 bk = vec3(0.0);
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float hx = fract(sin(fi * 12.9898 + 3.7) * 43758.547);
+      float hy = fract(hx * 17.13), hr = fract(hx * 31.71);
+      vec2 c = vec2((fi / 6.0 - 0.5 + (hx - 0.5) * 0.12) * 2.0 * halfW * 0.92, 0.10 + 0.34 * hy);
+      if (abs(c.x - L.x) < 0.12) c.y += 0.30;
+      float r = 0.010 + 0.022 * hr;
+      float dd = length(p - c) / r;
+      float disc = smoothstep(1.0, 0.82, dd) * (0.55 + 0.45 * smoothstep(0.55, 0.95, dd));
+      float fl = 0.75 + 0.25 * sin(uTime * (1.3 + hx * 1.7) + fi * 2.1);
+      bk += vec3(1.0, 0.62, 0.30) * (disc * 0.22 + 0.06 * exp(-dd * 1.1)) * fl;
+    }
+    col += bk * uAct.x;
+  }
+
 
   // The floor the bowl stands on, with a pool of light around it.
   float fdep = max(floorY - p.y, 0.0);
@@ -187,6 +283,22 @@ void main() {
   float plume = exp(-px * px / (pw * pw)) * smoothstep(-0.01, 0.05, aboveL) * (1.0 - 0.5 * smoothstep(0.25, 0.9, aboveL));
   float dM = smoothstep(thresh, thresh + 0.11, nM) * (0.35 + 0.65 * upper + 0.5 * low);
   dM = clamp(max(dM, plume * smoothstep(0.3, 0.7, nM) * (0.85 + 0.3 * sw)), 0.0, 1.0);
+  // The smoke drawing a shape for a few seconds, then tearing apart.
+  float shD = 0.0;
+  if (uShape.w > 0.01) {
+    vec2 sq = (ps - uShape.xy) / max(uShape.z, 0.01);
+    if (dot(sq, sq) < 3.0) {
+      float er = uShape2.z;
+      sq += W * (0.35 + 1.4 * er);
+      float ca = cos(uShape2.y), sa = sin(uShape2.y);
+      sq = vec2(ca * sq.x - sa * sq.y, sa * sq.x + ca * sq.y) * (1.0 - 0.18 * er);
+      float sd = shapeDist(sq, uShape2.x);
+      float wd = 0.085 + 0.12 * er;
+      shD = exp(-sd * sd / (wd * wd)) * uShape.w;
+      shD *= clamp(0.80 + 0.9 * (nM - 0.45) + 0.5 * (ero - 0.5) - 0.8 * er, 0.0, 1.0);
+      dM = max(dM, shD);
+    }
+  }
   // Light reaching this bit of smoke: march a few taps toward the
   // embers (thick smoke in between shades it) and one up toward the
   // dim room light.
@@ -203,7 +315,21 @@ void main() {
           + mix(amber, rose, 0.4) * near * glow * 0.32;
   col = mix(col, cM, dM * 0.94);
   col += mix(warmCol, vec3(1.0, 0.86, 0.78), 0.35) * edge * trans * I * 0.28 * (0.4 + 0.6 * upper);
-  col += vec3(0.62, 0.52, 0.95) * edge * (1.0 - occU) * 0.03 * (0.3 + p.y);
+  col += act3(vec3(0.62, 0.52, 0.95), vec3(0.95, 0.45, 0.50), vec3(0.55, 0.70, 1.0)) * edge * (1.0 - occU) * 0.03 * (0.3 + p.y);
+  // The shape glows softly so it reads up in the dim room.
+  col += mix(ambCol * 1.8, flashCol * 0.5, 0.4) * shD * 0.45;
+
+  // Smoke rings from the kicks.
+  vec2 rg = smokeRing(ps, uRing0, t) + smokeRing(ps, uRing1, t) + smokeRing(ps, uRing2, t) + smokeRing(ps, uRing3, t);
+  float rD = clamp(rg.x, 0.0, 1.0);
+  if (rD > 0.002) {
+    float rl = rg.y / max(rg.x, 1e-3);
+    float Ir = glow * (0.30 + 0.70 / (1.0 + 8.0 * dl * dl));
+    vec3 cR = shadowCol + ambCol * (0.9 + 0.9 * p.y) * (0.6 + 0.4 * rl) + mix(rose, amber, 0.55) * Ir * rl * 1.5
+            + flashCol * 0.10 * rl * rl;
+    col = mix(col, cR, rD * 0.92);
+    dM = max(dM, rD);
+  }
 
   // Fine threads: thin wisps that wind along the warped flow, brightest
   // where the light reaches them. Stretched up, like rising smoke.
@@ -244,13 +370,51 @@ void main() {
     col += mix(amber, rose, 0.25) * sh * cone * fall * haze * rays * glow * pulse * (0.35 + 0.65 * trans) * 0.5;
   }
 
+  // Red velvet: heavy curtains drawn at both sides of the room.
+  if (uAct.y > 0.01) {
+    float cw = 0.045 + 0.07 * clamp(uMisc.z - 0.5, 0.0, 1.0);
+    float ax = abs(p.x);
+    float edgeX = halfW - cw - 0.012 * sin(p.y * 7.0 + sign(p.x) * 1.7) - 0.02 * smoothstep(0.55, 1.0, p.y);
+    float on = smoothstep(edgeX - 0.004, edgeX + 0.004, ax);
+    float fold = sin((ax - edgeX) * 120.0 + 1.6 * sin(p.y * 2.3 + sway * 0.6 + t * 0.08) + 0.4 * sin(p.y * 6.1));
+    float sh = 0.5 + 0.5 * fold;
+    vec3 vel = vec3(0.075, 0.006, 0.016) * (0.25 + 0.75 * sh) + vec3(0.62, 0.10, 0.13) * sh * sh * sh * (0.06 + 0.5 * I);
+    vel *= 0.55 + 0.45 * smoothstep(0.0, 0.5, p.y);
+    col = mix(col, vel, on * uAct.y * 0.9);
+  }
+
+  // Moonlight: slatted beams through an unseen window, high on the left,
+  // lit up wherever smoke drifts through them.
+  if (uAct.z > 0.01) {
+    vec2 bd = vec2(0.418, -0.908);
+    vec2 bv = p - vec2(-halfW - 0.06, 1.10);
+    float along = dot(bv, bd);
+    float across = dot(bv, vec2(-bd.y, bd.x));
+    float u = across / (1.0 + 0.35 * along);
+    float ww = 0.14 + 0.07 * min(uMisc.z, 1.6);
+    float win = smoothstep(0.02, 0.035, u) * smoothstep(ww, ww - 0.015, u);
+    float sl = 0.5 + 0.5 * cos(u * 6.2832 * 6.0 / ww);
+    float slat = 0.25 + 0.75 * smoothstep(0.1, 0.75, sl);
+    float fall = smoothstep(0.0, 0.35, along) * exp(-along * 0.7);
+    float beam = win * slat * fall * uAct.w;
+    float dens = max(dM, 0.7 * dF);
+    col += moonCol * beam * (0.012 + 0.50 * dens * dens + 0.35 * edge) * uAct.z;
+    // A pale patch where it lands on the floor.
+    col += moonCol * win * slat * smoothstep(floorY + 0.01, floorY - 0.03, p.y) * 0.05 * uAct.w * uAct.z;
+  }
+
   // Near layer: big soft shapes drifting past in front, barely lit.
   vec2 qN = ps * 0.8 * bil + vec2(23.3, 32.0) - vec2(0.0, t * 0.085 * 0.8) + W.yx * warpAmt * 0.7;
   float nN = fbm3(qN);
   float dN = smoothstep(thresh + 0.1, thresh + 0.4, nN) * (0.35 + 0.65 * upper);
-  float oN = smoothstep(thresh + 0.1, thresh + 0.4, fbm2(qN + toL * 0.12));
+  // (Its shading reads its own density: the near layer is too soft to
+  // need a separate tap toward the light.)
+  float oN = smoothstep(thresh + 0.1, thresh + 0.4, nN + 0.08);
   vec3 cN = shadowCol * 0.7 + ambCol * 0.15 + warmCol * I * exp(-oN * 1.5) * 0.45;
   col = mix(col, cN, dN * 0.45);
+
+  // The drop's eruption: a hot bloom low over the coals (local).
+  col += amber * erupt * (0.55 / (1.0 + 60.0 * dl * dl)) * (0.4 + 0.6 * max(dM, 0.3));
 
   // Kick ring: a faint warm edge where the wave passes.
   col += warmCol * ring * 0.03 * dM;
