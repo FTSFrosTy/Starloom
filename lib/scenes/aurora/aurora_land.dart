@@ -40,7 +40,8 @@ class AuroraPeak {
   final Float32List grain;
   final double top, base, snowLine, left, right;
 
-  /// 0 = the hazy far range, 1 = the big peaks, 2 = snowy foothills.
+  /// 0 = the hazy far range, 1 = the big peaks, 2 = snowy foothills,
+  /// 3 = the dark nearer range.
   final int layer;
 
   /// How far back it stands (0 front .. 1 back): more mist, less contrast.
@@ -71,6 +72,7 @@ class AuroraLand {
   /// Streaks of polish across the ice that break up the reflection
   /// (pairs of points for PointMode.lines).
   late final Float32List streaks;
+  late final Float32List cracks;
   double bankTop = 0;
 
   /// Line widths scale with the screen (a 132 px card vs a 1400 px PC).
@@ -110,6 +112,17 @@ class AuroraLand {
       peaks.add(_cone(xs[i], horizon + 3, hs[i], hw * (0.75 + 0.45 * rnd.nextDouble()), hw * (0.75 + 0.45 * rnd.nextDouble()), rnd, 1)
         ..depth = nm < 2 ? 0 : 0.55 * (1 - j / (nm - 1)));
       j++;
+    }
+
+    // The nearer range: low, broad, dark craggy knolls in front of the big
+    // peaks (for depth), higher toward the sides so the middle stays open.
+    final nn = math.max(4, (2.6 + 3.2 * a).round());
+    for (var i = 0; i < nn; i++) {
+      final x = w * (-0.04 + 1.08 * (i + 0.5) / nn) + (rnd.nextDouble() - 0.5) * w / nn * 0.6;
+      final edge = ((x / w - 0.5).abs() * 2).clamp(0.0, 1.0);
+      final ht = h * (0.028 + 0.055 * math.pow(edge, 1.3) + 0.022 * rnd.nextDouble());
+      final hw = math.max(ht * 2.0, w / nn * 0.62);
+      peaks.add(_cone(x, horizon + 3, ht, hw * (0.7 + 0.5 * rnd.nextDouble()), hw * (0.7 + 0.5 * rnd.nextDouble()), rnd, 3)..depth = 0);
     }
 
     // The far shore: a thin dark strip of land with a lit snowy lip,
@@ -152,16 +165,34 @@ class AuroraLand {
       }
     }
 
+    // Polish streaks: denser and thinner near the far shore (perspective).
     final st = <double>[];
     final rs = math.Random(41);
-    for (var i = 0; i < 14; i++) {
-      final k = math.pow((i + 0.5 + 0.4 * rs.nextDouble()) / 14, 1.7).toDouble();
-      final y = horizon + unit * 4 + (h - horizon) * 0.7 * k;
-      final x0 = rs.nextDouble() * w * 0.8 - w * 0.1;
-      final len = w * (0.15 + 0.45 * rs.nextDouble()) * (0.6 + k);
-      st.addAll([x0, y, x0 + len, y]);
+    const ns = 34;
+    for (var i = 0; i < ns; i++) {
+      final k = math.pow((i + 0.5 + 0.6 * rs.nextDouble()) / ns, 1.8).toDouble();
+      final y = horizon + unit * 3 + (h - horizon) * 0.72 * k;
+      final x0 = rs.nextDouble() * w * 1.1 - w * 0.2;
+      final len = w * (0.08 + 0.4 * rs.nextDouble()) * (0.5 + k);
+      final tilt = (rs.nextDouble() - 0.5) * unit * 3 * k;
+      st.addAll([x0, y, x0 + len, y + tilt]);
     }
     streaks = Float32List.fromList(st);
+    // Hairline cracks in the ice: short jagged polylines, mostly across.
+    final ck = <double>[];
+    for (var i = 0; i < 9; i++) {
+      final k = 0.08 + 0.6 * rs.nextDouble();
+      var x = rs.nextDouble() * w, y = horizon + (h - horizon) * k;
+      final dir = rs.nextBool() ? 1.0 : -1.0;
+      for (var j = 0; j < 6; j++) {
+        final nx = x + dir * w * (0.02 + 0.05 * rs.nextDouble());
+        final ny = y + (rs.nextDouble() - 0.4) * unit * 6 * (0.4 + k);
+        ck.addAll([x, y, nx, ny]);
+        x = nx;
+        y = ny;
+      }
+    }
+    cracks = Float32List.fromList(ck);
 
     // Foreground snow banks at the bottom corners, with a few pines.
     banks = Path();
@@ -223,29 +254,41 @@ class AuroraLand {
   AuroraPeak _cone(double cx, double base, double height, double wl, double wr, math.Random rnd, int layer) {
     final hill = layer == 2;
     final top = base - height;
-    final pL = hill ? 1.2 : 1.5 + 0.9 * rnd.nextDouble(), pR = hill ? 1.2 : 1.5 + 0.9 * rnd.nextDouble();
-    final shL = (hill ? 0.0 : 0.12) * rnd.nextDouble(), shR = (hill ? 0.0 : 0.12) * rnd.nextDouble();
-    final tcL = 0.3 + 0.35 * rnd.nextDouble(), tcR = 0.3 + 0.35 * rnd.nextDouble();
+    // Each peak gets its own character: a sharp horn with concave
+    // flanks, or a broad massif with a rounded crown; shoulders and
+    // secondary summits on either side; craggy pinnacles along the ridge.
+    final horn = !hill && rnd.nextDouble() < 0.5;
+    double pp() => hill ? 1.2 : (horn ? 1.8 + 0.8 * rnd.nextDouble() : 1.0 + 0.5 * rnd.nextDouble());
+    final pL = pp(), pR = pp();
+    double shp() => hill ? 0.0 : (rnd.nextDouble() < 0.6 ? 0.12 + 0.2 * rnd.nextDouble() : 0.05 * rnd.nextDouble());
+    final shL = shp(), shR = shp();
+    final tcL = 0.28 + 0.35 * rnd.nextDouble(), tcR = 0.28 + 0.35 * rnd.nextDouble();
+    final swL = 0.07 + 0.07 * rnd.nextDouble(), swR = 0.07 + 0.07 * rnd.nextDouble();
     final s1 = rnd.nextDouble() * 6.28, s2 = rnd.nextDouble() * 6.28, s4 = rnd.nextDouble() * 6.28;
-    final r = hill ? 0.45 : 0.045 + 0.035 * rnd.nextDouble();
+    final s5 = rnd.nextDouble() * 6.28;
+    final r = hill ? 0.45 : (horn ? 0.02 + 0.03 * rnd.nextDouble() : 0.08 + 0.1 * rnd.nextDouble());
     final rn = math.sqrt(1 + r * r) - r;
-    final lumpA = height * (hill ? 0.03 : 0.022);
+    final lumpA = height * (hill ? 0.03 : 0.018);
+    final jagA = hill ? 0.0 : height * (layer == 0 ? 0.03 : 0.035 + 0.035 * rnd.nextDouble());
+    final jagF = 15.0 + 12 * rnd.nextDouble();
 
     // Depth fraction at t (0 summit .. 1 foot) on one side.
-    double f(double t, double p, double sh, double tc) {
+    double f(double t, double p, double sh, double tc, double sw) {
       final tt = (math.sqrt(t * t + r * r) - r) / rn;
-      final d = (t - tc) / 0.1;
-      return (1 - math.pow(1 - tt, p)) - sh * math.exp(-d * d) * math.sin(math.pi * t);
+      final d = (t - tc) / sw;
+      return math.max(0.015 * t, (1 - math.pow(1 - tt, p)) - sh * math.exp(-d * d) * math.sin(math.pi * t));
     }
 
     Offset at(double t, bool right) {
       final w = right ? wr : wl;
-      final y = top + height * f(t, right ? pR : pL, right ? shR : shL, right ? tcR : tcL);
+      final y = top + height * f(t, right ? pR : pL, right ? shR : shL, right ? tcR : tcL, right ? swR : swL);
       // Hand-pressed lumps along the flank.
       final o = right ? 2.1 : 0.0;
       final lump = lumpA * (math.sin(t * 9 + s1 + o) + 0.55 * math.sin(t * 21 + s2 + o) + 0.3 * math.sin(t * 43 + s4)) * math.sin(math.pi * t);
+      // Crags: sharp little pinnacles on the upper ridge.
+      final jag = jagA * (math.pow((math.sin(t * jagF + s5 + o * 1.7)).abs(), 0.55) - 0.55) * math.sin(math.pi * math.min(1.0, t * 1.6)) * (1 - t);
       final x = cx + (right ? 1 : -1) * (w * t + lump);
-      return Offset(x, y - lump * 0.5);
+      return Offset(x, y - lump * 0.5 + jag);
     }
 
     const n = 34;
@@ -286,6 +329,7 @@ class AuroraLand {
     // Rock ribs: tapered dark streaks running down from below the summit.
     final rock = Path();
     void rib(double alpha, bool rightSide, double t0, double t1, double width) {
+      final dst = rock;
       final pts = <Offset>[];
       final back = <Offset>[];
       const k = 12;
@@ -299,14 +343,14 @@ class AuroraLand {
         pts.add(c.translate(-wv + wob, 0));
         back.add(c.translate(wv + wob, 0));
       }
-      rock.moveTo(pts.first.dx, pts.first.dy);
+      dst.moveTo(pts.first.dx, pts.first.dy);
       for (final p in pts.skip(1)) {
-        rock.lineTo(p.dx, p.dy);
+        dst.lineTo(p.dx, p.dy);
       }
       for (final p in back.reversed) {
-        rock.lineTo(p.dx, p.dy);
+        dst.lineTo(p.dx, p.dy);
       }
-      rock.close();
+      dst.close();
     }
 
     if (!hill) {
@@ -343,7 +387,7 @@ class AuroraLand {
     }
 
     // The snow cap: the upper part of the peak down to a lobed, drippy edge.
-    final sd = switch (layer) { 0 => 0.42 + 0.2 * rnd.nextDouble(), 1 => 0.36 + 0.22 * rnd.nextDouble(), _ => 0.75 };
+    final sd = switch (layer) { 0 => 0.38 + 0.25 * rnd.nextDouble(), 1 => 0.2 + 0.36 * rnd.nextDouble(), 3 => 0.14 + 0.16 * rnd.nextDouble(), _ => 0.75 };
     final snowY = top + height * sd;
     var iL = n;
     while (iL > 0 && left[iL - 1].dy <= snowY) {

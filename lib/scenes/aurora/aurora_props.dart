@@ -51,8 +51,9 @@ class AuroraProps {
   }
 
   // ---- glitter path ------------------------------------------------------
-  static const _rows = 40;
-  final _glit = Float32List(_rows * 8);
+  static const _glints = 240;
+  final _glit = Float32List(_glints * 12);
+  final _sf = Paint()..isAntiAlias = true;
 
   void step(double dt, double time, Size size, AuroraStory st) {
     for (var i = 0; i < _maxMeteors; i++) {
@@ -247,42 +248,76 @@ class AuroraProps {
     canvas.restore();
   }
 
-  /// The moon's glitter path across the ice.
+  /// The moon's glitter path across the ice: a soft column of light that
+  /// widens toward us, scattered with glints that shimmer in and out (the
+  /// hats make them sparkle harder).
   void paintGlitter(Canvas canvas, Size size, double horizon, double up, double moon, double time, double hat) {
     if (moon < 0.01) return;
     final (c, r) = moonAt(size, horizon, up);
     final h = size.height;
-    var n = 0;
-    double hash(double x) {
-      final v = math.sin(x) * 43758.5453;
-      return v - v.floorToDouble();
-    }
-
-    for (var k = 0; k < _rows; k++) {
-      final f = (k + 0.5) / _rows;
-      final y = horizon + 3 + (h - horizon) * 0.78 * math.pow(f, 1.45);
-      final hw = r * (0.25 + 1.7 * f);
-      final cx = c.dx + r * 0.2 * math.sin(k * 1.7 + time * 0.6);
-      // Two dashes per row, re-dealt a few times a second: a sparkling
-      // column rather than a ladder.
-      final tick = (time * (2.2 + 0.9 * hash(k * 3.1))).floorToDouble();
-      for (var j = 0; j < 2; j++) {
-        final seed = k * 17.0 + j * 5.3 + tick * 1.37;
-        final x = cx + hw * (hash(seed) * 2 - 1) * (0.55 + 0.45 * hash(seed + 2.1));
-        final len = hw * (0.12 + 0.3 * hash(seed + 4.7));
-        _glit[n] = x - len;
-        _glit[n + 1] = y;
-        _glit[n + 2] = x + len;
-        _glit[n + 3] = y;
-        n += 4;
-      }
-    }
     final u = _unit(size);
-    _s
-      ..strokeCap = ui.StrokeCap.round
-      ..strokeWidth = math.max(1.0, 1.3 * u)
-      ..color = const Color(0xFFE9EDFF).withValues(alpha: (0.3 * moon * (1 + 0.5 * hat)).clamp(0.0, 1.0));
-    canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(_glit, 0, n), _s);
+    final depth = (h - horizon) * 0.8;
+    double hw(double f) => r * (0.35 + 2.6 * f);
+    double yAt(double f) => horizon + 2 + depth * math.pow(f, 1.35);
+    final cx = c.dx;
+
+    // The soft column, in bands fading out toward us; each band is wider
+    // than its gradient so no edges show.
+    const bands = 8;
+    for (var b = 0; b < bands; b++) {
+      final f0 = b / bands, f1 = (b + 1) / bands;
+      final y0 = yAt(f0), y1 = yAt(f1) + 0.5;
+      final gw = (hw(f0) + hw(f1)) * 0.5 * 0.6;
+      final sway = r * 0.1 * math.sin(time * 0.7 + b * 0.8) * f1;
+      final a = moon * 0.3 * (1 - 0.7 * (f0 + f1) * 0.5);
+      _sf
+        ..blendMode = ui.BlendMode.plus
+        ..shader = ui.Gradient.linear(Offset(cx + sway - gw, 0), Offset(cx + sway + gw, 0), [
+          const Color(0x00C8D4FF),
+          const Color(0xFFC8D4FF).withValues(alpha: a.clamp(0.0, 1.0)),
+          const Color(0x00C8D4FF),
+        ], const [0, 0.5, 1]);
+      canvas.drawRect(Rect.fromLTRB(cx + sway - gw, y0, cx + sway + gw, y1), _sf);
+    }
+    _sf
+      ..shader = null
+      ..blendMode = ui.BlendMode.srcOver;
+
+    // The glints: each drifts a little and twinkles on its own clock;
+    // three brightness buckets so it's three draw calls.
+    final n = [0, 0, 0];
+    for (var i = 0; i < _glints; i++) {
+      final hs = i * 12.9898;
+      final f = math.pow(_hash(hs), 1.25).toDouble();
+      final g = (_hash(hs + 1.3) + _hash(hs + 2.7) + _hash(hs + 4.1)) / 1.5 - 1; // -1..1, bell-ish
+      final drift = math.sin(time * (0.4 + 0.5 * _hash(hs + 5.9)) + hs) * 0.12;
+      final x = cx + hw(f) * (g + drift);
+      final y = yAt(f) + u * 1.5 * math.sin(time * 1.3 + hs * 0.7);
+      final tw = 0.5 + 0.5 * math.sin(time * (2.0 + 5.0 * _hash(hs + 7.7)) + hs * 3.1);
+      final k = tw * tw * tw * (1 - 0.6 * g.abs());
+      if (k < 0.12) continue;
+      final bucket = k > 0.6 ? 2 : (k > 0.3 ? 1 : 0);
+      final len = u * (0.3 + 2.2 * f) * (0.4 + k);
+      final o = bucket * _glints * 4 + n[bucket];
+      _glit[o] = x - len;
+      _glit[o + 1] = y;
+      _glit[o + 2] = x + len;
+      _glit[o + 3] = y;
+      n[bucket] += 4;
+    }
+    _s.strokeCap = ui.StrokeCap.round;
+    for (var b = 0; b < 3; b++) {
+      if (n[b] == 0) continue;
+      _s
+        ..strokeWidth = math.max(0.8, u * (0.8 + 0.4 * b))
+        ..color = const Color(0xFFEEF1FF).withValues(alpha: (moon * (0.2 + 0.25 * b) * (1 + 0.5 * hat)).clamp(0.0, 1.0));
+      canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(_glit, b * _glints * 4, b * _glints * 4 + n[b]), _s);
+    }
+  }
+
+  static double _hash(double x) {
+    final v = math.sin(x) * 43758.5453;
+    return v - v.floorToDouble();
   }
 
   // ---- the fox ------------------------------------------------------------
