@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../services/app_scope.dart';
+import '../services/listen_log.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/context_menu.dart';
@@ -10,6 +11,7 @@ import '../widgets/nav.dart';
 import '../widgets/youtube_panel.dart';
 import 'collection_screens.dart';
 import 'home_shell.dart';
+import 'rewind_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -123,13 +125,24 @@ class HomeScreen extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: ClayButton(
-                  label: 'Play a YouTube link',
-                  icon: Icons.smart_display_rounded,
-                  color: Clay.plum,
-                  seed: 37,
-                  onTap: () => showPlayYouTubeLink(context),
-                ),
+                child: Wrap(spacing: 10, runSpacing: 10, children: [
+                  ClayButton(
+                    label: 'Play a YouTube link',
+                    icon: Icons.smart_display_rounded,
+                    color: Clay.plum,
+                    seed: 37,
+                    onTap: () => showPlayYouTubeLink(context),
+                  ),
+                  // Your listening, added up: any time, not just December.
+                  if (ListenLog.instance != null)
+                    ClayButton(
+                      label: 'Your Rewind',
+                      icon: Icons.auto_awesome_rounded,
+                      color: Clay.candle,
+                      seed: 38,
+                      onTap: () => Nav.push(const RewindScreen()),
+                    ),
+                ]),
               ),
             ),
             Padding(
