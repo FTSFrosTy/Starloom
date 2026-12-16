@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
 import '../services/app_scope.dart';
 import '../services/listen_log.dart';
+import '../services/player_service.dart';
 import '../services/rewind_stats.dart';
 import '../theme/clay_shapes.dart';
 import '../theme/palette.dart';
@@ -816,14 +817,48 @@ class _RewindStoryState extends State<RewindStory> with SingleTickerProviderStat
         if (!mounted) return;
         final top = widget.stats.topSongs.firstOrNull;
         final song = top == null ? null : _inLibrary(context, top.songIds);
-        if (song != null) AppScope.of(context).player.playSongs([song], 0, from: 'Your Rewind');
+        if (song == null) return;
+        final player = AppScope.of(context).player;
+        // Remember what was playing, to put it back after the story.
+        if (!player.inParty && player.current != null) {
+          final lib = AppScope.of(context).library;
+          _before = (
+            queue: List.of(player.queue),
+            index: player.index,
+            position: player.position,
+            from: player.playingFrom,
+            queuedAhead: player.queuedAhead,
+            context: [for (final id in player.contextIds) ?lib.byId(id)],
+            playing: player.playing,
+          );
+        }
+        _player = player;
+        _storySong = song.id;
+        player.playSongs([song], 0, from: 'Your Rewind');
       });
     }
   }
 
+  ({List<Song> queue, int index, Duration position, String? from, int queuedAhead, List<Song> context, bool playing})? _before;
+  PlayerService? _player;
+  String? _storySong;
+
   @override
   void dispose() {
     _clock.dispose();
+    // Story over: if its song is still on, put back what you were playing
+    // (or just stop the story's song).
+    final player = _player;
+    if (player != null && player.current?.id == _storySong && player.playingFrom == 'Your Rewind') {
+      final b = _before;
+      if (b == null) {
+        player.player.pause();
+      } else {
+        player
+            .restoreQueue(b.queue, b.index, position: b.position, from: b.from, queuedAhead: b.queuedAhead, context: b.context)
+            .then((_) => b.playing ? player.player.play() : null);
+      }
+    }
     super.dispose();
   }
 
