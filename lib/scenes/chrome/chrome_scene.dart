@@ -139,7 +139,10 @@ class ChromeScene extends Scene {
     final bass = math.max(f.sub, 0.75 * f.drive);
     final lift = f.lift.clamp(0.0, 1.0);
     final eruptT = play * _smooth(0.55, 0.85, lift);
-    final spikeT = play * (0.2 + 0.8 * bass).clamp(0.0, 1.0) * (0.85 + 0.15 * f.energy) * (1 - 0.85 * _freeze);
+    // While the spire melts away the crown holds round it, so it settles
+    // back into a ring of spikes rather than sinking alone.
+    final spikeT = math.max(play * (0.2 + 0.8 * bass).clamp(0.0, 1.0) * (0.85 + 0.15 * f.energy) * (1 - 0.85 * _freeze),
+        play * 0.5 * _smooth(0.04, 0.45, _erupt));
     final wildT = play * lift;
     if (first) {
       _spike = spikeT;
