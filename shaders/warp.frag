@@ -202,18 +202,28 @@ vec3 space(vec2 p) {
   float lum = dot(col, vec3(0.3, 0.5, 0.2));
   col = max(mix(vec3(lum), col, sat), vec3(0.0));
 
-  float dd = dust + 0.10 * (fine - 0.45) + 0.05 * (nA - 0.5);
-  float lane = smoothstep(0.575, 0.615, dd);
-  float thread = pow(1.0 - abs(2.0 * dust - 1.0), 6.0) * smoothstep(0.3, 0.7, fine);
-  lane = max(lane, 0.55 * thread);
-  float front = smoothstep(0.53, 0.575, dd) * (1.0 - smoothstep(0.575, 0.605, dd));
+  // Dust lanes: soft, translucent, wispy-edged clouds in front of the gas.
+  // The edge is broken up by the fine ridges (wisps) and ramps over a wide
+  // band; dense middles absorb most, thin edges barely; and lanes far from
+  // the bright heart, out where there is little gas behind them, thin out
+  // (so they never cut hard black holes into empty sky).
+  float dd = dust + 0.07 * (fine - 0.45) + 0.04 * (nA - 0.5);
+  float lane = smoothstep(0.54, 0.70, dd);
+  lane *= lane * (3.0 - 2.0 * lane);
+  float thread = pow(1.0 - abs(2.0 * dust - 1.0), 8.0) * smoothstep(0.35, 0.75, fine);
+  lane = max(lane, 0.3 * thread);
+  float depthK = (0.35 + 0.65 * clamp(mask, 0.0, 1.0)) * (0.55 + 0.45 * exp(-r / 0.55));
   float clear = 1.0 - 0.8 * exp(-r * r / 0.006);
-  lane *= clear;
-  col *= 1.0 - 0.9 * lane;
-  col += mix(magenta, HOT, 0.45) * front * clear * (0.25 + 0.75 * mask) * illum * (0.18 + 0.12 * boost);
+  lane *= clear * depthK;
+  // Forward-scattered light on the lit (thin) edge of each lane.
+  float front = smoothstep(0.48, 0.57, dd) * (1.0 - smoothstep(0.57, 0.66, dd));
+  float absorb = 0.84 * lane;
+  vec3 dustTint = vec3(0.86, 0.62, 0.78);
+  col *= mix(vec3(1.0), dustTint * (1.0 - absorb), smoothstep(0.0, 0.15, lane));
+  col += mix(magenta, HOT, 0.35) * front * clear * (0.25 + 0.75 * mask) * illum * (0.07 + 0.05 * boost);
 
   vec3 base = mix(vec3(0.006, 0.008, 0.028), vec3(0.040, 0.024, 0.105), clamp(nA * mask * 1.2 + 0.3 * near, 0.0, 1.0));
-  col = base * (1.0 - 0.7 * lane) + col;
+  col = base * (1.0 - 0.35 * lane) + col;
 
   // ---- the core: a bright star-forming heart at the vanishing point ----
   // (the binary's stars and the black hole take its place in their acts)
@@ -327,45 +337,63 @@ vec3 space(vec2 p) {
     float flareB = uRing.y * exp(-uRing.x * 3.0);
     float kB = 1.0 + 0.3 * flareB + 0.15 * breath;
 
-    // A: the hot core, its glow, and its tilted accretion disk.
+    // A: the hot core, its glow, and its tilted accretion disk (a tight
+    // bright inner ring, spiral arms where the stream winds in).
     vec2 au = vec2(a.x, a.y / 0.38);
     float ar = length(au) / Ra;
     float aAng = atan(au.y, au.x) / 6.2831853;
-    float an = vnoiseP(vec2(aAng * 8.0 + uAct.w * 1.5 / max(ar, 0.4), ar * 2.5), 8.0);
-    float adisk = smoothstep(0.2, 0.4, ar) * (1.0 - smoothstep(0.6, 1.0, ar)) * (0.45 + 0.8 * an);
-    vec3 gA = mix(vec3(1.0, 0.9, 0.97), MAGENTA, smoothstep(0.35, 0.95, ar)) * adisk * 0.8 * kA;
+    float swirl = aAng * 8.0 + uAct.w * 1.5 / max(ar, 0.4);
+    float an = vnoiseP(vec2(swirl, ar * 2.5), 8.0);
+    float arm = pow(0.5 + 0.5 * cos(6.2831853 * (aAng * 2.0 + 1.6 * log(max(ar, 0.05)) - uAct.w * 0.6)), 3.0);
+    float adisk = smoothstep(0.12, 0.3, ar) * (1.0 - smoothstep(0.55, 1.0, ar)) * (0.4 + 0.6 * an + 0.6 * arm);
+    float aring = exp(-pow((ar - 0.24) / 0.06, 2.0));
+    vec3 gA = mix(vec3(1.0, 0.92, 0.98), mix(MAGENTA, VIOLET, 0.3), smoothstep(0.3, 0.9, ar)) * adisk * 1.25 * kA;
+    gA += vec3(0.85, 0.95, 1.0) * aring * 1.1 * kA;
     float da = dot(a, a);
-    gA += ca * (exp(-da / (0.03 * Ra * Ra)) * 0.9 + exp(-sqrt(da) / (0.9 * Ra)) * 0.22) * kA;
+    gA += ca * (exp(-da / (0.02 * Ra * Ra)) * 1.2 + exp(-sqrt(da) / (0.8 * Ra)) * 0.32) * kA;
 
-    // The stream, from the giant's tip round to A's disk.
-    vec2 from = uBin.zw + dir * Rb * 1.25;
-    vec2 to = uBin.xy - nrm * Ra * 0.75;
+    // The stream, from the giant's tip (the inner Lagrange point) round
+    // into A's disk: a hot bright core thread inside a wider glowing sheath,
+    // knots of gas flowing along it, and a hot spot where it hits the disk.
+    vec2 from = uBin.zw + dir * Rb * 1.35;
+    vec2 to = uBin.xy - nrm * Ra * 0.55;
     vec2 seg = to - from;
     float SL2 = max(dot(seg, seg), 1e-6);
     float t = clamp(dot(sky - from, seg) / SL2, 0.0, 1.0);
     vec2 snrm = vec2(-seg.y, seg.x) / sqrt(SL2);
-    vec2 on = from + seg * t + snrm * sin(3.14159 * t) * 0.18 * sqrt(SL2);
-    float w = mix(0.40, 0.16, t) * Rb;
+    vec2 on = from + seg * t + snrm * sin(3.14159 * t) * 0.22 * sqrt(SL2);
+    float w = mix(0.42, 0.13, t) * Rb;
     vec2 dv = sky - on;
     float sd = length(dv) / w;
-    float sn2 = fbm2(vec2(t * 6.0 - uAct.w * 2.5, dot(dv, snrm) / w * 1.5));
-    float stream = exp(-sd * sd) * (0.35 + 0.95 * sn2) * smoothstep(0.0, 0.08, t);
-    vec3 gS = mix(vec3(1.0, 0.55, 0.75), vec3(0.75, 0.95, 1.0), t) * stream * 1.6 * (1.0 + 0.35 * breath);
-    gS += cb * exp(-sd * sd * 0.12) * 0.10;
+    float flowT = t * 6.0 - uAct.w * 3.5;
+    float sn2 = fbm2(vec2(flowT, dot(dv, snrm) / w * 1.5));
+    float knots = 0.6 + 0.4 * sin(6.2831853 * (t * 4.0 - uAct.w * 1.2));
+    float ends = smoothstep(0.0, 0.06, t);
+    float stream = exp(-sd * sd) * (0.4 + 1.0 * sn2) * ends;
+    float coreT = exp(-sd * sd * 9.0) * knots * ends;
+    float sk = (1.0 + 0.4 * breath + 0.35 * punch);
+    vec3 gS = mix(vec3(1.0, 0.45, 0.70), vec3(0.70, 0.92, 1.0), smoothstep(0.2, 1.0, t)) * stream * 2.0 * sk;
+    gS += vec3(1.0, 0.9, 0.97) * coreT * 1.1 * sk;
+    gS += mix(cb, VIOLET, t) * exp(-sd * sd * 0.08) * 0.16 * ends * sk;
+    vec2 hs = sky - to;
+    gS += vec3(1.0, 0.85, 0.95) * (exp(-dot(hs, hs) / (0.05 * Ra * Ra)) * 1.2 + exp(-length(hs) / (0.6 * Ra)) * 0.25) * (0.8 + 0.6 * punch);
 
-    // B: a teardrop disc, limb-darkened, with slow boiling cells.
+    // B: a teardrop disc pulled toward A, limb-darkened, with slow boiling
+    // cells and a hot glowing tip.
     float along = dot(b, dir);
     float acr = dot(b, nrm);
-    float stretch = 1.0 + 0.3 * smoothstep(0.0, Rb, along);
-    vec2 bq = vec2(along / stretch, acr) / Rb;
+    float tip = smoothstep(0.0, Rb, along);
+    float stretch = 1.0 + 0.5 * tip * tip;
+    vec2 bq = vec2(along / stretch, acr / (1.0 - 0.12 * tip)) / Rb;
     float rb = length(bq);
-    float disc = 1.0 - smoothstep(0.94, 1.0, rb);
+    float disc = 1.0 - smoothstep(0.95, 1.0, rb);
     float limb = sqrt(max(1.0 - rb * rb, 0.0));
     float cells = fbm2(bq * 5.0 + vec2(uTime * 0.05, -uTime * 0.03));
-    vec3 surf = (mix(vec3(0.75, 0.05, 0.30), vec3(1.3, 0.5, 0.72), pow(limb, 0.6)) * (0.7 + 0.55 * cells) + vec3(0.7, 0.6, 0.65) * pow(limb, 5.0)) * kB;
+    vec3 surf = (mix(vec3(0.55, 0.02, 0.20), vec3(1.15, 0.30, 0.55), pow(limb, 0.7)) * (0.65 + 0.6 * cells)
+        + vec3(0.45, 0.3, 0.38) * pow(limb, 6.0) + vec3(1.0, 0.6, 0.8) * tip * tip * 0.7) * kB;
     float rr1 = max(rb - 1.0, 0.0);
-    vec3 corona = (mix(vec3(1.0, 0.7, 0.85), cb, smoothstep(0.0, 0.25, rr1)) * exp(-rr1 * 3.5) * 0.85
-        + cb * exp(-rr1 * 0.9) * 0.28 + MAGENTA * exp(-rr1 * 0.35) * 0.08) * kB * (1.0 - 0.6 * disc);
+    vec3 corona = (mix(vec3(1.0, 0.7, 0.85), cb, smoothstep(0.0, 0.25, rr1)) * exp(-rr1 * 3.0) * 1.0
+        + cb * exp(-rr1 * 0.8) * 0.34 + MAGENTA * exp(-rr1 * 0.3) * 0.10) * kB * (1.0 - 0.6 * disc);
 
     vec3 c2 = col;
     if (aFront < 0.5) c2 += gA;  // A behind: the giant covers it
@@ -374,7 +402,7 @@ vec3 space(vec2 p) {
     if (aFront >= 0.5) c2 += gA;
     // A shared warm halo.
     vec2 mid = 0.5 * (uBin.xy + uBin.zw);
-    c2 += mix(MAGENTA, VIOLET, 0.5) * exp(-length(sky - mid) / 0.25) * 0.08;
+    c2 += mix(MAGENTA, VIOLET, 0.5) * exp(-length(sky - mid) / 0.28) * (0.12 + 0.06 * breath);
     col = mix(col, c2, bin);
   }
   return col;

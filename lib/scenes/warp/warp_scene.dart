@@ -221,8 +221,8 @@ class WarpScene extends Scene {
     _holeY = -0.025 + 0.008 * math.sin(_t * 0.06 + 0.7);
     _rs = (portrait ? 0.024 : 0.025) * (0.82 + 0.18 * approach) * (0.7 + 0.3 * journey.weight[2]);
     _tilt = 0.2 + 0.05 * math.sin(_t * 0.03);
-    final sep = (portrait ? 0.24 : 0.24) * (0.75 + 0.25 * journey.weight[3]);
-    _rb = (portrait ? 0.042 : 0.04) * (0.75 + 0.25 * journey.weight[3]);
+    final sep = (portrait ? 0.27 : 0.29) * (0.75 + 0.25 * journey.weight[3]);
+    _rb = (portrait ? 0.056 : 0.054) * (0.75 + 0.25 * journey.weight[3]);
     const bcx = -0.04, bcy = 0.005;
     final oc = math.cos(journey.orbit), os = math.sin(journey.orbit) * 0.5;
     _ax = bcx + oc * sep * 0.7;
@@ -374,7 +374,7 @@ class WarpScene extends Scene {
     put(_bx);
     put(_by);
     put(_rb);
-    put(_rb * 0.85);
+    put(_rb * 1.05);
     put(math.sin(j.orbit) > 0 ? 1 : 0);
     put(0);
     put(j.irisIn);
