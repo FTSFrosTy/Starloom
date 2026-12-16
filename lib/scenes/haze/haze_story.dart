@@ -70,24 +70,24 @@ class HazeStory {
   }
 
   // ---- shapes in the smoke -------------------------------------------------
-  /// 0 an infinity loop, 1 a five-petal rose, 2 a spiral, 3 a braid.
+  /// 0 a lazy figure-eight, 1 a long swell, 2 two twisting strands.
   int shapeKind = 0;
   double shapeX = 0, shapeY = 0.7, shapeSize = 0.12, shapeRot = 0;
   double shapeAge = 99;
-  static const double shapeLife = 6.5;
+  static const double shapeLife = 5.0;
   double _shapeClock = 0, _shapeNext = 16;
   int shapes = 0;
 
   double get shapeEnv {
     final a = shapeAge;
     if (a > shapeLife) return 0;
-    final i = (a / 1.8).clamp(0.0, 1.0);
-    final o = 1 - ((a - 3.6) / (shapeLife - 3.6)).clamp(0.0, 1.0);
+    final i = (a / 1.5).clamp(0.0, 1.0);
+    final o = 1 - ((a - 2.8) / (shapeLife - 2.8)).clamp(0.0, 1.0);
     return i * i * (3 - 2 * i) * o;
   }
 
   /// 0 while the shape holds, rising to 1 as it tears apart.
-  double get shapeErode => ((shapeAge - 3.2) / (shapeLife - 3.2)).clamp(0.0, 1.0);
+  double get shapeErode => ((shapeAge - 2.6) / (shapeLife - 2.6)).clamp(0.0, 1.0);
 
   // ---- the ember fountain --------------------------------------------------
   static const int emberCount = 150;
@@ -189,7 +189,7 @@ class HazeStory {
     if (_shapeClock > _shapeNext && shapeAge > shapeLife && sinceDrop > 6) {
       _shapeClock = 0;
       _shapeNext = 20 + _rng.nextDouble() * 10;
-      spawnShape((shapeKind + 1 + _rng.nextInt(3)) % 4, aspect);
+      spawnShape((shapeKind + 1 + _rng.nextInt(2)) % 3, aspect);
     }
 
     // Embers: the fountain spawns over ~0.7 s; kicks right after a drop
@@ -231,7 +231,7 @@ class HazeStory {
 
   /// Starts shape [kind] somewhere up in the open room.
   void spawnShape(int kind, double aspect) {
-    shapeKind = kind % 4;
+    shapeKind = kind % 3;
     shapeAge = 0;
     shapeSize = math.min(0.13, aspect * 0.30) * (0.85 + 0.3 * _rng.nextDouble());
     shapeX = (_rng.nextDouble() - 0.5) * aspect * 0.4;
@@ -252,18 +252,34 @@ class HazeStory {
   }
 
   // ---- painting --------------------------------------------------------------
-  // Each ember is one streak quad (tail to head) and one soft hexagon
-  // glow, all in a single drawVertices.
-  static const int _vPer = 4 + 7, _iPer = 6 + 18;
+  // Each ember is a short tapered trail, a round hot core (a centre and two
+  // rings: solid, then feathered) and a wide soft glow, all in one
+  // drawVertices.
+  static const int _vPer = 3 + 13 + 7, _iPer = 3 + 18 + 36 + 18;
   final Float32List _pos = Float32List(emberCount * _vPer * 2);
   final Int32List _col = Int32List(emberCount * _vPer);
   late final Uint16List _idx = () {
     final out = Uint16List(emberCount * _iPer);
     for (var e = 0; e < emberCount; e++) {
-      final b = e * _vPer, o = e * _iPer;
-      out.setAll(o, [b, b + 1, b + 2, b + 2, b + 1, b + 3]);
+      final b = e * _vPer;
+      var o = e * _iPer;
+      void tri(int x, int y, int z) {
+        out[o++] = x;
+        out[o++] = y;
+        out[o++] = z;
+      }
+
+      tri(b, b + 1, b + 2); // trail
+      final c = b + 3; // core centre, inner ring c+1.., outer ring c+7..
       for (var k = 0; k < 6; k++) {
-        out.setAll(o + 6 + k * 3, [b + 4, b + 5 + k, b + 5 + (k + 1) % 6]);
+        final k1 = (k + 1) % 6;
+        tri(c, c + 1 + k, c + 1 + k1);
+        tri(c + 1 + k, c + 7 + k, c + 7 + k1);
+        tri(c + 1 + k, c + 7 + k1, c + 1 + k1);
+      }
+      final g = b + 16; // glow centre, ring g+1..
+      for (var k = 0; k < 6; k++) {
+        tri(g, g + 1 + k, g + 1 + (k + 1) % 6);
       }
     }
     return out;
@@ -288,14 +304,13 @@ class HazeStory {
       final (sx, sy) = swirlAt(ex[i], ey[i]);
       final vx = (_evx[i] + sx) * h, vy = -(_evy[i] + sy) * h;
       final sp = math.sqrt(vx * vx + vy * vy) + 1e-3;
-      final len = math.min(sp * 0.05, 26 * scale);
-      final tx = hx - vx / sp * len, ty = hy - vy / sp * len;
-      final px = -vy / sp, py = vx / sp;
-      final r = (0.7 + 0.7 * _eSize[i]) * scale * (0.6 + 0.4 * u);
       // Hot (yellow-white) when young, cooling through orange to red.
       final heat = u;
-      final cr = 255, cg = (90 + 150 * heat).round().clamp(0, 255), cb = (30 + 150 * heat * heat).round().clamp(0, 255);
-      final head = _argb(a, cr, cg, cb), tail = _argb(0, cr, cg, cb);
+      final cr = 255, cg = (90 + 150 * heat).round().clamp(0, 255), cb = (25 + 105 * heat * heat).round().clamp(0, 255);
+      final r = (1.0 + 0.9 * _eSize[i]) * scale * (0.65 + 0.35 * u);
+      // A short, soft trail: a few core widths at most.
+      final len = (sp * 0.018).clamp(r * 1.2, r * 5.0);
+      final dx = vx / sp, dy = vy / sp, px = -dy, py = dx;
       final b = n * _vPer;
       var q = b * 2;
       void put(double x, double y) {
@@ -303,20 +318,33 @@ class HazeStory {
         _pos[q++] = y;
       }
 
-      put(tx + px * r * 0.3, ty + py * r * 0.3);
-      put(tx - px * r * 0.3, ty - py * r * 0.3);
-      put(hx + px * r, hy + py * r);
-      put(hx - px * r, hy - py * r);
-      _col[b] = tail;
-      _col[b + 1] = tail;
-      _col[b + 2] = head;
-      _col[b + 3] = head;
-      final g = r * (4.5 + 2 * _eSize[i]);
+      put(hx + px * r * 0.8, hy + py * r * 0.8);
+      put(hx - px * r * 0.8, hy - py * r * 0.8);
+      put(hx - dx * len, hy - dy * len);
+      final trailA = _argb(0.38 * a, cr, (cg * 0.85).round(), (cb * 0.7).round());
+      _col[b] = trailA;
+      _col[b + 1] = trailA;
+      _col[b + 2] = _argb(0, cr, cg, cb);
+      // Round core: white-hot centre, solid to r*0.6, feathered to r.
+      final c = b + 3;
       put(hx, hy);
-      _col[b + 4] = _argb(0.22 * a, cr, (cg * 0.8).round(), (cb * 0.6).round());
+      _col[c] = _argb(a, 255, math.min(255, cg + 30), math.min(255, cb + 25));
       for (var k = 0; k < 6; k++) {
-        put(hx + _hexC[k] * g, hy + _hexS[k] * g);
-        _col[b + 5 + k] = _argb(0, cr, cg, cb);
+        put(hx + _hexC[k] * r * 0.6, hy + _hexS[k] * r * 0.6);
+        _col[c + 1 + k] = _argb(0.85 * a, cr, (cg * 0.88).round(), (cb * 0.55).round());
+      }
+      for (var k = 0; k < 6; k++) {
+        put(hx + _hexC[k] * r * 1.25, hy + _hexS[k] * r * 1.25);
+        _col[c + 7 + k] = _argb(0, cr, cg, cb);
+      }
+      // Soft glow round it.
+      final gR = r * (3.5 + 1.5 * _eSize[i]);
+      final g = b + 16;
+      put(hx, hy);
+      _col[g] = _argb(0.26 * a, cr, (cg * 0.7).round(), (cb * 0.4).round());
+      for (var k = 0; k < 6; k++) {
+        put(hx + _hexC[k] * gR, hy + _hexS[k] * gR);
+        _col[g + 1 + k] = _argb(0, cr, cg, cb);
       }
       n++;
     }

@@ -119,28 +119,21 @@ vec2 smokeRing(vec2 p, vec4 R, float t) {
   return vec2(dens, dens * lit);
 }
 
-// Distance (in shape units) to the abstract shape the smoke draws.
+// Distance (in shape units) to the loose figure the smoke drifts into.
 float shapeDist(vec2 q, float kind) {
   if (kind < 0.5) {
-    // An infinity loop (lemniscate).
+    // A lazy figure-eight (lemniscate).
     q *= 1.15;
     float r2 = dot(q, q);
     float F = r2 * r2 - (q.x * q.x - q.y * q.y);
     vec2 g = vec2(4.0 * q.x * r2 - 2.0 * q.x, 4.0 * q.y * r2 + 2.0 * q.y);
     return abs(F) / max(length(g), 0.35) / 1.15;
   } else if (kind < 1.5) {
-    // A five-petal rose.
-    float r = length(q);
-    float a = atan(q.y, q.x + 1e-5);
-    return abs(r - 0.95 * abs(cos(2.5 * a))) * 0.6;
-  } else if (kind < 2.5) {
-    // A spiral, two and a half turns.
-    float r = length(q);
-    float a = atan(q.y, q.x + 1e-5) / 6.2832;
-    float v = r * 2.6 - a;
-    return abs(fract(v + 0.5) - 0.5) / 2.6 + max(r - 1.0, 0.0);
+    // One long swell, like a ribbon caught in a draught.
+    float s = 0.30 * sin(q.x * 2.2 + 0.6) * (1.0 - 0.3 * q.x);
+    return abs(q.y - s) + max(abs(q.x) - 1.15, 0.0);
   }
-  // A braid: two strands crossing.
+  // Two strands loosely twisting round each other.
   float s = 0.38 * sin(q.x * 3.4);
   return min(abs(q.y - s), abs(q.y + s)) + max(abs(q.x) - 1.05, 0.0);
 }
@@ -283,19 +276,23 @@ void main() {
   float plume = exp(-px * px / (pw * pw)) * smoothstep(-0.01, 0.05, aboveL) * (1.0 - 0.5 * smoothstep(0.25, 0.9, aboveL));
   float dM = smoothstep(thresh, thresh + 0.11, nM) * (0.35 + 0.65 * upper + 0.5 * low);
   dM = clamp(max(dM, plume * smoothstep(0.3, 0.7, nM) * (0.85 + 0.3 * sw)), 0.0, 1.0);
-  // The smoke drawing a shape for a few seconds, then tearing apart.
+  // Now and then the smoke drifts into a loose figure for a moment, then
+  // tears apart. It is carved out of the smoke's own body (strongest where
+  // the cloud already has substance), heavily warped and wide, so it reads
+  // as a suggestion in the smoke, never a line drawn on top of it.
   float shD = 0.0;
   if (uShape.w > 0.01) {
     vec2 sq = (ps - uShape.xy) / max(uShape.z, 0.01);
-    if (dot(sq, sq) < 3.0) {
+    if (dot(sq, sq) < 3.5) {
       float er = uShape2.z;
-      sq += W * (0.35 + 1.4 * er);
+      sq += W * (0.55 + 1.6 * er) + (vec2(ero, nM) - 0.5) * 0.18;
       float ca = cos(uShape2.y), sa = sin(uShape2.y);
       sq = vec2(ca * sq.x - sa * sq.y, sa * sq.x + ca * sq.y) * (1.0 - 0.18 * er);
       float sd = shapeDist(sq, uShape2.x);
-      float wd = 0.085 + 0.12 * er;
+      float wd = 0.12 + 0.16 * er;
       shD = exp(-sd * sd / (wd * wd)) * uShape.w;
-      shD *= clamp(0.80 + 0.9 * (nM - 0.45) + 0.5 * (ero - 0.5) - 0.8 * er, 0.0, 1.0);
+      float body = smoothstep(0.30, 0.62, nM + 0.3 * (ero - 0.5));
+      shD *= (0.45 + 0.55 * body) * clamp(1.0 - 0.95 * er, 0.0, 1.0);
       dM = max(dM, shD);
     }
   }
@@ -316,8 +313,8 @@ void main() {
   col = mix(col, cM, dM * 0.94);
   col += mix(warmCol, vec3(1.0, 0.86, 0.78), 0.35) * edge * trans * I * 0.28 * (0.4 + 0.6 * upper);
   col += act3(vec3(0.62, 0.52, 0.95), vec3(0.95, 0.45, 0.50), vec3(0.55, 0.70, 1.0)) * edge * (1.0 - occU) * 0.03 * (0.3 + p.y);
-  // The shape glows softly so it reads up in the dim room.
-  col += mix(ambCol * 1.8, flashCol * 0.5, 0.4) * shD * 0.45;
+  // The figure catches a little extra room light.
+  col += mix(ambCol * 1.8, flashCol * 0.5, 0.4) * shD * 0.26;
 
   // Smoke rings from the kicks.
   vec2 rg = smokeRing(ps, uRing0, t) + smokeRing(ps, uRing1, t) + smokeRing(ps, uRing2, t) + smokeRing(ps, uRing3, t);
@@ -383,8 +380,10 @@ void main() {
     col = mix(col, vel, on * uAct.y * 0.9);
   }
 
-  // Moonlight: slatted beams through an unseen window, high on the left,
-  // lit up wherever smoke drifts through them.
+  // Moonlight: soft volumetric shafts from an unseen window high on the
+  // left. Only smoke shows them: clear air stays almost dark. The window
+  // casts a faint frame (one mullion, two thinner bars) whose shadows blur
+  // with distance, and dirty glass makes the shafts uneven.
   if (uAct.z > 0.01) {
     vec2 bd = vec2(0.418, -0.908);
     vec2 bv = p - vec2(-halfW - 0.06, 1.10);
@@ -392,15 +391,24 @@ void main() {
     float across = dot(bv, vec2(-bd.y, bd.x));
     float u = across / (1.0 + 0.35 * along);
     float ww = 0.14 + 0.07 * min(uMisc.z, 1.6);
-    float win = smoothstep(0.02, 0.035, u) * smoothstep(ww, ww - 0.015, u);
-    float sl = 0.5 + 0.5 * cos(u * 6.2832 * 6.0 / ww);
-    float slat = 0.25 + 0.75 * smoothstep(0.1, 0.75, sl);
-    float fall = smoothstep(0.0, 0.35, along) * exp(-along * 0.7);
-    float beam = win * slat * fall * uAct.w;
-    float dens = max(dM, 0.7 * dF);
-    col += moonCol * beam * (0.012 + 0.50 * dens * dens + 0.35 * edge) * uAct.z;
-    // A pale patch where it lands on the floor.
-    col += moonCol * win * slat * smoothstep(floorY + 0.01, floorY - 0.03, p.y) * 0.05 * uAct.w * uAct.z;
+    float pen = 0.012 + 0.05 * max(along, 0.0);  // penumbra grows with distance
+    float un = u / ww;
+    float win = smoothstep(0.0, pen * 2.0 / ww + 0.04, un) * smoothstep(1.0, 1.0 - pen * 2.0 / ww - 0.06, un);
+    float bw = (0.035 + 0.12 * max(along, 0.0)) ;
+    float m0 = (un - 0.5) / bw, m1 = (un - 0.22) / (bw * 0.7), m2 = (un - 0.78) / (bw * 0.7);
+    float frame = 1.0 - 0.55 * exp(-m0 * m0) - 0.30 * exp(-m1 * m1) - 0.30 * exp(-m2 * m2);
+    // Uneven glass: soft streaks along the shaft, drifting very slowly.
+    float gl = noise(vec2(un * 9.0 + t * 0.02, along * 0.6 - t * 0.03)) * 0.65
+             + noise(vec2(un * 23.0 - t * 0.03, along * 1.5 + 4.0)) * 0.35;
+    float glass = 0.35 + 0.95 * smoothstep(0.25, 0.8, gl);
+    float fall = smoothstep(0.0, 0.30, along) * exp(-along * 0.6);
+    float beam = win * frame * glass * fall * uAct.w;
+    // Scattering follows the smoke; the fine erosion noise breaks it up so
+    // the light looks like it lies inside the volume, not on top of it.
+    float dens = max(dM, 0.7 * dF) * (0.75 + 0.5 * ero);
+    col += moonCol * beam * (0.005 + 0.70 * dens * dens + 0.16 * dens + 0.18 * edge) * uAct.z;
+    // A soft pale patch where it lands on the floor.
+    col += moonCol * win * frame * smoothstep(floorY + 0.01, floorY - 0.03, p.y) * 0.035 * uAct.w * uAct.z;
   }
 
   // Near layer: big soft shapes drifting past in front, barely lit.
