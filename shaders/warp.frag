@@ -1,11 +1,14 @@
 #version 460 core
 #include <flutter/runtime_effect.glsl>
 
-// Warp Drive: flying through a deep-space nebula.
+// Warp Drive: a journey through deep space.
 //
-// The gas is drawn here at a reduced size (it's soft); the stars, the
-// bright embedded suns and the clay planet are painted crisp on the canvas
-// by WarpScene, using the same camera (vanishing point, zoom, sky turn).
+// The soft things are drawn here at a reduced size: the nebula gas, and per
+// act a black hole (accretion disk + lensing) or a binary star's glow and
+// gas stream; on a drop, a hyperspace tunnel opens from the vanishing point
+// (an iris) and closes again into the next act. The stars, suns, ice rocks,
+// crisp star cores and the clay planet are painted on the canvas by
+// WarpScene with the same camera (vanishing point, zoom, sky turn, roll).
 
 uniform vec2 uSize;
 uniform float uTime;
@@ -19,6 +22,12 @@ uniform vec4 uCam;     // vanishing point x, y (0..1), zoom, sky turn
 uniform vec4 uDrive;   // travel (wraps), warp 0..1, breath (808) 0..1, colour boost 0..1
 uniform vec4 uRing;    // snare ring A: age, strength; ring B: age, strength
 uniform vec4 uCore;    // core pulse 0..1, kick punch 0..1, wisp seed A, wisp seed B
+uniform vec4 uAct;     // ice field, black hole, binary star (0..1 each), disk spin
+uniform vec4 uObj;     // black hole centre x, y (sky frame, S units), its size (Rs), disk tilt
+uniform vec4 uBin;     // binary: star A x, y, star B x, y (sky frame, S units)
+uniform vec4 uBin2;    // binary: giant radius, companion disk radius, companion in front (0/1), 0
+uniform vec4 uTun;     // tunnel iris radius, exit iris radius (<0 off), tunnel travel, tunnel spin
+uniform vec4 uTun2;    // kick ring age, snare flash, hat sparkle, 808 swell
 
 out vec4 fragColor;
 
@@ -96,6 +105,21 @@ float ridge4(vec2 p) {
   return s / 0.9375;
 }
 
+
+// Value noise that wraps every [per] cells along x (for angles: no seam).
+float vnoiseP(vec2 p, float per) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float x0 = mod(i.x, per);
+  float x1 = mod(i.x + 1.0, per);
+  float a = hash12(vec2(x0, i.y));
+  float b = hash12(vec2(x1, i.y));
+  float c = hash12(vec2(x0, i.y + 1.0));
+  float d = hash12(vec2(x1, i.y + 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 // One expanding snare ring: lens displacement and a soft rim.
 vec2 ring(float r, float age, float str) {
   if (str <= 0.001 || age > 1.6) return vec2(0.0);
@@ -107,18 +131,302 @@ vec2 ring(float r, float age, float str) {
   return vec2(x * g * fade, g * fade);
 }
 
+const vec3 BLUE = vec3(0.12, 0.16, 0.75);
+const vec3 VIOLET = vec3(0.40, 0.12, 0.85);
+const vec3 MAGENTA = vec3(1.0, 0.12, 0.55);
+const vec3 CYAN = vec3(0.02, 0.70, 0.95);
+const vec3 HOT = vec3(1.0, 0.80, 0.92);
+
+// ---- open space: the nebula and this act's landmark ------------------------
+vec3 space(vec2 p) {
+  float warp = uDrive.y;
+  float breath = uDrive.z;
+  float boost = uDrive.w;
+  float pulse = uCore.x;
+  float punch = uCore.y;
+  float ice = uAct.x;
+  float hole = uAct.y;
+  float bin = uAct.z;
+
+  // The sky turns slowly (a gentle bank, plus the camera's roll).
+  float cs = cos(uCam.w);
+  float sn = sin(uCam.w);
+  vec2 sky = mat2(cs, sn, -sn, cs) * p;
+
+  // Black hole: bend the light of everything behind it (a point lens:
+  // each pixel sees the sky at theta - Re^2 / theta).
+  vec2 hd = sky - uObj.xy;
+  float Rs = max(uObj.z, 1e-3);
+  vec2 sp = sky;
+  if (hole > 0.001) {
+    float re = 3.3 * Rs;
+    sp -= hole * re * re * hd / max(dot(hd, hd), 0.25 * Rs * Rs);
+  }
+  float r = length(sp);
+
+  // ---- the far nebula (at infinity: it only drifts and turns) ----------
+  float tdrift = uTime * 0.006;
+  vec2 uv = sp * 2.0 + vec2(3.1, 1.7);
+  vec2 q = vec2(fbm3(uv + vec2(0.0, tdrift * 1.3)), fbm3(uv + vec2(5.2, 1.3) - vec2(tdrift, 0.0)));
+  vec2 wv = uv + 2.4 * (q - 0.5) + vec2(tdrift * 0.7, -tdrift * 0.4);
+  float nA = fbm5(wv);
+  float nB = fbm4(wv * 1.25 + vec2(13.1, 4.2) + 1.2 * (q.yx - 0.5));
+  float fine = ridge4(wv * 3.2 + 1.5 * (q - 0.5) + vec2(1.3, 7.7));
+  float dust = fbm4(uv * 1.3 + 2.6 * (q - 0.5) + vec2(8.3, 2.8));
+
+  vec2 bandN = normalize(vec2(0.45, 1.0));
+  float across = dot(sp, bandN) + 0.16 * (q.x - 0.5);
+  float band = exp(-across * across / 0.05);
+  float near = exp(-dot(sp, sp) / 0.12);
+  float mask = clamp(0.04 + 0.85 * band + 0.6 * near, 0.0, 1.3);
+
+  // Per act: the ice field is colder (lilac and ice blue), the black hole
+  // darker, the binary warmer around its stars.
+  vec3 magenta = mix(MAGENTA, vec3(0.62, 0.36, 1.0), 0.55 * ice);
+  vec3 cyan = mix(CYAN, vec3(0.45, 0.88, 1.0), 0.45 * ice);
+
+  float side = smoothstep(-0.45, 0.45, 0.9 * sp.x - 0.45 * sp.y + 0.8 * (q.x - 0.5));
+  float tex = 0.45 + 0.9 * fine;
+  float ha = smoothstep(0.44, 0.84, nA) * mask * tex * (0.25 + 0.75 * side);
+  float o3 = smoothstep(0.44, 0.78, nB) * mask * tex * (1.0 - 0.85 * side);
+  float haze = smoothstep(0.30, 0.80, nA) * mask;
+  float fil = smoothstep(0.42, 0.82, fine) * smoothstep(0.36, 0.62, nA) * mask;
+
+  float illum = 0.45 + 1.0 * exp(-r / 0.30);
+  float emit = (0.85 + 0.2 * breath + 0.12 * boost) * illum * (1.0 - 0.38 * hole - 0.4 * bin);
+  vec3 col = (magenta * ha * 1.15 + cyan * o3 * 1.35 + mix(BLUE, VIOLET, side) * haze * 0.12) * emit;
+  col += mix(mix(cyan, magenta, side), vec3(1.0), 0.3) * fil * (0.30 + 0.2 * boost) * emit;
+  col += HOT * (pow(ha, 3.0) * 0.3 + ha * o3 * 0.55) * (1.0 + 0.25 * breath + 0.1 * boost) * illum * (1.0 - 0.4 * hole);
+
+  float sat = 1.0 + 0.4 * boost;
+  float lum = dot(col, vec3(0.3, 0.5, 0.2));
+  col = max(mix(vec3(lum), col, sat), vec3(0.0));
+
+  float dd = dust + 0.10 * (fine - 0.45) + 0.05 * (nA - 0.5);
+  float lane = smoothstep(0.575, 0.615, dd);
+  float thread = pow(1.0 - abs(2.0 * dust - 1.0), 6.0) * smoothstep(0.3, 0.7, fine);
+  lane = max(lane, 0.55 * thread);
+  float front = smoothstep(0.53, 0.575, dd) * (1.0 - smoothstep(0.575, 0.605, dd));
+  float clear = 1.0 - 0.8 * exp(-r * r / 0.006);
+  lane *= clear;
+  col *= 1.0 - 0.9 * lane;
+  col += mix(magenta, HOT, 0.45) * front * clear * (0.25 + 0.75 * mask) * illum * (0.18 + 0.12 * boost);
+
+  vec3 base = mix(vec3(0.006, 0.008, 0.028), vec3(0.040, 0.024, 0.105), clamp(nA * mask * 1.2 + 0.3 * near, 0.0, 1.0));
+  col = base * (1.0 - 0.7 * lane) + col;
+
+  // ---- the core: a bright star-forming heart at the vanishing point ----
+  // (the binary's stars and the black hole take its place in their acts)
+  float coreK = (0.8 + 0.2 * pulse + 0.12 * breath) * (1.0 - 0.3 * warp) * (1.0 - 0.75 * max(hole, bin));
+  float core = exp(-r * r / 0.0008) * 0.85 + exp(-r * r / 0.008) * 0.26;
+  float halo = exp(-r / 0.15) * 0.18;
+  col += (vec3(1.0, 0.84, 0.95) * core + mix(magenta, vec3(0.55, 0.45, 1.0), 0.5) * halo) * coreK;
+
+  // ---- near gas: thin wisps flying past toward the viewer ---------------
+  // (not in the black hole and binary acts: their landmarks cost about
+  // the same, so the budget stays where it was)
+  float noWisp = max(hole, bin);
+  if (noWisp < 0.6) {
+    vec3 wisps = vec3(0.0);
+    vec2 wp = sky;
+    float wr = length(sky);
+    for (int i = 0; i < 2; i++) {
+      float fi = float(i);
+      float t = fract(uDrive.x + fi * 0.5);
+      float seed = fi < 0.5 ? uCore.z : uCore.w;
+      float d = mix(1.8, 0.12, t);
+      float a = smoothstep(0.0, 0.35, t) * (1.0 - smoothstep(0.72, 1.0, t));
+      vec2 off = vec2(hash12(vec2(seed, 1.7)), hash12(vec2(seed, 7.3))) * 40.0;
+      if (a > 0.002) {
+        float acc = fbm2(wp / d * 1.4 + off);
+        if (warp > 0.03) {
+          acc = 0.5 * (acc + fbm2(wp * (1.0 - 0.16 * warp) / d * 1.4 + off));
+        }
+        float wd = smoothstep(0.46, 0.78, acc) * a;
+        vec3 wc = mix(magenta, cyan, hash12(vec2(seed, 3.1)));
+        wisps += wc * wd * (0.22 + 0.12 * boost);
+      }
+    }
+    col += wisps * smoothstep(0.02, 0.2, wr) * (1.0 - noWisp / 0.6);
+  }
+
+  // Kick: a touch of extra light around the core.
+  col += magenta * exp(-r / 0.25) * punch * 0.08 * (1.0 - hole);
+
+  // ---- act: the black hole ----------------------------------------------
+  if (hole > 0.001) {
+    float ct = cos(uObj.w);
+    float st = sin(uObj.w);
+    vec2 h = mat2(ct, st, -st, ct) * hd / Rs;  // disk frame, in Rs
+    float hr = length(h);
+    float spin = uAct.w;
+    float flare = 1.0 + 0.4 * punch + 0.25 * breath;
+    // The shadow swallows everything behind it.
+    float shadow = smoothstep(2.45, 2.85, hr);
+    col *= mix(1.0, shadow, hole);
+    // The lensed far side of the disk: a bright halo arching over the top
+    // of the shadow (and a thinner one under it).
+    float hy = h.y * 1.08;
+    float hl = length(vec2(h.x, hy));
+    float hang = atan(hy, h.x) / 6.2831853;
+    float top = smoothstep(0.8, -1.6, h.y);
+    float hw = mix(0.5, 1.7, top);
+    float hx = (hl - 2.9 - 0.5 * hw) / (0.5 * hw);
+    float hn = vnoiseP(vec2(hang * 10.0 - spin * 0.9, hl * 4.0), 10.0);
+    float hot = exp(-max(hl - 2.9, 0.0) / (0.35 + 0.6 * top));
+    float arch = exp(-hx * hx * 1.3) * (0.3 + 0.7 * top) * (0.6 + 0.55 * hn);
+    // Photon ring.
+    float pr = (hr - 2.72) / 0.07;
+    float photon = exp(-pr * pr);
+    // The near side: a tilted disk across the front of the shadow. Its
+    // streaks run along the orbit (slow in angle, fine in radius) and
+    // shear as the inner gas laps the outer.
+    vec2 u = vec2(h.x, h.y / 0.24);
+    float ur = length(u);
+    float ang = atan(u.y, u.x) / 6.2831853;
+    float kep = spin * 1.2 * pow(3.0 / max(ur, 3.0), 1.5);
+    float n1 = vnoiseP(vec2((ang + kep) * 10.0, ur * 3.2), 10.0);
+    float n2 = vnoiseP(vec2((ang + kep) * 20.0 + 5.0, ur * 7.5), 20.0);
+    float streak = 0.4 + 0.8 * (0.6 * n1 + 0.4 * n2);
+    float inner = smoothstep(2.9, 3.6, ur);
+    float outer = 1.0 - smoothstep(5.5, 11.0, ur);
+    float disk = inner * outer * streak;
+    float infront = max(smoothstep(-0.1, 0.35, h.y), smoothstep(2.6, 2.9, hr));
+    // Doppler: the side coming at us is brighter and bluer.
+    float beam = clamp(1.0 - 0.45 * u.x / max(ur, 1e-3), 0.5, 1.5);
+    float heat = smoothstep(3.0, 7.5, ur);
+    vec3 dcol = mix(vec3(1.0, 0.86, 0.95), mix(MAGENTA, VIOLET, heat), smoothstep(0.0, 0.55, heat));
+    dcol = mix(dcol, vec3(0.75, 0.92, 1.0), 0.3 * smoothstep(0.1, 0.5, beam - 1.0));
+    vec3 hcol = mix(vec3(1.0, 0.86, 0.95), MAGENTA, 0.35 + 0.4 * (1.0 - hot));
+    vec3 lit = hcol * arch * (1.3 + 1.3 * hot) + vec3(1.0, 0.92, 0.98) * photon * 0.8;
+    float dA = clamp(disk * infront * 1.4, 0.0, 1.0);
+    lit *= 1.0 - 0.85 * dA;
+    lit += dcol * disk * infront * beam * (1.1 - 0.5 * heat);
+    // A wide soft glow from the hot inner disk.
+    lit += mix(MAGENTA, VIOLET, 0.4) * exp(-hr / 4.0) * 0.12 * shadow;
+    col += lit * flare * hole;
+  }
+
+  // ---- act: the binary star ---------------------------------------------
+  // A big rose giant (B), stretched into a teardrop by a small white-hot
+  // companion (A); gas streams off the giant's tip and spirals into a
+  // bright little disk around A.
+  if (bin > 0.001) {
+    vec2 a = sky - uBin.xy;
+    vec2 b = sky - uBin.zw;
+    vec2 ab = uBin.xy - uBin.zw;
+    float L = max(length(ab), 1e-4);
+    vec2 dir = ab / L;
+    vec2 nrm = vec2(-dir.y, dir.x);
+    float Rb = max(uBin2.x, 1e-3);
+    float Ra = max(uBin2.y, 1e-3);
+    float aFront = uBin2.z;
+    vec3 ca = vec3(0.78, 0.92, 1.0);
+    vec3 cb = vec3(1.0, 0.42, 0.62);
+    float kA = 1.0 + 0.5 * punch + 0.2 * breath;
+    float flareB = uRing.y * exp(-uRing.x * 3.0);
+    float kB = 1.0 + 0.3 * flareB + 0.15 * breath;
+
+    // A: the hot core, its glow, and its tilted accretion disk.
+    vec2 au = vec2(a.x, a.y / 0.38);
+    float ar = length(au) / Ra;
+    float aAng = atan(au.y, au.x) / 6.2831853;
+    float an = vnoiseP(vec2(aAng * 8.0 + uAct.w * 1.5 / max(ar, 0.4), ar * 2.5), 8.0);
+    float adisk = smoothstep(0.2, 0.4, ar) * (1.0 - smoothstep(0.6, 1.0, ar)) * (0.45 + 0.8 * an);
+    vec3 gA = mix(vec3(1.0, 0.9, 0.97), MAGENTA, smoothstep(0.35, 0.95, ar)) * adisk * 0.8 * kA;
+    float da = dot(a, a);
+    gA += ca * (exp(-da / (0.03 * Ra * Ra)) * 0.9 + exp(-sqrt(da) / (0.9 * Ra)) * 0.22) * kA;
+
+    // The stream, from the giant's tip round to A's disk.
+    vec2 from = uBin.zw + dir * Rb * 1.25;
+    vec2 to = uBin.xy - nrm * Ra * 0.75;
+    vec2 seg = to - from;
+    float SL2 = max(dot(seg, seg), 1e-6);
+    float t = clamp(dot(sky - from, seg) / SL2, 0.0, 1.0);
+    vec2 snrm = vec2(-seg.y, seg.x) / sqrt(SL2);
+    vec2 on = from + seg * t + snrm * sin(3.14159 * t) * 0.18 * sqrt(SL2);
+    float w = mix(0.40, 0.16, t) * Rb;
+    vec2 dv = sky - on;
+    float sd = length(dv) / w;
+    float sn2 = fbm2(vec2(t * 6.0 - uAct.w * 2.5, dot(dv, snrm) / w * 1.5));
+    float stream = exp(-sd * sd) * (0.35 + 0.95 * sn2) * smoothstep(0.0, 0.08, t);
+    vec3 gS = mix(vec3(1.0, 0.55, 0.75), vec3(0.75, 0.95, 1.0), t) * stream * 1.6 * (1.0 + 0.35 * breath);
+    gS += cb * exp(-sd * sd * 0.12) * 0.10;
+
+    // B: a teardrop disc, limb-darkened, with slow boiling cells.
+    float along = dot(b, dir);
+    float acr = dot(b, nrm);
+    float stretch = 1.0 + 0.3 * smoothstep(0.0, Rb, along);
+    vec2 bq = vec2(along / stretch, acr) / Rb;
+    float rb = length(bq);
+    float disc = 1.0 - smoothstep(0.94, 1.0, rb);
+    float limb = sqrt(max(1.0 - rb * rb, 0.0));
+    float cells = fbm2(bq * 5.0 + vec2(uTime * 0.05, -uTime * 0.03));
+    vec3 surf = (mix(vec3(0.75, 0.05, 0.30), vec3(1.3, 0.5, 0.72), pow(limb, 0.6)) * (0.7 + 0.55 * cells) + vec3(0.7, 0.6, 0.65) * pow(limb, 5.0)) * kB;
+    float rr1 = max(rb - 1.0, 0.0);
+    vec3 corona = (mix(vec3(1.0, 0.7, 0.85), cb, smoothstep(0.0, 0.25, rr1)) * exp(-rr1 * 3.5) * 0.85
+        + cb * exp(-rr1 * 0.9) * 0.28 + MAGENTA * exp(-rr1 * 0.35) * 0.08) * kB * (1.0 - 0.6 * disc);
+
+    vec3 c2 = col;
+    if (aFront < 0.5) c2 += gA;  // A behind: the giant covers it
+    c2 = mix(c2, surf, disc) + corona;
+    c2 += gS;
+    if (aFront >= 0.5) c2 += gA;
+    // A shared warm halo.
+    vec2 mid = 0.5 * (uBin.xy + uBin.zw);
+    c2 += mix(MAGENTA, VIOLET, 0.5) * exp(-length(sky - mid) / 0.25) * 0.08;
+    col = mix(col, c2, bin);
+  }
+  return col;
+}
+
+// ---- hyperspace: a tunnel of light streaks rushing past -----------------
+vec3 tunnel(vec2 p) {
+  float r = max(length(p), 1e-3);
+  float breath = uDrive.z;
+  float swell = uTun2.w;
+  float a = atan(p.y, p.x) / 6.2831853 + uTun.w;
+  float z = (0.32 + 0.05 * swell) / r;
+  float zt = z + uTun.z;
+  float n1 = vnoiseP(vec2(a * 36.0, zt * 0.55), 36.0);
+  float n2 = vnoiseP(vec2(a * 72.0 + 3.1, zt * 1.4), 72.0);
+  float n3 = vnoiseP(vec2(a * 9.0 + 7.7, zt * 0.18), 9.0);
+  float streak = smoothstep(0.42, 1.0, 0.62 * n1 + 0.38 * n2);
+  // Ribs: rings of light flying out at us, for a sense of speed.
+  float rib = pow(0.5 + 0.5 * cos(zt * 6.2831853 * 0.5), 10.0);
+  vec3 wall = mix(mix(VIOLET, MAGENTA, smoothstep(0.3, 0.75, n3)), CYAN, smoothstep(0.5, 0.85, n2) * 0.85);
+  float depth = smoothstep(0.015, 0.22, r);  // far end fades into the light
+  float k = (0.08 + 0.75 * streak + 0.12 * rib) * (0.85 + 0.25 * breath + 0.2 * uTun2.y) * depth;
+  vec3 col = wall * k + vec3(1.0, 0.9, 1.0) * pow(streak, 3.0) * 0.4 * depth;
+  // A deep blue body between the streaks, so it reads as a tube.
+  col += vec3(0.03, 0.04, 0.16) * depth * (1.0 - streak);
+  // Hats: sparks along the walls (soft dots in a sparse grid).
+  vec2 sc = vec2(a * 120.0, zt * 4.0);
+  vec2 sid = floor(sc);
+  float cell = hash12(sid);
+  vec2 sf = fract(sc) - 0.5;
+  float dot2 = exp(-dot(sf, sf) * 30.0) * step(0.93, cell);
+  col += vec3(0.8, 0.95, 1.0) * dot2 * uTun2.z * 0.7 * depth;
+  // Kick: a ring of light thrown out from the far end.
+  float age = uTun2.x;
+  if (age < 0.9) {
+    float rk = 0.03 * exp(age * 5.0);
+    float x = (r - rk) / (0.012 + 0.10 * rk);
+    col += mix(CYAN, vec3(1.0), 0.4) * exp(-x * x) * (1.0 - smoothstep(0.25, 0.9, age)) * 0.45;
+  }
+  // The destination: a bright point at the end.
+  col += vec3(1.0, 0.88, 0.97) * (exp(-r * r / 0.0015) * 0.9 + exp(-r / 0.07) * 0.25);
+  col += VIOLET * exp(-r / 0.35) * 0.10;
+  // Calmer out at the edges, where the UI sits.
+  return col * (0.88 - 0.3 * smoothstep(0.35, 1.1, r));
+}
+
 void main() {
   vec2 frag = FlutterFragCoord().xy;
   float play = uMisc.x;
   float S = sqrt(max(uSize.x * uSize.y, 1.0));
   vec2 vp = uCam.xy * uSize;
   vec2 p = (frag - vp) / S / max(uCam.z, 0.5);
-
-  float warp = uDrive.y;
-  float breath = uDrive.z;
-  float boost = uDrive.w;
-  float pulse = uCore.x;
-  float punch = uCore.y;
 
   // Snare shock rings ripple space outward from the vanishing point.
   float r0 = length(p);
@@ -129,113 +437,31 @@ void main() {
   float rim = ra.y + rb.y;
   float r = length(p);
 
-  // The sky turns slowly (a gentle bank).
-  float cs = cos(uCam.w);
-  float sn = sin(uCam.w);
-  vec2 sp = mat2(cs, sn, -sn, cs) * p;
-
-  // ---- the far nebula (at infinity: it only drifts and turns) ----------
-  float tdrift = uTime * 0.006;
-  vec2 uv = sp * 2.0 + vec2(3.1, 1.7);
-  vec2 q = vec2(fbm3(uv + vec2(0.0, tdrift * 1.3)), fbm3(uv + vec2(5.2, 1.3) - vec2(tdrift, 0.0)));
-  vec2 wv = uv + 2.4 * (q - 0.5) + vec2(tdrift * 0.7, -tdrift * 0.4);
-  // Two emission layers with their own structure (like a narrowband
-  // photo): magenta (H-alpha) and teal (OIII), fine filaments that follow
-  // the flow, and dust.
-  float nA = fbm5(wv);
-  float nB = fbm4(wv * 1.25 + vec2(13.1, 4.2) + 1.2 * (q.yx - 0.5));
-  float fine = ridge4(wv * 3.2 + 1.5 * (q - 0.5) + vec2(1.3, 7.7));
-  float dust = fbm4(uv * 1.3 + 2.6 * (q - 0.5) + vec2(8.3, 2.8));
-
-  // A broad river of gas crossing through the vanishing point, brightest
-  // around it.
-  vec2 bandN = normalize(vec2(0.45, 1.0));
-  float across = dot(sp, bandN) + 0.16 * (q.x - 0.5);
-  float band = exp(-across * across / 0.05);
-  float near = exp(-dot(sp, sp) / 0.12);
-  float mask = clamp(0.04 + 0.85 * band + 0.6 * near, 0.0, 1.3);
-
-  // Magenta leans to one side, teal to the other; they meet at the heart.
-  float side = smoothstep(-0.45, 0.45, 0.9 * sp.x - 0.45 * sp.y + 0.8 * (q.x - 0.5));
-  float tex = 0.45 + 0.9 * fine;
-  float ha = smoothstep(0.44, 0.84, nA) * mask * tex * (0.25 + 0.75 * side);
-  float o3 = smoothstep(0.44, 0.78, nB) * mask * tex * (1.0 - 0.85 * side);
-  float haze = smoothstep(0.30, 0.80, nA) * mask;
-  // Thin bright threads: the sharp part of the ridges, inside the gas.
-  float fil = smoothstep(0.42, 0.82, fine) * smoothstep(0.36, 0.62, nA) * mask;
-
-  vec3 blue = vec3(0.12, 0.16, 0.75);
-  vec3 violet = vec3(0.40, 0.12, 0.85);
-  vec3 magenta = vec3(1.0, 0.12, 0.55);
-  vec3 cyan = vec3(0.02, 0.70, 0.95);
-  vec3 hot = vec3(1.0, 0.80, 0.92);
-
-  // Lit by the young stars at the heart.
-  float illum = 0.45 + 1.0 * exp(-r / 0.30);
-  float emit = (0.85 + 0.2 * breath + 0.12 * boost) * illum;
-  vec3 col = (magenta * ha * 1.15 + cyan * o3 * 1.35 + mix(blue, violet, side) * haze * 0.12) * emit;
-  col += mix(mix(cyan, magenta, side), vec3(1.0), 0.3) * fil * (0.30 + 0.2 * boost) * emit;
-  col += hot * (pow(ha, 3.0) * 0.3 + ha * o3 * 0.55) * (1.0 + 0.25 * breath + 0.1 * boost) * illum;
-
-  float sat = 1.0 + 0.4 * boost;
-  float lum = dot(col, vec3(0.3, 0.5, 0.2));
-  col = max(mix(vec3(lum), col, sat), vec3(0.0));
-
-  // Dark dust lanes with crisp, ragged edges absorb the glow behind them
-  // (not over the very core); the edge facing the heart is lit (an
-  // ionization front).
-  float dd = dust + 0.10 * (fine - 0.45) + 0.05 * (nA - 0.5);
-  float lane = smoothstep(0.575, 0.615, dd);
-  float thread = pow(1.0 - abs(2.0 * dust - 1.0), 6.0) * smoothstep(0.3, 0.7, fine);
-  lane = max(lane, 0.55 * thread);
-  float front = smoothstep(0.53, 0.575, dd) * (1.0 - smoothstep(0.575, 0.605, dd));
-  float clear = 1.0 - 0.8 * exp(-r * r / 0.006);
-  lane *= clear;
-  col *= 1.0 - 0.9 * lane;
-  col += mix(magenta, hot, 0.45) * front * clear * (0.25 + 0.75 * mask) * illum * (0.18 + 0.12 * boost);
-
-  // Deep navy to indigo base.
-  vec3 base = mix(vec3(0.006, 0.008, 0.028), vec3(0.040, 0.024, 0.105), clamp(nA * mask * 1.2 + 0.3 * near, 0.0, 1.0));
-  col = base * (1.0 - 0.7 * lane) + col;
-
-  // ---- the core: a bright star-forming heart at the vanishing point ----
-  // Kept small and coloured; the warp dims it a little so the drop's
-  // streaks don't burn the centre out to white.
-  float coreK = (0.8 + 0.2 * pulse + 0.12 * breath) * (1.0 - 0.3 * warp);
-  float core = exp(-r * r / 0.0008) * 0.85 + exp(-r * r / 0.008) * 0.26;
-  float halo = exp(-r / 0.15) * 0.18;
-  col += (vec3(1.0, 0.84, 0.95) * core + mix(magenta, vec3(0.55, 0.45, 1.0), 0.5) * halo) * coreK;
-
-  // ---- near gas: thin wisps flying past toward the viewer ---------------
-  vec3 wisps = vec3(0.0);
-  for (int i = 0; i < 2; i++) {
-    float fi = float(i);
-    float t = fract(uDrive.x + fi * 0.5);
-    float seed = fi < 0.5 ? uCore.z : uCore.w;
-    float d = mix(1.8, 0.12, t);
-    float a = smoothstep(0.0, 0.35, t) * (1.0 - smoothstep(0.72, 1.0, t));
-    vec2 off = vec2(hash12(vec2(seed, 1.7)), hash12(vec2(seed, 7.3))) * 40.0;
-    if (a > 0.002) {
-      // Radial motion blur on the drop (a second tap only while warping;
-      // the wisps are soft, so 2 octaves are plenty).
-      float acc = fbm2(sp / d * 1.4 + off);
-      if (warp > 0.03) {
-        acc = 0.5 * (acc + fbm2(sp * (1.0 - 0.16 * warp) / d * 1.4 + off));
-      }
-      float wd = smoothstep(0.46, 0.78, acc) * a;
-      vec3 wc = mix(magenta, cyan, hash12(vec2(seed, 3.1)));
-      wisps += wc * wd * (0.22 + 0.12 * boost);
-    }
+  // The hyperspace iris: inside radius uTun.x is the tunnel; while leaving
+  // it (uTun.y >= 0), open space shows again inside radius uTun.y.
+  float R = uTun.x;
+  float Q = uTun.y;
+  float e = 0.008 + 0.02 * max(R, 0.0);
+  float tun = 1.0 - smoothstep(R - e, R + e, r);
+  float eq = 0.008 + 0.02 * max(Q, 0.0);
+  if (Q >= 0.0) tun *= smoothstep(Q - eq, Q + eq, r);
+  vec3 col = vec3(0.0);
+  if (tun < 0.999) col = space(p);
+  if (tun > 0.001) col = mix(col, tunnel(p), tun);
+  // The iris edge glows.
+  if (R > 0.0 && R < 2.0) {
+    float x = (r - R) / (0.006 + 0.012 * R);
+    float x2 = (r - R - 0.02 - 0.03 * R) / (0.02 + 0.03 * R);
+    col += (mix(CYAN, vec3(1.0), 0.6) * exp(-x * x) * 0.7 + MAGENTA * exp(-x2 * x2) * 0.18) * (1.0 - smoothstep(1.2, 2.0, R));
   }
-  // Keep the wisps out of the very centre (they'd smear the core).
-  col += wisps * smoothstep(0.02, 0.2, r);
+  if (Q > 0.0 && Q < 2.0) {
+    float x = (r - Q) / (0.006 + 0.012 * Q);
+    col += mix(MAGENTA, vec3(1.0), 0.6) * exp(-x * x) * 0.55 * (1.0 - smoothstep(1.2, 2.0, Q));
+  }
 
   // Snare ring rim: a thin magenta/cyan glow.
   col *= 1.0 + 0.3 * rim;
-  col += mix(cyan, magenta, 0.5 + 0.5 * sin(r * 40.0)) * rim * 0.16;
-
-  // Kick: a touch of extra light around the core only (the lens punch is the zoom).
-  col += magenta * exp(-r / 0.25) * punch * 0.08;
+  col += mix(CYAN, MAGENTA, 0.5 + 0.5 * sin(r * 40.0)) * rim * 0.16;
 
   // Calmer at the edges and toward the bottom (UI lives there).
   float vig = smoothstep(1.05, 0.2, length(frag - vp) / S);
