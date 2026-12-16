@@ -6,6 +6,13 @@
 // on top in Dart (aurora_scene.dart); this draws the sky, the aurora and
 // the black ice that reflects it.
 //
+// Round 3: on a drop the camera tilts up (the horizon uniform moves down)
+// into a corona: rays converging on the magnetic zenith in a slowly
+// spiralling crown. It replaced the old 4th curtain, so drops cost less
+// than before. The stars and the Milky Way wheel round a pole above the
+// screen; the moon's halo, the snow's haze and the lake's glowing cracks
+// are cheap terms on top.
+//
 // Cost: each curtain is found with a short root search (6..10 steps, a
 // constant bound with an early break), fine detail is skipped where it
 // would alias (far curtains, the reflection), and the Milky Way's noise
@@ -23,7 +30,10 @@ uniform vec4 uMisc;    // play, flow, aspect, 0
 uniform vec4 uRipAge;  // 4 kick ripples running along the curtains: age (s)
 uniform vec4 uRipAmp;  // ... and their strength
 uniform vec4 uLook;    // horizon (0..1 from the bottom), surge (eased 808), hue (eased lift), sway
-uniform vec4 uLook2;   // glow (overall brightness), ray drift, quiet (1 when nothing plays), 0
+uniform vec4 uLook2;   // glow (overall brightness), ray drift, quiet (1 when nothing plays), star wheel angle
+uniform vec4 uLook3;   // crown (the drop's corona), lake glow, moon, snow
+uniform vec4 uLook4;   // moon centre (q units), corona spin, lake glow reach
+uniform vec4 uLook5;   // tilt (q units the horizon moved down), moon radius, 0, 0
 
 out vec4 fragColor;
 
@@ -195,34 +205,76 @@ vec3 curtain(float X, float Y, vec4 geo, vec4 shape, vec4 look, float rip, float
   return acc * smoothstep(0.0, 0.1, Y);
 }
 
-vec3 aurora(vec2 q, float A, float ySign, float fine) {
+vec3 aurora(vec2 q, float A, float ySign, float fine, float band, float rip) {
   float hz = uLook.x;
-  float x01 = clamp(q.x / A, 0.0, 1.0);
   // Narrow screens see a wider slice of sky (squeezed sideways).
   float m = clamp(1.0 + 1.25 * (1.0 / A - 0.65), 1.0, 3.0);
   float K = 1.3;
   float X = (q.x - 0.5 * A) * K * m;
   float Y = (q.y - hz) * K * ySign;
   float rd = 1.0 / m;
-  float rip = ripple(x01);
   float hue = uLook.z;
-  float band = bandAt(x01);
+  // Search steps: fewer in the soft reflection.
   float hq = max(fine, 0.0);
   float nf = 6.0 + 2.0 * hq;
-  float nm = 8.0 + 2.0 * hq;
+  float nm = fine < 0.0 ? 7.0 : 8.0 + 2.0 * hq;
 
   vec3 L = vec3(0.0);
   // Far away, low over the mountains.
-  L += curtain(X, Y, vec4(11.0, 1.05, 1.0, 2.6), vec4(0.33, 0.9, 0.9, 4.7), vec4(0.42, 0.12, rd * 0.5, 0.5), rip * 0.5, band, nf, min(fine, 0.0));
+  // (Its reflection is a thin line hidden under the far shore: skipped.)
+  if (fine >= 0.0) {
+    L += curtain(X, Y, vec4(11.0, 1.05, 1.0, 2.6), vec4(0.33, 0.9, 0.9, 4.7), vec4(0.42, 0.12, rd * 0.5, 0.5), rip * 0.5, band, nf, 0.0);
+  }
   // Behind.
   L += curtain(X, Y, vec4(6.0, 1.15, 1.4, 1.8), vec4(0.5, 0.6, 1.35, 2.3), vec4(0.58, 0.06, rd * 0.75, 0.8), rip * 0.7, band, nm, min(fine, 0.0));
   // The main curtain.
   L += curtain(X, Y, vec4(3.2, 1.15, 1.6, 1.3), vec4(0.75, 0.45, 1.9, 0.0), vec4(1.05, 0.0, rd, 1.0), rip, band, nm, fine);
-  // Drops: a huge corona opens overhead.
-  if (hue > 0.02) {
-    L += curtain(X, Y, vec4(1.5, 1.2, 2.4, 0.6), vec4(1.3, 0.25, 3.1, 8.1), vec4(0.62 * hue, 0.3, rd * 1.4, 0.6), rip * 0.6, band, nf, fine);
-  }
-  return L;
+  // Under the corona the curtains step back a little.
+  return L * (1.0 - 0.3 * uLook3.x * max(ySign, 0.0));
+}
+
+// The corona: looking straight up the field lines, the curtains become
+// rays converging on one point overhead, hanging from a wavy ring (their
+// lower hems seen from below). Log-spiral rays turn slowly with the music.
+// band, rip: the curtains' own values at this x (shared, to save work).
+vec3 corona(vec2 q, float A, float hz, float band, float rip) {
+  float cr = uLook3.x;
+  float hue = uLook.z;
+  vec2 C = vec2(0.5 * A, hz + 0.9);
+  float wide = mix(1.0, 1.45, clamp(A - 0.6, 0.0, 1.0));
+  vec2 d = vec2((q.x - C.x) / wide, q.y - C.y);
+  float r = max(length(d), 1e-3);
+  float ang = atan(d.x, -d.y - 1e-5);
+  float spin = uLook4.z;
+  float ringR = (0.36 + 0.28 * cr) * (1.0 + 0.08 * sin(ang * 5.0 + spin * 1.3) + 0.045 * sin(ang * 11.0 - uTime * 0.35 - spin));
+  float dd = ringR - r;
+  // Outside the crown there is nothing left to see.
+  if (dd < -0.13) return vec3(0.0);
+  float inside = max(dd, 0.0);
+  float below = exp(min(dd, 0.0) * 36.0);
+  // Rays along log spirals.
+  float sp = ang + 0.5 * log(r + 0.03) - spin;
+  float r1 = vnoise(vec2(sp * 36.0, r * 1.4 - uTime * 0.2));
+  float rays = smoothstep(0.22, 0.95, r1);
+  rays *= rays;
+  float r2 = vnoise(vec2(sp * 105.0 + 7.0, r * 2.5 - uTime * 0.35 - uMisc.y * 0.08));
+  rays = rays * 0.72 + 0.42 * smoothstep(0.4, 1.0, r2);
+  float len = ringR * (0.3 + 0.55 * band) * (1.0 + 0.5 * rip);
+  float h01 = inside / max(len, 0.02);
+  float prof = below * (0.7 * exp(-h01 * 2.2) + 0.3 * exp(-h01 * 0.7));
+  float hem = below * exp(-inside / 0.014);
+  vec3 top = mix(cViolet, cPink, clamp(0.2 + hue * 0.8, 0.0, 1.0));
+  vec3 col = mix(cGreen, cTeal, smoothstep(0.1, 0.6, h01));
+  col = mix(col, top, smoothstep(0.35, 1.1, h01) * 0.85);
+  float b = (0.55 + 0.8 * band) * (1.0 + 1.3 * rip) * (0.85 + 0.3 * sin(ang * 3.0 + spin * 0.7 + 1.0) * sin(ang * 1.3 - uTime * 0.07));
+  vec3 L = col * prof * rays * b * 1.4;
+  L += mix(cHem, vec3(1.0, 0.8, 0.94), hue * 0.4) * hem * (0.4 + 0.8 * rays) * b * 0.9;
+  // A magenta fringe under the crown's hem.
+  float fr = (dd + 0.035) / 0.03;
+  L += cPink * exp(-fr * fr) * (0.25 + 0.4 * hue) * b * rays;
+  // The zenith glows softly where every ray meets.
+  L += mix(cTeal, top, 0.6) * exp(-r / 0.16) * 0.1;
+  return L * cr * uLook2.x * smoothstep(0.0, 0.15, q.y - hz);
 }
 
 void main() {
@@ -235,6 +287,11 @@ void main() {
   float hue = uLook.z;
   float glow = uLook2.x;
   vec3 auroraAmb = mix(cGreen, mix(cViolet, cPink, 0.5), hue * 0.6);
+  // The 8 bands and the kick waves along the curtains at this x (the
+  // reflection's small wobble doesn't need its own).
+  float x01 = clamp(q.x / A, 0.0, 1.0);
+  float bandX = bandAt(x01);
+  float ripX = ripple(x01);
 
   vec3 c;
   if (q.y >= hz) {
@@ -248,22 +305,32 @@ void main() {
     // Airglow along the horizon, lit by the aurora.
     c += auroraAmb * (0.03 + 0.015 * uLook.y) * exp(-k * 7.0) * glow;
 
+    // The sky wheels round a pole above the screen (a time-lapse); the
+    // pattern is anchored to the untilted view.
+    vec2 P = vec2(0.5 * A, hz + 0.75);
+    float sr = sin(uLook2.w), cr0 = cos(uLook2.w);
+    vec2 v = q - P;
+    vec2 qs = P + vec2(cr0 * v.x - sr * v.y, sr * v.x + cr0 * v.y) + vec2(0.0, uLook5.x);
+    float snowK = uLook3.w;
+    float moonK = uLook3.z;
+    float clear = 1.0 - 0.5 * snowK - 0.35 * moonK;
+
     // Milky Way: a faint dusty band across the sky (noise only inside it).
     vec2 p0 = vec2(A * 0.15, 1.0);
     vec2 dir = normalize(vec2(A * 0.75, -S * 0.9));
     vec2 nrm = vec2(-dir.y, dir.x);
-    float dm = dot(q - p0, nrm);
+    float dm = dot(qs - p0, nrm);
     float band = exp(-dm * dm / 0.012);
     if (abs(dm) < 0.26) {
-      float along = dot(q - p0, dir);
+      float along = dot(qs - p0, dir);
       float cloud = fbm3(vec2(along * 5.0, dm * 9.0) + 2.0);
       float dust = smoothstep(0.4, 0.66, fbm3(vec2(along * 9.0, dm * 22.0) + 11.0));
       float mw = band * (0.3 + cloud) * (1.0 - 0.8 * dust * exp(-dm * dm / 0.003));
-      c += mix(vec3(0.4, 0.46, 0.68), vec3(0.62, 0.56, 0.52), exp(-dm * dm / 0.002)) * mw * 0.07;
+      c += mix(vec3(0.4, 0.46, 0.68), vec3(0.62, 0.56, 0.52), exp(-dm * dm / 0.002)) * mw * 0.075 * clear;
     }
 
     // Faint far stars (the bright ones are painted crisp on top).
-    vec2 g = q * 170.0;
+    vec2 g = qs * 170.0;
     vec2 id = floor(g);
     float h = hash12(id);
     float thresh = 0.87 - 0.12 * band;
@@ -273,10 +340,20 @@ void main() {
       float br = (h - thresh) / (1.0 - thresh);
       float tw = 0.75 + 0.25 * sin(t * (1.0 + 3.0 * hash12(id + 1.3)) + h * 40.0);
       tw += uHits.z * 0.6 * step(0.7, hash12(id + 9.9));
-      c += vec3(0.75, 0.82, 1.0) * smoothstep(0.26, 0.0, dd) * br * tw * 0.6 * smoothstep(0.0, 0.08, k);
+      c += vec3(0.75, 0.82, 1.0) * smoothstep(0.26, 0.0, dd) * br * tw * 0.6 * smoothstep(0.0, 0.08, k) * clear;
     }
 
-    c += aurora(q, A, 1.0, 1.0);
+    // Moonlight: a halo and a paler sky around the moon.
+    if (moonK > 0.001) {
+      float dmn = length(q - uLook4.xy);
+      float mr = uLook5.y;
+      c += vec3(0.62, 0.68, 0.86) * moonK * (0.12 * exp(-max(dmn - mr, 0.0) / 0.05) + 0.035 * exp(-dmn / 0.4) + 0.012);
+    }
+    // Snowfall: a soft overcast haze, lit faintly by the aurora.
+    c = mix(c, vec3(0.04, 0.06, 0.09) + auroraAmb * 0.025 * glow, snowK * 0.22 * smoothstep(0.0, 0.6, k + 0.2));
+
+    c += aurora(q, A, 1.0, 1.0, bandX, ripX);
+    if (uLook3.x > 0.01) c += corona(q, A, hz, bandX, ripX);
   } else {
     // ---- black ice ----
     float ld = hz - q.y;
@@ -294,7 +371,12 @@ void main() {
     vec2 rq = vec2(q.x + wob, q.y + smear);
     float k = clamp(ld / S, 0.0, 1.0);
     vec3 skyR = mix(vec3(0.028, 0.06, 0.098), vec3(0.01, 0.024, 0.055), smoothstep(0.0, 0.5, k));
-    vec3 refl = skyR + aurora(rq, A, -1.0, -1.0) * 0.62;
+    vec3 refl = skyR + aurora(rq, A, -1.0, -1.0, bandX, ripX) * 0.62;
+    if (uLook3.z > 0.001) {
+      vec2 mq = vec2(uLook4.x, 2.0 * hz - uLook4.y);
+      vec2 dq = (rq - mq) * vec2(1.0, 0.45);
+      refl += vec3(0.62, 0.68, 0.86) * uLook3.z * (0.07 * exp(-length(dq) / 0.08) + 0.012);
+    }
     float fres = mix(0.8, 0.34, smoothstep(0.0, 0.7, near));
 
     vec3 ice = vec3(0.008, 0.022, 0.04);
@@ -307,6 +389,21 @@ void main() {
     float crack = (1.0 - smoothstep(0.0, cw, cr1)) * 0.9 + (1.0 - smoothstep(0.0, cw * 0.7, cr2)) * 0.35;
     crack *= (1.0 - far) * smoothstep(0.02, 0.2, near);
     c += (vec3(0.32, 0.45, 0.58) * 0.07 + auroraAmb * 0.04 * glow) * crack;
+    // The lake wakes: light spreads through the cracks from the middle,
+    // and every kick sends a pulse of it outward.
+    float iceG = uLook3.y;
+    if (iceG > 0.005) {
+      vec2 ctr = vec2(0.5 * A, hz * 0.55);
+      float dist = length((q - ctr) * vec2(0.55, 1.6));
+      float reach = uLook4.w * 1.15;
+      float m = smoothstep(reach, reach - 0.18, dist) * iceG;
+      vec4 rr = (dist - uRipAge * 0.6) / 0.05;
+      float pl = dot(exp(-rr * rr), uRipAmp);
+      vec3 gc = mix(mix(cTeal, cGreen, 0.35), mix(cViolet, cPink, 0.5), hue * 0.55);
+      float soft = (1.0 - smoothstep(0.0, cw * 3.5, cr1)) * (1.0 - far);
+      c += gc * (crack * 0.55 + soft * 0.12) * m * (0.55 + 0.35 * uHits.w + 1.3 * pl);
+      c += gc * 0.025 * m * (1.0 + 1.5 * pl) * smoothstep(0.02, 0.3, near);
+    }
     // Long streaks of polish.
     float sheen = vnoise(vec2(pl.x * 0.3, pl.y * 4.5));
     c += auroraAmb * 0.022 * smoothstep(0.55, 0.95, sheen) * (1.0 - far) * glow;
@@ -344,6 +441,6 @@ void main() {
   // Keep every standard uniform live (unused ones must not be dropped).
   c += 1e-6 * (uHits.x + uHits.y + uHits.w + uLevels.x + uLevels.y + uLevels.z + uLevels.w
       + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.x + uMisc.y + uMisc.z + uMisc.w
-      + uLook2.w);
+      + uLook5.z + uLook5.w);
   fragColor = vec4(max(c, vec3(0.0)), 1.0);
 }
