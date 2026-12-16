@@ -167,4 +167,127 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(d.ticking, isFalse);
   });
+
+  group('drops', () {
+    /// Plays [seconds] with Pulse.lift held at [lift] (or ramping to [to]).
+    Future<void> play(WidgetTester tester, double seconds, double lift, {double? to}) async {
+      final n = (seconds / 0.016).round();
+      for (var i = 0; i < n; i++) {
+        Pulse.instance.lift = to == null ? lift : lift + (to - lift) * i / n;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    Matrix4 cover(WidgetTester tester) => tester.widget<Transform>(find.descendant(of: find.byType(StageCover), matching: find.byType(Transform)).first).transform;
+
+    tearDown(() => Pulse.instance.lift = 0);
+
+    testWidgets('a build-up then a drop: tension, a slam with a tilt, then it settles', (tester) async {
+      Clay.current = kChrome;
+      player.playing = true;
+      await tester.pumpWidget(stage(player));
+      await play(tester, 5, 0.2); // a quiet verse
+      expect(d.tension, lessThan(0.1));
+      expect(d.sinceDrop, 99);
+
+      // Build-up: lift climbs, tension gathers, no drop yet.
+      await play(tester, 3, 0.2, to: 0.56);
+      expect(d.tension, greaterThan(0.2));
+      expect(d.sinceDrop, 99);
+      expect(tester.takeException(), isNull);
+
+      // The drop: waits for the kick, then lands on it.
+      await play(tester, 0.3, 0.95);
+      expect(d.dropPending, isTrue);
+      expect(d.sinceDrop, 99);
+      Pulse.instance.kicks++;
+      await play(tester, 0.016, 0.95);
+      expect(d.dropPending, isFalse);
+      expect(d.sinceDrop, lessThan(0.05));
+      expect(d.heat, 1);
+      await play(tester, 0.1, 0.95);
+      final m = cover(tester);
+      expect(m.getMaxScaleOnAxis(), greaterThan(1.03));
+      expect(m.getMaxScaleOnAxis(), lessThan(1.1));
+      expect(m.entry(3, 2), isNot(0)); // the 3D tilt
+      expect(tester.takeException(), isNull);
+      // Layout untouched.
+      expect(tester.getSize(find.byType(StageCover)), const Size(200, 200));
+      expect(tester.getSize(find.byType(StageButton)), const Size(80, 80));
+
+      // Tension let go; it settles flat; kicks land harder in the drop.
+      expect(d.tension, lessThan(0.2));
+      await play(tester, 2, 0.95);
+      expect(cover(tester).entry(3, 2), 0);
+      expect(cover(tester).getMaxScaleOnAxis(), closeTo(1, 0.002));
+      expect(d.kickGain, greaterThan(1.5));
+      Pulse.instance.kicks++;
+      await play(tester, 0.016, 0.95);
+      expect(cover(tester).getMaxScaleOnAxis(), greaterThan(1.03));
+
+      // No second drop while the section stays big.
+      await play(tester, 8, 0.95);
+      expect(d.sinceDrop, greaterThan(9));
+
+      // After the section ends the heat fades.
+      await play(tester, 8, 0.2);
+      expect(d.heat, lessThan(0.1));
+
+      // Paused: no drop fires and everything stops.
+      player.playing = false;
+      player.notifyListeners();
+      await play(tester, 1, 0.95);
+      for (var i = 0; i < 300 && d.ticking; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(d.ticking, isFalse);
+      expect(d.dropPending, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no drop when the song starts big, or with lift never low', (tester) async {
+      Clay.current = kHaze;
+      player.playing = true;
+      await tester.pumpWidget(stage(player));
+      Pulse.instance.kicks++;
+      await play(tester, 12, 0.9);
+      expect(d.sinceDrop, 99);
+      expect(d.dropPending, isFalse);
+    });
+
+    testWidgets('a drop with no kick still lands, a beat later', (tester) async {
+      Clay.current = kWarp;
+      player.playing = true;
+      await tester.pumpWidget(stage(player));
+      await play(tester, 7, 0.15);
+      await play(tester, 0.6, 0.95);
+      expect(d.sinceDrop, lessThan(0.5));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Reduce motion and a hidden window: no drops', (tester) async {
+      Clay.current = kChrome;
+      player.playing = true;
+      await tester.pumpWidget(stage(player));
+      await play(tester, 5, 0.2);
+      StopMotion.instance.enabled = false;
+      player.notifyListeners();
+      await play(tester, 1, 0.95);
+      expect(d.sinceDrop, 99);
+      expect(cover(tester).getMaxScaleOnAxis(), 1);
+      StopMotion.instance.enabled = true;
+      player.notifyListeners();
+      await play(tester, 5, 0.2);
+      // Hidden mid-drop: everything drops back at once.
+      await play(tester, 0.6, 0.95);
+      expect(d.sinceDrop, lessThan(0.5));
+      StopMotion.instance.lifecycle = AppLifecycleState.hidden;
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(d.ticking, isFalse);
+      expect(d.sinceDrop, 99);
+      expect(d.heat, 0);
+      StopMotion.instance.lifecycle = AppLifecycleState.resumed;
+      await tester.pump(const Duration(milliseconds: 16));
+    });
+  });
 }
