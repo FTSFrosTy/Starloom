@@ -287,4 +287,46 @@ void main() {
     expect(sum.plays, 100000);
     expect(sw.elapsedMilliseconds, lessThan(3000));
   });
+
+  Listen made(String id, {int listened = 60000, ListenEnd end = ListenEnd.finished, int started = 1765900800000}) => Listen(
+        id: id,
+        startedMs: started,
+        tzMin: 0,
+        songId: 'other::$id',
+        title: 'T $id',
+        artist: 'Juice WRLD',
+        album: '',
+        durationMs: 200000,
+        listenedMs: listened,
+        end: end,
+        device: 'phone',
+      );
+
+  test('merging the same history twice doubles nothing', () async {
+    final log = ListenLog(FakeStorage(), device: 'pc');
+    await log.init();
+    final batch = [for (var i = 0; i < 50; i++) made('r$i')];
+    expect(await log.mergeListens(batch), 50);
+    expect(await log.mergeListens([for (var i = 0; i < 50; i++) made('r$i')]), 0);
+    expect(await log.all(), hasLength(50));
+    // A listen that kept playing on the other side gets its longer time.
+    expect(await log.mergeListens([made('r1', listened: 90000)]), 1);
+    expect((await log.all()).firstWhere((l) => l.id == 'r1').listenedMs, 90000);
+    // A shorter copy never shrinks it.
+    expect(await log.mergeListens([made('r1', listened: 1000)]), 0);
+  });
+
+  test('two logs with the same listens have the same month digests', () async {
+    final a = ListenLog(FakeStorage(), device: 'pc');
+    final b = ListenLog(FakeStorage(), device: 'phone');
+    await a.init();
+    await b.init();
+    await a.mergeListens([made('x'), made('y')]);
+    await b.mergeListens([made('y'), made('x')]);
+    expect(await a.monthDigests(), await b.monthDigests());
+    await b.mergeListens([made('x', listened: 70000)]);
+    expect(await a.monthDigests(), isNot(await b.monthDigests()));
+    expect((await b.versionsIn(['2025-12']))['x'], 70000);
+    expect(await b.byIds({'x'}, ['2025-12']), hasLength(1));
+  });
 }

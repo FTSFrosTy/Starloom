@@ -467,6 +467,107 @@ class ListenLog extends ChangeNotifier {
     }
   }
 
+  // -------------------------------------------------------------------
+  // Adding listens from elsewhere (the other device, Spotify, the watch)
+  // -------------------------------------------------------------------
+
+  /// Adds listens made somewhere else. Combined by [Listen.id]: a new id is
+  /// added; a known one is updated only if it played longer (a listen that
+  /// was still going when the other side last saved). Nothing is ever
+  /// removed because one side lacks it. [localId] can point a listen at
+  /// this device's copy of the song. Returns how many were added/updated.
+  Future<int> mergeListens(Iterable<Listen> incoming, {String? Function(Listen l)? localId}) async {
+    var n = 0;
+    final byFile = <String, List<Listen>>{};
+    for (final l in incoming) {
+      byFile.putIfAbsent(l.monthFile, () => []).add(l);
+    }
+    for (final e in byFile.entries) {
+      final f = e.key;
+      _files.add(f);
+      final list = await _month(f);
+      final index = {for (var i = 0; i < list.length; i++) list[i].id: i};
+      var changed = false;
+      for (final l in e.value) {
+        final mine = localId?.call(l);
+        if (mine != null) l.songId = mine;
+        final at = index[l.id];
+        if (at == null) {
+          index[l.id] = list.length;
+          list.add(l);
+          changed = true;
+          n++;
+        } else {
+          final have = list[at];
+          if (identical(have, tracker.open)) continue; // playing here now
+          if (l.listenedMs > have.listenedMs || (l.listenedMs == have.listenedMs && have.end == ListenEnd.stopped && l.end != ListenEnd.stopped)) {
+            have.listenedMs = l.listenedMs;
+            have.end = l.end;
+            changed = true;
+            n++;
+          }
+        }
+      }
+      if (changed) _dirty.add(f);
+    }
+    if (n > 0) {
+      _save();
+      notifyListeners();
+    }
+    return n;
+  }
+
+  /// One short fingerprint per month (`2026-12` -> "count:hash"), so two
+  /// devices can see which months differ without sending everything.
+  Future<Map<String, String>> monthDigests() async {
+    final out = <String, String>{};
+    for (final f in _files.toList()..sort()) {
+      final list = await _month(f);
+      if (list.isEmpty) continue;
+      out[monthOf(f)] = digestOf(list);
+    }
+    return out;
+  }
+
+  /// Each listen in these months (`2026-12`) with how long it played.
+  Future<Map<String, int>> versionsIn(Iterable<String> months) async {
+    final out = <String, int>{};
+    for (final m in months) {
+      final f = '$filePrefix$m.json';
+      if (!_files.contains(f)) continue;
+      for (final l in await _month(f)) {
+        out[l.id] = l.listenedMs;
+      }
+    }
+    return out;
+  }
+
+  /// The listens with these ids, from the given months.
+  Future<List<Listen>> byIds(Set<String> ids, Iterable<String> months) async {
+    final out = <Listen>[];
+    for (final m in months) {
+      final f = '$filePrefix$m.json';
+      if (!_files.contains(f)) continue;
+      out.addAll((await _month(f)).where((l) => ids.contains(l.id)));
+    }
+    return out;
+  }
+
+  /// `listens-2026-12.json` -> `2026-12`.
+  static String monthOf(String file) => file.substring(filePrefix.length, file.length - 5);
+
+  /// Count plus an FNV-1a hash over every id and its played time (order
+  /// doesn't matter). The same on every platform.
+  static String digestOf(List<Listen> list) {
+    final parts = [for (final l in list) '${l.id}:${l.listenedMs}:${l.end.name}']..sort();
+    var h = 0x811c9dc5;
+    for (final unit in parts.join('|').codeUnits) {
+      h ^= unit;
+      h = (h * 0x01000193) & 0xffffffff;
+    }
+    return '${list.length}:${h.toRadixString(16)}';
+  }
+
   /// Every listen, oldest first. Loads every month (for Rewind / export).
   Future<List<Listen>> all() async {
     final files = _files.toList()..sort();
