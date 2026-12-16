@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
 import 'auto_lyrics.dart';
 import 'library.dart';
+import 'listen_log.dart';
+import 'listen_sync.dart';
 import 'online_lyrics.dart';
 import 'player_service.dart';
 import 'playlists.dart';
@@ -479,6 +481,9 @@ class SyncService extends ChangeNotifier {
           await _sendFile(req, res, req.uri.queryParameters['key'] ?? '');
         case ('PUT', '/file'):
           await _receiveFile(req, res);
+        case ('POST', final path) when listenRoutes.contains(path) && ListenLog.instance != null:
+          final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, Object?>;
+          await _json(res, await handleListenRoute(ListenLog.instance!, path, body, localId: _findSong()));
         default:
           res.statusCode = HttpStatus.notFound;
           await res.close();
@@ -935,12 +940,13 @@ class SyncService extends ChangeNotifier {
   Future<String?> syncNow({bool quiet = false}) async {
     if (!paired || busy) return null;
     busy = true;
-    if (!quiet) _setStatus('Syncing playlists, likes and lyrics…');
+    if (!quiet) _setStatus('Syncing playlists, likes, lyrics and listening history…');
     try {
       await reachPc();
       final remote = (await _call('GET', '/state', timeout: const Duration(seconds: 12)) as Map).cast<String, Object?>();
       await _applyMerged(remote);
       await _call('POST', '/state', body: _localState(), timeout: const Duration(seconds: 15)); // the PC merges the same way
+      await _syncHistory();
       lastSyncMs = DateTime.now().millisecondsSinceEpoch;
       await _save();
       if (!quiet) _setStatus('Synced');
@@ -957,6 +963,23 @@ class SyncService extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Listening history both ways (see listen_sync.dart). A PC on an older
+  /// Starloom doesn't know the routes: skipped, the rest of the sync stands.
+  Future<void> _syncHistory() async {
+    final log = ListenLog.instance;
+    if (log == null) return;
+    try {
+      await syncListens(
+        log,
+        (path, body) => _call('POST', path, body: body, timeout: const Duration(seconds: 30)),
+        localId: _findSong(),
+      );
+    } catch (_) {}
+  }
+
+  /// This device's copy of a listen's song (by file, then name + artist).
+  String? Function(Listen l) _findSong() => songFinder(_library.songs, keyOf);
 
   /// Throws a [SyncError] if the PC can't be reached.
   Future<List<RemoteSong>> loadPcLibrary() async {
