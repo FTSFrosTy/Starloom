@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/models.dart' show Song;
 import 'library.dart';
+import 'listen_log.dart';
 import 'playlists.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -58,6 +59,8 @@ class WatchBridge extends ChangeNotifier {
     }
     _ch.setMethodCallHandler(_onCall);
     await refresh();
+    // Listens the watch sent while the app was starting.
+    unawaited(takeListens());
     // New songs on the phone (or added to a watch playlist) follow along
     // to the watch automatically.
     _library.addListener(_libraryChanged);
@@ -105,6 +108,8 @@ class WatchBridge extends ChangeNotifier {
           await _save();
         }
         await refresh();
+      case 'listens':
+        await takeListens();
       case 'watchMessage':
         // The watch reports what it actually has (e.g. after it cleaned up).
         // Songs still in flight count as sent, or they'd be sent twice.
@@ -122,6 +127,62 @@ class WatchBridge extends ChangeNotifier {
         }
     }
     return null;
+  }
+
+  Future<void>? _taking;
+
+  /// Listening history from the watch: merged into [ListenLog] (by id, so
+  /// a listen delivered twice counts once), then confirmed to the watch,
+  /// which keeps each listen until then.
+  Future<void> takeListens() async {
+    // One at a time: a second delivery waits, then finds the rest.
+    while (_taking != null) {
+      await _taking;
+    }
+    final run = _takeListens();
+    _taking = run;
+    try {
+      await run;
+    } finally {
+      _taking = null;
+    }
+  }
+
+  Future<void> _takeListens() async {
+    final log = ListenLog.instance;
+    if (log == null) return;
+    List<Object?> raw;
+    try {
+      raw = await _ch.invokeListMethod<Object?>('takeListens') ?? const [];
+    } catch (_) {
+      return;
+    }
+    if (raw.isEmpty) return;
+    final listens = <Listen>[];
+    for (final r in raw) {
+      if (r is! Map) continue;
+      final m = <String, Object?>{for (final e in r.entries) '${e.key}': e.value, 'device': 'watch'};
+      final key = m['key'];
+      if ('${m['songId'] ?? ''}'.isEmpty && key is String) m['songId'] = 'key:$key';
+      final l = Listen.fromJson(m);
+      if (l != null) listens.add(l);
+    }
+    final ids = [for (final l in listens) l.id];
+    if (ids.isEmpty) return;
+    // History turned off on the phone: the watch's listens aren't kept
+    // either (but are still confirmed, so the watch lets them go).
+    if (!log.paused) {
+      final byKey = {for (final s in _library.songs) SyncService.keyOf(s): s.id};
+      try {
+        await log.mergeListens(listens, localId: (l) => l.key == null ? null : byKey[l.key]);
+      } catch (e) {
+        lastError = 'Watch history: $e';
+        return; // not confirmed: the watch sends them again later
+      }
+    }
+    try {
+      await _ch.invokeMethod('ackListens', {'ids': ids});
+    } catch (_) {}
   }
 
   /// Songs of a watch playlist id. 'all' = every song on the phone.

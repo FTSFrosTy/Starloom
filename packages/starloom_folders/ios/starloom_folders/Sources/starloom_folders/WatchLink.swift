@@ -9,6 +9,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
   static let shared = WatchLink()
 
   private var channel: FlutterMethodChannel?
+  /// Listens from the watch that Dart hasn't merged yet, by id (main
+  /// thread only). Kept here because they can arrive before Dart is ready;
+  /// Dart takes them with "takeListens" and confirms with "ackListens".
+  /// Not saved: the watch keeps every listen until it's confirmed, and
+  /// sends it again later.
+  private var inbox: [String: [String: Any]] = [:]
   private let outbox: URL = {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-outbox", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -32,6 +38,16 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
     let s = WCSession.default
     switch call.method {
+    case "takeListens":
+      result(Array(inbox.values))
+    case "ackListens":
+      let ids = ((call.arguments as? [String: Any])?["ids"] as? [Any])?.compactMap { $0 as? String } ?? []
+      for id in ids { inbox[id] = nil }
+      if !ids.isEmpty && s.activationState == .activated {
+        // Queued, so it reaches the watch even if it's away right now.
+        s.transferUserInfo(["ackListens": ids])
+      }
+      result(true)
     case "status":
       result([
         "supported": true,
@@ -132,6 +148,16 @@ final class WatchLink: NSObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+    // Listening history from the watch (for Rewind).
+    if let list = userInfo["listens"] as? [[String: Any]] {
+      DispatchQueue.main.async {
+        for l in list {
+          if let id = l["id"] as? String { self.inbox[id] = l }
+        }
+        self.channel?.invokeMethod("listens", arguments: nil)
+      }
+      return
+    }
     emit("watchMessage", userInfo)
   }
 }
