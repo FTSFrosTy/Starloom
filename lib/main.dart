@@ -13,6 +13,7 @@ import 'services/beat.dart';
 import 'services/cover_finder.dart';
 import 'services/eq.dart';
 import 'services/library.dart';
+import 'services/listen_log.dart';
 import 'services/player_service.dart';
 import 'services/party.dart';
 import 'services/playlists.dart';
@@ -119,11 +120,23 @@ Future<void> _start() async {
   player.onModesChanged = (shuffle, loop) => prefs.rememberModes(shuffle, loop.name);
   prefs.attachPanels();
   player.onSongStarted = user.recordPlay;
+  // Listening history (dates, time listened, skips) for Rewind.
+  final listens = ListenLog.instance = ListenLog(storage);
+  await listens.init();
+  player.onUserSeek = listens.tracker.userSeek;
+  listens.attach(
+    currentId: player.currentId,
+    current: () => player.current,
+    positions: player.positionStream,
+    duration: () => player.duration,
+    repeatOne: () => player.loop == Loop.file,
+  );
   // Moved or renamed files keep their playlists and likes; songs an import
   // couldn't find slot in once they turn up in your folders.
   library.onSongsMoved = (moved) {
     playlists.remapIds(moved);
     user.remapIds(moved);
+    unawaited(listens.remapIds(moved));
   };
   library.addScanListener(() => playlists.healMissing(library.songs));
   Beat.instance.attach(player.player);

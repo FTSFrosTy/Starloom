@@ -17,6 +17,7 @@ import 'package:starloom/services/connect.dart';
 import 'package:starloom/services/cover_finder.dart';
 import 'package:starloom/services/eq.dart';
 import 'package:starloom/services/library.dart';
+import 'package:starloom/services/listen_log.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/playlists.dart';
@@ -116,6 +117,14 @@ void main() {
     await library.init();
     await playlists.init();
     await user.init();
+    storage.files['listens-2026-12.json'] = {
+      'v': 1,
+      'listens': [
+        {'id': 'a', 'startedMs': 1765900800000, 'tzMin': -420, 'songId': 'm::s1', 'title': 'One', 'artist': 'A', 'album': '', 'durationMs': 200000, 'listenedMs': 90000, 'end': 'finished', 'device': 'pc'},
+      ],
+    };
+    final listens = ListenLog.instance = ListenLog(storage, device: 'pc');
+    await listens.init();
     final sync = SyncService(storage, library, playlists, user, player);
     PartyService.instance = PartyService(storage, library, player);
     return AppScope(

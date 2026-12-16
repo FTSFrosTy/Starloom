@@ -21,6 +21,13 @@ class FakeStorage implements Storage {
   Future<void> flush() async {}
 
   @override
+  Future<List<String>> list(String prefix) async =>
+      [for (final n in files.keys) if (n.startsWith(prefix) && n.endsWith('.json')) n]..sort();
+
+  @override
+  Future<void> delete(String name) async => files.remove(name);
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
