@@ -234,6 +234,7 @@ class AuroraScene extends Scene {
   // Reused paints.
   final _p = Paint()..isAntiAlias = true;
   final _layer = Paint();
+  double _blurU = -1;
   final _stroke = Paint()
     ..style = ui.PaintingStyle.stroke
     ..strokeCap = ui.StrokeCap.round
@@ -259,51 +260,78 @@ class AuroraScene extends Scene {
     _paintStars(canvas, size, f, land);
     props.paintMoon(canvas, size, hz, story.moonUp, tint, lit);
 
-    // ---- the peaks and the shore forest mirrored in the black ice, fading
-    // out toward us and broken by streaks of polish.
+    // ---- the range mirrored in the black ice: dark, soft, stretched down
+    // the way a reflection on wet ice smears, fading out toward us and
+    // broken by streaks of polish (the aurora's own reflection, from the
+    // shader, glows through the gaps).
+    if (_blurU != u) {
+      _blurU = u;
+      _layer.imageFilter = ui.ImageFilter.blur(sigmaX: u * 0.6, sigmaY: u * 3.6, tileMode: ui.TileMode.decal);
+    }
     canvas.saveLayer(Rect.fromLTRB(0, hz - 2, w, h), _layer);
     canvas.save();
     canvas.translate(0, hz);
-    canvas.scale(1, -0.9);
+    canvas.scale(1, -1.22);
     canvas.translate(0, -hz);
     for (final pk in land.peaks) {
       final far = pk.layer == 0;
       _p
         ..shader = null
-        ..color = Color.lerp(far ? const Color(0xFF141C33) : const Color(0xFF19223D), mist, far ? 0.35 : pk.depth * 0.4)!;
+        ..color = pk.layer == 3 ? const Color(0xFF070C18) : Color.lerp(far ? const Color(0xFF0D1428) : const Color(0xFF0F1730), mist, far ? 0.3 : pk.depth * 0.3)!;
       canvas.drawPath(pk.body, _p);
-      _p.color = Color.lerp(far ? const Color(0xFF34416A) : const Color(0xFF55658F), tint, (far ? 0.1 : 0.18) * lit)!.withValues(alpha: far ? 0.55 : 0.7);
+      _p.color = Color.lerp(far ? const Color(0xFF2C3858) : const Color(0xFF4A5A86), tint, (far ? 0.12 : 0.22) * lit)!.withValues(alpha: far ? 0.5 : (pk.layer == 3 ? 0.4 : 0.72));
       canvas.drawPath(pk.snow, _p);
-      _p.color = const Color(0xFF070C1A).withValues(alpha: 0.4);
+      _p.color = const Color(0xFF050914).withValues(alpha: 0.5);
       canvas.drawPath(pk.shadow, _p);
     }
-    _p.color = const Color(0xFF0A1122);
+    _p.color = const Color(0xFF060A14);
     canvas.drawPath(land.forest, _p);
     canvas.restore();
     _stroke
       ..blendMode = ui.BlendMode.dstOut
       ..strokeCap = ui.StrokeCap.butt
-      ..strokeWidth = u * 1.6
-      ..color = const Color(0xFF000000).withValues(alpha: 0.4);
+      ..strokeWidth = u * 2.2
+      ..color = const Color(0xFF000000).withValues(alpha: 0.5);
     canvas.drawRawPoints(ui.PointMode.lines, land.streaks, _stroke);
+    _stroke
+      ..strokeWidth = u * 0.9
+      ..color = const Color(0xFF000000).withValues(alpha: 0.6);
+    canvas.drawRawPoints(ui.PointMode.lines, land.cracks, _stroke);
     _stroke
       ..blendMode = ui.BlendMode.srcOver
       ..strokeCap = ui.StrokeCap.round;
     _p
       ..color = const Color(0xFFFFFFFF)
       ..blendMode = ui.BlendMode.dstIn
-      ..shader = ui.Gradient.linear(Offset(0, hz), Offset(0, hz + (h - hz) * 0.62), const [Color(0xB8FFFFFF), Color(0x40FFFFFF), Color(0x00FFFFFF)], const [0, 0.45, 1]);
+      ..shader = ui.Gradient.linear(Offset(0, hz), Offset(0, hz + (h - hz) * 0.6), const [Color(0xD0FFFFFF), Color(0x48FFFFFF), Color(0x00FFFFFF)], const [0, 0.4, 1]);
     canvas.drawRect(Rect.fromLTRB(0, hz - 2, w, h), _p);
     _p
       ..blendMode = ui.BlendMode.srcOver
       ..shader = null;
     canvas.restore();
+    // Polish on the ice catching the aurora: faint tinted streaks.
+    _stroke
+      ..blendMode = ui.BlendMode.plus
+      ..strokeCap = ui.StrokeCap.butt
+      ..strokeWidth = u * 1.1
+      ..color = tint.withValues(alpha: (0.07 * lit).clamp(0.0, 1.0));
+    canvas.drawRawPoints(ui.PointMode.lines, land.streaks, _stroke);
+    _stroke
+      ..blendMode = ui.BlendMode.srcOver
+      ..strokeCap = ui.StrokeCap.round;
 
     // ---- the peaks, back to front.
-    var mistDone = false;
+    var mistDone = false, footDone = false;
     for (final pk in land.peaks) {
       final l = pk.layer;
       final far = l == 0;
+      if (l == 3 && !footDone) {
+        // Mist pooling at the foot of the big peaks, behind the near range.
+        footDone = true;
+        _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.09), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.7)]);
+        canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.09, w, hz + 2), _p);
+        _p.shader = null;
+      }
       if (!far && !mistDone) {
         // Haze over the far range, glowing faintly with the aurora.
         mistDone = true;
@@ -311,8 +339,8 @@ class AuroraScene extends Scene {
         canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.12, w, hz + 2), _p);
         _p.shader = null;
       }
-      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E)][l];
-      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A)][l];
+      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E), Color(0xFF0E1530)][l];
+      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A), Color(0xFF050912)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.base), [rockTop, rockBot]);
       canvas.drawPath(pk.body, _p);
       _p.shader = null;
@@ -329,9 +357,17 @@ class AuroraScene extends Scene {
         _p.color = const Color(0xFF0B1022).withValues(alpha: 0.45);
         canvas.drawPath(pk.snowDrop, _p);
       }
-      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD)][l], tint, (far ? 0.14 : 0.24) * lit)!;
-      final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8)][l];
+      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD), Color(0xFF6E7EAA)][l], tint, (far ? 0.14 : 0.24) * lit)!;
+      final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8), Color(0xFF2E3A60)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.snowLine + (pk.base - pk.top) * 0.1), [snowTop, snowBot]);
+      canvas.drawPath(pk.snow, _p);
+      // The face turned to the aurora catches its colour; the far side
+      // falls into cold shade.
+      final mid = (pk.left + pk.right) * 0.5;
+      _p.shader = ui.Gradient.linear(Offset(pk.left, 0), Offset(mid + (pk.right - mid) * 0.15, 0), [
+        tint.withValues(alpha: ((far ? 0.1 : 0.22) * lit).clamp(0.0, 1.0)),
+        tint.withValues(alpha: ((far ? 0.04 : 0.08) * lit).clamp(0.0, 1.0)),
+      ]);
       canvas.drawPath(pk.snow, _p);
       // Form shading: rounder, darker toward the shaded side.
       _p.shader = ui.Gradient.linear(Offset(pk.left, 0), Offset(pk.right, 0), [
@@ -400,9 +436,9 @@ class AuroraScene extends Scene {
       }
     }
 
-    // Mist pooling at the foot of the peaks.
-    _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.055), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.5)]);
-    canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.055, w, hz + 2), _p);
+    // A thin breath of mist along the shore.
+    _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.025), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.35)]);
+    canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.025, w, hz + 2), _p);
     _p.shader = null;
 
     // The far shore: a dark strip, a pine forest, a lip of lit snow.
