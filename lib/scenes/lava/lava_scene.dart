@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import '../../theme/palette.dart';
 import '../scene.dart';
+import 'lava_director.dart';
 import 'lava_sim.dart';
 
 /// Lava Lamp: the whole screen is the inside of a giant lava lamp. Glowing
@@ -16,7 +17,15 @@ import 'lava_sim.dart';
 /// * Kick: squashes the blobs (they jiggle back) and pulses the bulb.
 /// * Snare: little bubbles pop off the wax.
 /// * Hi-hats: glitter suspended in the liquid catches the light.
-/// * Drops (`lift`): hotter colours, more blobs breaking off.
+/// * Beat phase: between kicks the wax draws itself up tall and thin.
+/// * Drops (`lift`): hotter colours, more blobs breaking off. A song
+///   building to a drop gets a slow camera push-in; on the drop itself the
+///   lamp boils ([LavaDirector]): the bulb flares, a giant blob surges up
+///   out of the pool and bursts into many, the liquid swirls into a vortex
+///   and the camera pulls back to show the whole lamp (glass, metal cap
+///   and base, the dark room) before pushing back in, and the colours move
+///   on to the next act (molten, sunset, toxic, cosmic).
+/// * Heat shimmer over the bulb, stronger with the 808.
 /// * Silence: a slow, hypnotic drift.
 class LavaScene extends Scene {
   LavaScene() {
@@ -46,6 +55,7 @@ class LavaScene extends Scene {
   List<double> get scrim => const [0.22, 0.4, 0.6];
 
   final LavaSim sim = LavaSim();
+  final LavaDirector director = LavaDirector();
   final LavaInput _in = LavaInput();
   final math.Random _rnd = math.Random(5);
   int _kicks = -1, _snares = -1, _hats = -1;
@@ -85,8 +95,13 @@ class LavaScene extends Scene {
     _snares = f.snares;
     _hats = f.hats;
 
+    director.step(f.dt, play: f.play, lift: f.lift, sub: f.sub);
+    if (director.boilNow) sim.boil();
+
     _in
       ..dt = f.dt
+      ..phase = f.phase
+      ..swirl = director.swirl
       ..time = f.time
       ..play = f.play
       ..sub = f.sub
@@ -221,8 +236,8 @@ class LavaScene extends Scene {
       put(b.seed);
     }
     // uG: bulb, heat shift, pool swell, gooeyness.
-    put(sim.bulb);
-    put(sim.heatShift);
+    put(sim.bulb + 0.16 * director.flare);
+    put(sim.heatShift + 0.06 * director.flare);
     put(sim.poolSwell);
     put((0.07 + 0.012 * sim.warmth) * sim.scale);
     // uH: pool wobble, liquid warmth, swell, blob scale.
@@ -230,6 +245,26 @@ class LavaScene extends Scene {
     put(sim.warmth);
     put(sim.swell);
     put(sim.scale);
+    // uP*, uQ*: the act's palette, with the camera and effects in w.
+    final d = director;
+    final c = d.colors();
+    final ws = [d.swirl, d.zoom, d.camY, d.reveal, d.shimmer];
+    for (var k = 0; k < c.length; k++) {
+      put(c[k][0]);
+      put(c[k][1]);
+      put(c[k][2]);
+      put(k < ws.length ? ws[k] : 0);
+    }
+    // uF*: the out-of-focus wax far back in the lamp (slow drifting
+    // centres and a breathing squash), once a frame instead of per pixel.
+    final t = f.time, aspect = size.height > 0 ? size.width / size.height : 1.0;
+    for (var j = 0; j < 4; j++) {
+      put(math.sin(t * (0.031 + 0.011 * j) + j * 2.3) * aspect * 0.38);
+      put(math.sin(t * (0.023 + 0.009 * j) + j * 1.7 + 0.6) * 0.33);
+    }
+    for (var j = 0; j < 4; j++) {
+      put(0.85 + 0.1 * math.sin(t * 0.2 + j));
+    }
   }
 
   // ---- crisp front layer: bubbles and glitter ---------------------------
@@ -248,17 +283,18 @@ class LavaScene extends Scene {
     ..quadraticBezierTo(-0.07, -0.07, 0, -1)
     ..close();
 
-  static const _gold = ui.Color(0xFFFFE2B8);
-  static const _pinkWhite = ui.Color(0xFFFFD2E4);
-  static const _bounce = ui.Color(0xFFFFA65C);
+  static ui.Color _rgb(List<double> c) => ui.Color.from(alpha: 1, red: c[0].clamp(0.0, 1.0), green: c[1].clamp(0.0, 1.0), blue: c[2].clamp(0.0, 1.0));
   static const _white = ui.Color(0xFFFFFFFF);
 
   @override
   void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
     if (size.isEmpty) return;
     final h = size.height, w = size.width;
-    final unit = h; // lamp units -> px
-    final px = math.max(1.0, math.min(w, h) / 420); // detail scale
+    final dir = director;
+    final zoom = dir.zoom.clamp(0.7, 2.0);
+    final unit = h / zoom; // lamp-unit sizes -> px
+    final px = math.max(1.0, math.min(w, h) / 420) / zoom; // detail scale
+    final gold = _rgb(dir.glitter), pinkWhite = _rgb(dir.bubble), bounce = _rgb(dir.bounce);
     // Glitter: fine gold flecks suspended in the liquid; hats make a few
     // flare into a soft twinkle.
     final a = sim.aspect;
@@ -266,25 +302,26 @@ class LavaScene extends Scene {
     final count = (_flecks * w * h / (390 * 844)).round().clamp(10, _flecks);
     for (var i = 0; i < count; i++) {
       final x = _fx[i] * a, y = _fy[i];
-      if (sim.waxAt(x, y) < 0.004) continue;
+      if (sim.waxAt(x, y) < 0.004 || !dir.inGlass(x, y, a)) continue;
       final tl = 0.5 + 0.5 * math.sin(tw * (1.3 + _fs[i]) + _fp[i] * 3);
       final fl = _ff[i];
       final alpha = (0.08 + 0.14 * tl * tl + 0.75 * fl) * (0.55 + 0.45 * (0.5 - y)) * (1.0 - 0.5 * (y + 0.5) * (1 - fl));
       if (alpha < 0.03) continue;
-      final cx = w / 2 + x * unit, cy = h * (0.5 - y);
+      final (sx, sy) = dir.toScreen(x, y, a);
+      final cx = w / 2 + sx * h, cy = h * (0.5 - sy);
       final r = px * (0.45 + 0.4 * _fs[i] + 0.5 * fl);
       if (fl > 0.25) {
-        _dot.color = _gold.withValues(alpha: (0.16 * fl).clamp(0.0, 1.0));
+        _dot.color = gold.withValues(alpha: (0.16 * fl).clamp(0.0, 1.0));
         canvas.drawCircle(ui.Offset(cx, cy), r * 3.2, _dot);
         final len = px * (2.0 + 4.0 * fl * _fs[i]);
-        _dot.color = _gold.withValues(alpha: (0.85 * fl).clamp(0.0, 1.0));
+        _dot.color = gold.withValues(alpha: (0.85 * fl).clamp(0.0, 1.0));
         canvas.save();
         canvas.translate(cx, cy);
         canvas.scale(len);
         canvas.drawPath(_star, _dot);
         canvas.restore();
       }
-      _dot.color = _gold.withValues(alpha: alpha.clamp(0.0, 1.0));
+      _dot.color = gold.withValues(alpha: alpha.clamp(0.0, 1.0));
       canvas.drawCircle(ui.Offset(cx, cy), r, _dot);
     }
     // Bubbles: clear little spheres with a lit rim, the bulb's warm light
@@ -292,21 +329,23 @@ class LavaScene extends Scene {
     for (var i = 0; i < _bubbles; i++) {
       final age = _bAge[i];
       if (age < 0) continue;
-      final cx = w / 2 + _bx[i] * unit, cy = h * (0.5 - _by[i]);
+      if (!dir.inGlass(_bx[i], _by[i], a)) continue;
+      final (sx, sy) = dir.toScreen(_bx[i], _by[i], a);
+      final cx = w / 2 + sx * h, cy = h * (0.5 - sy);
       final r = _br[i] * unit;
       final c = ui.Offset(cx, cy);
       if (age < _bLife[i]) {
         final appear = math.min(1.0, age / 0.08);
         final rr = r * (0.4 + 0.6 * appear);
-        _dot.color = _pinkWhite.withValues(alpha: 0.07 * appear);
+        _dot.color = pinkWhite.withValues(alpha: 0.07 * appear);
         canvas.drawCircle(c, rr, _dot);
         _ring
-          ..color = _pinkWhite.withValues(alpha: 0.42 * appear)
+          ..color = pinkWhite.withValues(alpha: 0.42 * appear)
           ..strokeWidth = math.max(0.7, rr * 0.11);
         canvas.drawCircle(c, rr, _ring);
         if (rr > 2.2) {
           _ring
-            ..color = _bounce.withValues(alpha: 0.32 * appear)
+            ..color = bounce.withValues(alpha: 0.32 * appear)
             ..strokeWidth = math.max(0.7, rr * 0.13);
           canvas.drawArc(ui.Rect.fromCircle(center: c, radius: rr * 0.84), math.pi * 0.28, math.pi * 0.44, false, _ring);
         }
@@ -315,7 +354,7 @@ class LavaScene extends Scene {
       } else {
         final p = ((age - _bLife[i]) / 0.28).clamp(0.0, 1.0);
         _ring
-          ..color = _pinkWhite.withValues(alpha: 0.5 * (1 - p) * (1 - p))
+          ..color = pinkWhite.withValues(alpha: 0.5 * (1 - p) * (1 - p))
           ..strokeWidth = math.max(0.5, r * 0.16 * (1 - p));
         canvas.drawCircle(c, r * (1.0 + 1.6 * p), _ring);
       }
@@ -337,27 +376,19 @@ class LavaScene extends Scene {
   final _wax = ui.Path();
   ui.Shader? _shShelf, _shHalo, _shLiqDim, _shLiqLit, _shBulb, _shWaxCool, _shWaxHot, _shShine, _shMetal, _shCapMetal;
 
-  static const _waxCool = ui.Color(0xFFA0145E);
-  static const _waxPink = ui.Color(0xFFF2306E);
-  static const _waxHot = ui.Color(0xFFFF6A2A);
-  static const _waxCore = ui.Color(0xFFFFB25A);
+  int _stripAct = -1;
+  _StripPal _sp = _StripPal.molten;
   static const _metalDark = ui.Color(0xFF2A1220);
   static const _metalMid = ui.Color(0xFF7E3E50);
   static const _metalLight = ui.Color(0xFFFFC2A4);
 
   // Unit-size radial shaders (drawn with a transform), built once.
-  static final ui.Shader _shGlowUnit = ui.Gradient.radial(ui.Offset.zero, 1, const [ui.Color(0xAAF2306E), ui.Color(0x00F2306E)]);
+  ui.Shader? _shGlowUnit, _shUnder;
   static final ui.Shader _shSphere = ui.Gradient.radial(
     const ui.Offset(-0.32, -0.42),
     1.05,
     const [ui.Color(0x8CFFE6EE), ui.Color(0x26FFD0E0), ui.Color(0x00FFD0E0)],
     const [0.0, 0.32, 0.75],
-  );
-  static final ui.Shader _shUnder = ui.Gradient.radial(
-    const ui.Offset(0, 0.75),
-    0.95,
-    const [ui.Color(0xCCFFD27A), ui.Color(0x55FF8A3C), ui.Color(0x00FF8A3C)],
-    const [0.0, 0.45, 1.0],
   );
 
   /// The smoothed value for lamp [i] of [n] from the 16 tracked levels.
@@ -377,8 +408,17 @@ class LavaScene extends Scene {
 
   static ui.Color _lerp(ui.Color a, ui.Color b, double t) => ui.Color.lerp(a, b, t.clamp(0.0, 1.0))!;
 
-  void _buildPaths(ui.Size size, int n) {
+  void _buildPaths(ui.Size size, int n, int act) {
     _pathsFor = size;
+    _stripAct = act;
+    final sp = _sp = act == 0 ? _StripPal.molten : _StripPal.of(kLavaActs[act % kLavaActs.length]);
+    _shGlowUnit = ui.Gradient.radial(ui.Offset.zero, 1, [sp.glow.withValues(alpha: 0.667), sp.glow.withValues(alpha: 0)]);
+    _shUnder = ui.Gradient.radial(
+      const ui.Offset(0, 0.75),
+      0.95,
+      [sp.under0.withValues(alpha: 0.8), sp.under1.withValues(alpha: 0.333), sp.under1.withValues(alpha: 0)],
+      const [0.0, 0.45, 1.0],
+    );
     final spacing = size.width / n;
     final hgt = size.height * 0.92;
     final wdt = math.min(spacing * 0.74, hgt * 0.36);
@@ -417,16 +457,16 @@ class LavaScene extends Scene {
       ..close();
 
     final footY = size.height * 0.97;
-    _shShelf = ui.Gradient.linear(ui.Offset(0, footY - size.height * 0.25), ui.Offset(0, size.height), const [ui.Color(0x00FF5A3C), ui.Color(0x66FF5A3C)]);
+    _shShelf = ui.Gradient.linear(ui.Offset(0, footY - size.height * 0.25), ui.Offset(0, size.height), [sp.shelf.withValues(alpha: 0), sp.shelf.withValues(alpha: 0.4)]);
     final haloC = ui.Offset(0, _glassBot - gh * 0.45);
-    _shHalo = ui.Gradient.radial(haloC, wdt * 1.5, const [ui.Color(0x66F2306E), ui.Color(0x22C0206A), ui.Color(0x00A0145E)], const [0.0, 0.45, 1.0]);
-    _shLiqDim = ui.Gradient.linear(ui.Offset(0, _glassTop), ui.Offset(0, _glassBot), const [ui.Color(0xFF1C0A2C), ui.Color(0xFF3A0C40), ui.Color(0xFF5A1050)], const [0.0, 0.6, 1.0]);
-    _shLiqLit = ui.Gradient.linear(ui.Offset(0, _glassTop), ui.Offset(0, _glassBot), const [ui.Color(0xFF3A1250), ui.Color(0xFF6A1A5A), ui.Color(0xFFB02A5A)], const [0.0, 0.6, 1.0]);
-    _shBulb = ui.Gradient.radial(ui.Offset(0, _glassBot), wdt * 0.62, const [ui.Color(0xFFFFB070), ui.Color(0x88FF7A40), ui.Color(0x00FF7A40)], const [0.0, 0.4, 1.0]);
+    _shHalo = ui.Gradient.radial(haloC, wdt * 1.5, [sp.halo0.withValues(alpha: 0.4), sp.halo1.withValues(alpha: 0.133), sp.halo2.withValues(alpha: 0)], const [0.0, 0.45, 1.0]);
+    _shLiqDim = ui.Gradient.linear(ui.Offset(0, _glassTop), ui.Offset(0, _glassBot), sp.liqDim, const [0.0, 0.6, 1.0]);
+    _shLiqLit = ui.Gradient.linear(ui.Offset(0, _glassTop), ui.Offset(0, _glassBot), sp.liqLit, const [0.0, 0.6, 1.0]);
+    _shBulb = ui.Gradient.radial(ui.Offset(0, _glassBot), wdt * 0.62, [sp.bulb0, sp.bulb1.withValues(alpha: 0.533), sp.bulb1.withValues(alpha: 0)], const [0.0, 0.4, 1.0]);
     ui.Shader wax(double heat) => ui.Gradient.linear(ui.Offset(0, _glassBot), ui.Offset(0, _glassTop), [
-          _lerp(_waxHot, _waxCore, heat - 0.3),
-          _lerp(_waxPink, _waxHot, heat - 0.2),
-          _lerp(_waxCool, _waxPink, heat - 0.2),
+          _lerp(sp.waxHot, sp.waxCore, heat - 0.3),
+          _lerp(sp.waxPink, sp.waxHot, heat - 0.2),
+          _lerp(sp.waxCool, sp.waxPink, heat - 0.2),
         ], const [0.0, 0.32, 0.9]);
     _shWaxCool = wax(0.2);
     _shWaxHot = wax(1.1);
@@ -467,7 +507,8 @@ class LavaScene extends Scene {
   void paintStrip(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
     if (size.isEmpty) return;
     final n = _lampCount(size);
-    if (size != _pathsFor) _buildPaths(size, n);
+    final act = director.fade < 0.5 ? director.from : director.act;
+    if (size != _pathsFor || act != _stripAct) _buildPaths(size, n, act);
     final spacing = size.width / n;
     final footY = size.height * 0.97;
     final play = f.play.clamp(0.0, 1.0);
@@ -499,7 +540,7 @@ class LavaScene extends Scene {
         ..shader = _shHalo
         ..color = _white.withValues(alpha: (0.35 + 0.5 * lv + 0.15 * kick).clamp(0.0, 1.0));
       canvas.drawCircle(ui.Offset(0, _glassBot - gh * 0.45), W * 1.5, _p);
-      _unit(canvas, _shGlowUnit, ui.Offset.zero, W * 0.85, _lampH * 0.05, 0.25 + 0.35 * lv + 0.25 * kick);
+      _unit(canvas, _shGlowUnit!, ui.Offset.zero, W * 0.85, _lampH * 0.05, 0.25 + 0.35 * lv + 0.25 * kick);
 
       // Liquid, lit by the bulb.
       final lit = (0.25 + 0.55 * lv + 0.2 * kick).clamp(0.0, 1.0);
@@ -553,13 +594,13 @@ class LavaScene extends Scene {
 
       // The plume's glow in the liquid, then the wax: cool and hot layers
       // blended by the band's heat, shaded as soft lit spheres.
-      _unit(canvas, _shGlowUnit, ui.Offset(px, py), pr * 2.4, pr * 2.4, 0.5 + 0.3 * lv);
+      _unit(canvas, _shGlowUnit!, ui.Offset(px, py), pr * 2.4, pr * 2.4, 0.5 + 0.3 * lv);
       _fill(canvas, _wax, _shWaxCool, 1);
       _fill(canvas, _wax, _shWaxHot, hotA);
-      _unit(canvas, _shUnder, ui.Offset(px, py), pr * squash, pr / squash, 0.55 + 0.35 * lv);
+      _unit(canvas, _shUnder!, ui.Offset(px, py), pr * squash, pr / squash, 0.55 + 0.35 * lv);
       _unit(canvas, _shSphere, ui.Offset(px, py), pr * squash, pr / squash, 1);
       if (showPk) {
-        _unit(canvas, _shUnder, ui.Offset(pkX, pkY), pkR * squash, pkR / squash, 0.45);
+        _unit(canvas, _shUnder!, ui.Offset(pkX, pkY), pkR * squash, pkR / squash, 0.45);
         _unit(canvas, _shSphere, ui.Offset(pkX, pkY), pkR * squash, pkR / squash, 0.9);
       }
       // Crisp glint on the plume, and the pool's lit surface.
@@ -570,7 +611,7 @@ class LavaScene extends Scene {
       _p
         ..style = ui.PaintingStyle.stroke
         ..strokeWidth = math.max(0.6, W * 0.028)
-        ..color = const ui.Color(0xFFFFD9A0).withValues(alpha: (0.35 + 0.3 * lv + 0.2 * kick).clamp(0.0, 1.0));
+        ..color = _sp.poolArc.withValues(alpha: (0.35 + 0.3 * lv + 0.2 * kick).clamp(0.0, 1.0));
       canvas.drawArc(ui.Rect.fromCenter(center: ui.Offset(0, _glassBot + poolH * 0.12), width: W * 0.98, height: poolH * 2.25), math.pi * 1.18,
           math.pi * 0.64, false, _p);
       _p.style = ui.PaintingStyle.fill;
@@ -587,7 +628,7 @@ class LavaScene extends Scene {
       canvas.drawLine(ui.Offset(-W * 0.3, _glassBot - gh * 0.42), ui.Offset(-W * 0.24, _glassBot - gh * 0.12), _p);
       _p
         ..strokeWidth = math.max(0.7, W * 0.022)
-        ..color = const ui.Color(0x4DFFC8E0);
+        ..color = _sp.glassRim.withValues(alpha: 0.3);
       canvas.drawPath(_glass, _p);
       _p.style = ui.PaintingStyle.fill;
 
@@ -596,7 +637,7 @@ class LavaScene extends Scene {
       _fill(canvas, _cap, _shCapMetal, 1);
       _p
         ..shader = null
-        ..color = const ui.Color(0xFFFF9A50).withValues(alpha: (0.3 + 0.35 * kick + 0.25 * lv).clamp(0.0, 1.0));
+        ..color = _sp.baseRim.withValues(alpha: (0.3 + 0.35 * kick + 0.25 * lv).clamp(0.0, 1.0));
       canvas.drawRRect(
         ui.RRect.fromRectAndRadius(ui.Rect.fromLTWH(-W * 0.32, _glassBot - 0.5, W * 0.64, math.max(1.0, _lampH * 0.014)), ui.Radius.circular(W)),
         _p,
@@ -604,5 +645,85 @@ class LavaScene extends Scene {
       canvas.restore();
     }
     _p.shader = null;
+  }
+}
+
+/// The strip's colours for one act: the original lamp's hand-picked ones,
+/// or derived from an act's [LavaPalette].
+class _StripPal {
+  const _StripPal({
+    required this.waxCool,
+    required this.waxPink,
+    required this.waxHot,
+    required this.waxCore,
+    required this.glow,
+    required this.under0,
+    required this.under1,
+    required this.shelf,
+    required this.halo0,
+    required this.halo1,
+    required this.halo2,
+    required this.liqDim,
+    required this.liqLit,
+    required this.bulb0,
+    required this.bulb1,
+    required this.poolArc,
+    required this.baseRim,
+    required this.glassRim,
+  });
+
+  final ui.Color waxCool, waxPink, waxHot, waxCore, glow, under0, under1, shelf, halo0, halo1, halo2, bulb0, bulb1, poolArc, baseRim, glassRim;
+  final List<ui.Color> liqDim, liqLit;
+
+  static const molten = _StripPal(
+    waxCool: ui.Color(0xFFA0145E),
+    waxPink: ui.Color(0xFFF2306E),
+    waxHot: ui.Color(0xFFFF6A2A),
+    waxCore: ui.Color(0xFFFFB25A),
+    glow: ui.Color(0xFFF2306E),
+    under0: ui.Color(0xFFFFD27A),
+    under1: ui.Color(0xFFFF8A3C),
+    shelf: ui.Color(0xFFFF5A3C),
+    halo0: ui.Color(0xFFF2306E),
+    halo1: ui.Color(0xFFC0206A),
+    halo2: ui.Color(0xFFA0145E),
+    liqDim: [ui.Color(0xFF1C0A2C), ui.Color(0xFF3A0C40), ui.Color(0xFF5A1050)],
+    liqLit: [ui.Color(0xFF3A1250), ui.Color(0xFF6A1A5A), ui.Color(0xFFB02A5A)],
+    bulb0: ui.Color(0xFFFFB070),
+    bulb1: ui.Color(0xFFFF7A40),
+    poolArc: ui.Color(0xFFFFD9A0),
+    baseRim: ui.Color(0xFFFF9A50),
+    glassRim: ui.Color(0xFFFFC8E0),
+  );
+
+  static ui.Color _c(List<double> v, [double k = 1]) =>
+      ui.Color.from(alpha: 1, red: (v[0] * k).clamp(0.0, 1.0), green: (v[1] * k).clamp(0.0, 1.0), blue: (v[2] * k).clamp(0.0, 1.0));
+
+  static List<double> _mix(List<double> a, List<double> b, double t) => [for (var i = 0; i < 3; i++) a[i] + (b[i] - a[i]) * t];
+
+  static const _w = [1.0, 1.0, 1.0];
+
+  factory _StripPal.of(LavaPalette p) {
+    final w = p.wax, l = p.liquid, b = p.bulb;
+    return _StripPal(
+      waxCool: _c(_mix(w[0], w[1], 0.45)),
+      waxPink: _c(w[1]),
+      waxHot: _c(w[2]),
+      waxCore: _c(w[3]),
+      glow: _c(w[1]),
+      under0: _c(_mix(w[3], _w, 0.25)),
+      under1: _c(w[2]),
+      shelf: _c(_mix(b[0], b[1], 0.5)),
+      halo0: _c(w[1]),
+      halo1: _c(w[1], 0.78),
+      halo2: _c(_mix(w[0], w[1], 0.45)),
+      liqDim: [_c(l[0], 3.2), _c(l[1], 2.0), _c(l[2], 1.5)],
+      liqLit: [_c(l[0], 5.0), _c(l[1], 3.4), _c(_mix(l[2], b[0], 0.3), 1.6)],
+      bulb0: _c(_mix(b[1], _w, 0.3)),
+      bulb1: _c(b[1]),
+      poolArc: _c(_mix(w[3], _w, 0.35)),
+      baseRim: _c(_mix(b[1], _w, 0.15)),
+      glassRim: _c(p.glass),
+    );
   }
 }
