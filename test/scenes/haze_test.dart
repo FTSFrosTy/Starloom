@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/haze/haze_scene.dart';
+import 'package:starloom/scenes/haze/haze_story.dart';
 import 'package:starloom/scenes/scene.dart';
 import 'package:starloom/theme/palette.dart';
 
@@ -160,5 +161,85 @@ void main() {
       rec.endRecording().dispose();
     }, size: const Size(1400, 900));
     expect(pc.sink, 0);
+  });
+
+  test('firm kicks blow smoke rings that rise, widen and fade', () {
+    final scene = HazeScene();
+    final f = SceneFrame()..play = 1;
+    play(scene, f, 1, (_) => quiet(f));
+    expect(scene.story.rings, 0);
+    f
+      ..kick = 1
+      ..kicks = f.kicks + 1;
+    scene.step(f, const Size(390, 844));
+    expect(scene.story.rings, 1);
+    final j = List.generate(HazeStory.ringCount, (i) => i).firstWhere((i) => scene.story.rAge[i] < 0.1);
+    final y0 = scene.story.ry[j], r0 = scene.story.rr[j];
+    play(scene, f, 2, (_) => quiet(f));
+    expect(scene.story.ry[j], greaterThan(y0 + 0.1));
+    expect(scene.story.rr[j], greaterThan(r0 * 2));
+    expect(scene.story.ringAlpha(j), greaterThan(0.1));
+    play(scene, f, 5, (_) => quiet(f));
+    expect(scene.story.ringAlpha(j), 0);
+  });
+
+  test('a drop erupts embers and spins a vortex that lets go again', () {
+    final scene = HazeScene();
+    final f = SceneFrame()..play = 1;
+    play(scene, f, 3, (_) {
+      quiet(f);
+      f.lift = 0.2;
+    });
+    expect(scene.story.drops, 0);
+    expect(scene.story.embersAlive, 0);
+    play(scene, f, 1.0, (_) {
+      quiet(f);
+      f.lift = 0.9;
+    });
+    expect(scene.story.drops, 1);
+    expect(scene.story.embersAlive, greaterThan(40));
+    expect(scene.story.vortex, greaterThan(0.5));
+    // Staying high does not drop again.
+    play(scene, f, 4, (_) {
+      quiet(f);
+      f.lift = 0.9;
+    });
+    expect(scene.story.drops, 1);
+    play(scene, f, 20, (_) {
+      quiet(f);
+      f.lift = 0.3;
+    });
+    expect(scene.story.vortex, lessThan(0.02));
+    expect(scene.story.spin, lessThan(0.5));
+    expect(scene.story.embersAlive, 0);
+    expect(scene.story.erupt, lessThan(0.01));
+  });
+
+  test('the room moves through its acts while music plays, and holds when paused', () {
+    final scene = HazeScene();
+    final f = SceneFrame()..play = 1;
+    play(scene, f, 30, (_) => quiet(f));
+    expect(scene.story.act, 0);
+    play(scene, f, 30, (_) => quiet(f));
+    expect(scene.story.act, 1);
+    final w = scene.story.weights;
+    expect(w[0] + w[1] + w[2], closeTo(1, 1e-6));
+    f.play = 0;
+    play(scene, f, 120, (_) => quiet(f));
+    expect(scene.story.act, 1);
+    expect(scene.story.weights[1], greaterThan(0.99));
+  });
+
+  test('the smoke draws a shape now and then, which tears apart', () {
+    final scene = HazeScene();
+    final f = SceneFrame()..play = 1;
+    play(scene, f, 40, (_) => quiet(f));
+    expect(scene.story.shapes, greaterThan(0));
+    scene.story.spawnShape(2, 390 / 844);
+    play(scene, f, 2.5, (_) => quiet(f));
+    expect(scene.story.shapeEnv, greaterThan(0.9));
+    expect(scene.story.shapeErode, 0);
+    play(scene, f, 5, (_) => quiet(f));
+    expect(scene.story.shapeEnv, 0);
   });
 }
