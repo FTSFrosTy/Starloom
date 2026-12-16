@@ -77,6 +77,8 @@ final class WatchPlayer: ObservableObject {
   /// Songs in a row that wouldn't open, so a bad queue can't loop forever.
   private var failStreak = 0
   private var lastSave = Date.distantPast
+  /// Listening history (sent to the iPhone for Rewind).
+  private let listens = WatchListens.shared
 
   init() {
     if let data = UserDefaults.standard.data(forKey: "eq"), let e = try? JSONDecoder().decode(EQSettings.self, from: data) {
@@ -93,6 +95,10 @@ final class WatchPlayer: ObservableObject {
     // Keep the saved position fresh while playing, in case the app is killed.
     Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
       if self?.playing == true { self?.saveSession(force: true) }
+    }
+    // Listening history: counts the time that really played, once a second.
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      self?.recordListen()
     }
     NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
       guard let self, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -159,6 +165,9 @@ final class WatchPlayer: ObservableObject {
 
   func play(_ songs: [WSong], at i: Int, from name: String, shuffled: Bool = false) {
     guard !songs.isEmpty else { return }
+    // A new queue: whatever was playing ends here.
+    recordListen()
+    listens.switchTo(nil)
     original = songs
     sourceName = name
     failStreak = 0
@@ -179,11 +188,13 @@ final class WatchPlayer: ObservableObject {
 
   func pause() {
     guard playing else { return }
+    recordListen()
     heldPosition = position
     node.pause()
     playing = false
     updateNowPlaying()
     saveSession(force: true)
+    listens.flush()
   }
 
   func resume() {
@@ -293,6 +304,10 @@ final class WatchPlayer: ObservableObject {
 
   private func load(_ i: Int, autoplay: Bool, at seconds: Double = 0) {
     guard queue.indices.contains(i) else { return }
+    // Count what played up to here; a different queue slot is a new listen
+    // (the same slot again is a seek, which isn't).
+    recordListen()
+    if i != index { listens.switchTo(queue[i]) }
     generation += 1
     let gen = generation
     node.stop()
@@ -330,6 +345,10 @@ final class WatchPlayer: ObservableObject {
       }
       message = nil
       failStreak = 0
+      // Counting goes on from where the song starts now (a seek's jump
+      // isn't counted).
+      listens.rebase()
+      recordListen()
     } catch {
       playing = false
       failStreak += 1
@@ -376,6 +395,9 @@ final class WatchPlayer: ObservableObject {
   }
 
   private func finished() {
+    // Played to the end: one listen done (each repeat-one loop is its own).
+    recordListen()
+    listens.reachedEnd()
     if repeatMode == .one { load(index, autoplay: true); return }
     if index + 1 < queue.count {
       load(index + 1, autoplay: true)
@@ -385,6 +407,12 @@ final class WatchPlayer: ObservableObject {
       playing = false
       load(0, autoplay: false)
     }
+  }
+
+  /// Hands the current position to the listening history.
+  private func recordListen() {
+    guard let s = current else { return }
+    listens.position(position, of: s, durationMs: Int(duration * 1000))
   }
 
   // MARK: Remember where we were

@@ -5,7 +5,7 @@ name: Check watch app
 # Builds only: nothing is published.
 on:
   push:
-    branches: ['wip-watch*']
+    branches: ['wip-watch*', 'wip-rewind-watch']
     paths: ['watch/**', 'tool/watch/**', 'packages/**', 'lib/**', '.github/workflows/watch-check.yml']
   workflow_dispatch:
 
