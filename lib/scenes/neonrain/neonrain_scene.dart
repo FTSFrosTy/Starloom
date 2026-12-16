@@ -411,53 +411,140 @@ class NeonRainScene extends Scene {
     }
     // The wiper blade, crisp, on its arm from below the window.
     final ang = wiperAngle;
-    if (ang != null) {
-      final piv = ui.Offset(w * 0.5, h * 1.12);
-      final reach = math.sqrt(w * w * 0.25 + h * h * 1.12 * 1.12) * 0.99;
-      final dir = ui.Offset(math.sin(ang), -math.cos(ang));
-      final nrm = ui.Offset(dir.dy, -dir.dx);
-      final a = piv + dir * (reach * 0.22), b = piv + dir * reach;
-      final bw = math.max(5.0, h * 0.012);
-      // Water pushed ahead of the blade (on the side it moves to).
-      final ahead = _wipeT < wipeStroke ? 1.0 : -1.0;
-      canvas.drawLine(
-        a + nrm * (ahead * bw * 1.1),
-        b + nrm * (ahead * bw * 1.1),
-        ui.Paint()
-          ..color = const ui.Color(0xFFD8E4FF).withValues(alpha: 0.16)
-          ..strokeWidth = bw * 1.4
-          ..strokeCap = ui.StrokeCap.round,
-      );
-      // The arm.
-      canvas.drawLine(
-        piv,
-        piv + dir * (reach * 0.62),
-        ui.Paint()
-          ..color = const ui.Color(0xFF07070C)
-          ..strokeWidth = bw * 0.55,
-      );
-      // The rubber blade with its spine.
-      final blade = ui.Paint()
-        ..color = const ui.Color(0xFF040408)
-        ..strokeWidth = bw
-        ..strokeCap = ui.StrokeCap.round;
-      canvas.drawLine(a, b, blade);
-      // Neon glints along its edges.
-      canvas.drawLine(
-        a + nrm * (bw * 0.42),
-        b + nrm * (bw * 0.42),
-        ui.Paint()
-          ..color = const ui.Color(0xFFFF4FB0).withValues(alpha: 0.45)
-          ..strokeWidth = math.max(1.0, bw * 0.14),
-      );
-      canvas.drawLine(
-        a - nrm * (bw * 0.42),
-        b - nrm * (bw * 0.42),
-        ui.Paint()
-          ..color = const ui.Color(0xFF5FE6FF).withValues(alpha: 0.35)
-          ..strokeWidth = math.max(1.0, bw * 0.12),
-      );
+    if (ang != null) _paintWiper(canvas, w, h, ang);
+  }
+
+  /// The wiper, drawn in its own frame (the blade points up, local -y):
+  /// a wet arc where it has just passed, water piled up ahead of the
+  /// rubber, a soft shadow, the arm and a beam blade with real thickness.
+  void _paintWiper(ui.Canvas canvas, double w, double h, double ang) {
+    final reach = math.sqrt(w * w * 0.25 + h * h * 1.12 * 1.12) * 0.99;
+    final r0 = reach * 0.22, r1 = reach;
+    final bw = math.max(10.0, h * 0.026);
+    // +1: moving toward local +x (first stroke), -1 on the way back.
+    final ahead = _wipeT < wipeStroke ? 1.0 : -1.0;
+    // How fast it moves (0 at the turn, 1 mid-stroke): the wet trail is
+    // longest at full speed.
+    final x = _wipeT < wipeStroke ? _wipeT / wipeStroke : 2 - _wipeT / wipeStroke;
+    final pace = math.sin(math.pi * x.clamp(0.0, 1.0));
+    canvas.save();
+    canvas.translate(w * 0.5, h * 1.12);
+    canvas.rotate(ang);
+    const up = 1.5 * math.pi;
+    final outer = ui.Rect.fromCircle(center: ui.Offset.zero, radius: r1 + bw * 0.4);
+    final inner = ui.Rect.fromCircle(center: ui.Offset.zero, radius: reach * 0.05);
+    ui.Path sector(double a0, double sweep) => ui.Path()
+      ..arcTo(outer, a0, sweep, true)
+      ..arcTo(inner, a0 + sweep, -sweep, false)
+      ..close();
+    // The wet arc behind the blade: a film of water catching the light.
+    final trail = 0.18 + 0.32 * pace;
+    final ta = ahead > 0 ? up - trail : up;
+    const wet = ui.Color(0x24D6E4FF), mid = ui.Color(0x0AD6E4FF), dry = ui.Color(0x00D6E4FF);
+    canvas.drawPath(
+      sector(ta, trail),
+      ui.Paint()
+        ..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [dry, mid, wet] : const [wet, mid, dry], ahead > 0 ? const [0.0, 0.75, 1.0] : const [0.0, 0.25, 1.0], ui.TileMode.clamp, ta, ta + trail),
+    );
+    // Fine streaks the rubber leaves in the film (a few concentric arcs).
+    final streak = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, h / 700)
+      ..color = const ui.Color(0x1AE8F0FF);
+    for (var i = 0; i < 6; i++) {
+      final rr = r0 + (r1 - r0) * (0.12 + 0.15 * i + 0.04 * math.sin(i * 7.3));
+      final sw = trail * (0.45 + 0.4 * ((i * 0.37) % 1));
+      canvas.drawArc(ui.Rect.fromCircle(center: ui.Offset.zero, radius: rr), ahead > 0 ? up - sw : up, sw, false, streak);
     }
+    // Water piled up ahead of the rubber: a bright bulge and beads.
+    final bulge = 0.06;
+    final ba = ahead > 0 ? up : up - bulge;
+    const pile = ui.Color(0x38E6F0FF), none = ui.Color(0x00E6F0FF);
+    canvas.drawPath(
+      sector(ba, bulge),
+      ui.Paint()
+        ..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [pile, none] : const [none, pile], null, ui.TileMode.clamp, ba, ba + bulge),
+    );
+    // The ridge of water riding along the rubber's leading edge.
+    final rx = ahead * bw * 0.72;
+    canvas.drawLine(
+      ui.Offset(rx, -r1),
+      ui.Offset(rx, -r0),
+      ui.Paint()
+        ..color = const ui.Color(0x2EDCE8FF)
+        ..strokeWidth = bw * 0.32
+        ..strokeCap = ui.StrokeCap.round,
+    );
+    canvas.drawLine(
+      ui.Offset(rx + ahead * bw * 0.06, -r1 + bw),
+      ui.Offset(rx + ahead * bw * 0.06, -r0 - bw),
+      ui.Paint()
+        ..color = const ui.Color(0x66F4F8FF)
+        ..strokeWidth = math.max(1.0, bw * 0.06),
+    );
+    // A soft shadow so the blade reads as a solid thing on the glass.
+    canvas.drawRRect(
+      ui.RRect.fromLTRBR(-bw * 0.9 + bw * 0.35, -r1 - bw * 0.3, bw * 0.9 + bw * 0.35, -r0 * 0.4, ui.Radius.circular(bw)),
+      ui.Paint()
+        ..color = const ui.Color(0x8C000000)
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, bw * 0.9),
+    );
+    // The arm: tapered, with a lit edge.
+    final arm = ui.Path()
+      ..moveTo(-bw * 0.5, 0)
+      ..lineTo(bw * 0.5, 0)
+      ..lineTo(bw * 0.3, -reach * 0.6)
+      ..lineTo(-bw * 0.3, -reach * 0.6)
+      ..close();
+    canvas.drawPath(arm, ui.Paint()..color = const ui.Color(0xFF0A0A11));
+    canvas.drawLine(
+      ui.Offset(-ahead * bw * 0.48, 0),
+      ui.Offset(-ahead * bw * 0.28, -reach * 0.6),
+      ui.Paint()
+        ..color = const ui.Color(0x66545468)
+        ..strokeWidth = math.max(1.0, bw * 0.1),
+    );
+    // The blade: a beam with a rounded profile (lit along one side),
+    // the rubber squeegee on the glass below it.
+    final rubber = ui.RRect.fromLTRBR(-bw * 0.62, -r1 - bw * 0.1, -bw * 0.62 + bw * 0.3, -r0 + bw * 0.1, ui.Radius.circular(bw * 0.15));
+    canvas.drawRRect(ahead > 0 ? rubber : rubber.shift(ui.Offset(bw * 0.94, 0)), ui.Paint()..color = const ui.Color(0xFF020203));
+    final beam = ui.RRect.fromLTRBR(-bw * 0.5, -r1, bw * 0.5, -r0, ui.Radius.circular(bw * 0.45));
+    canvas.drawRRect(
+      beam,
+      ui.Paint()
+        ..shader = ui.Gradient.linear(
+          ui.Offset(-bw * 0.5 * ahead, 0),
+          ui.Offset(bw * 0.5 * ahead, 0),
+          const [ui.Color(0xFF07070B), ui.Color(0xFF1C1C27), ui.Color(0xFF3B3A4C), ui.Color(0xFF101017), ui.Color(0xFF040406)],
+          const [0.0, 0.25, 0.42, 0.62, 1.0],
+        ),
+    );
+    // Clips where the arm grips the beam, and the end caps.
+    final clip = ui.Paint()..color = const ui.Color(0xFF15151E);
+    final clipHi = ui.Paint()
+      ..color = const ui.Color(0x55707088)
+      ..strokeWidth = math.max(1.0, bw * 0.08);
+    for (final t in const [0.3, 0.5]) {
+      final y = -(r0 + (r1 - r0) * t);
+      canvas.drawRRect(ui.RRect.fromLTRBR(-bw * 0.62, y - bw * 0.5, bw * 0.62, y + bw * 0.5, ui.Radius.circular(bw * 0.18)), clip);
+      canvas.drawLine(ui.Offset(-bw * 0.55, y - bw * 0.5), ui.Offset(bw * 0.55, y - bw * 0.5), clipHi);
+    }
+    // Neon glints from the city along the beam's edges.
+    canvas.drawLine(
+      ui.Offset(bw * 0.4 * ahead, -r1 + bw * 0.4),
+      ui.Offset(bw * 0.4 * ahead, -r0 - bw * 0.4),
+      ui.Paint()
+        ..color = const ui.Color(0xFFFF4FB0).withValues(alpha: 0.35)
+        ..strokeWidth = math.max(1.0, bw * 0.08),
+    );
+    canvas.drawLine(
+      ui.Offset(-bw * 0.4 * ahead, -r1 + bw * 0.4),
+      ui.Offset(-bw * 0.4 * ahead, -r0 - bw * 0.4),
+      ui.Paint()
+        ..color = const ui.Color(0xFF5FE6FF).withValues(alpha: 0.25)
+        ..strokeWidth = math.max(1.0, bw * 0.07),
+    );
+    canvas.restore();
   }
 
   @override

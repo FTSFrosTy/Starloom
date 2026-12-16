@@ -487,46 +487,196 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
   return max(col, 0.0) * (1.0 + 0.1 * lift);
 }
 
-// Where the sodium lamp is (x distance from it) for a point in a tunnel:
-// one lamp crosses the window per beat, over the middle on the kick.
-float lampDx(float x) {
-  float asp = uMisc.z;
-  // A whole number of lamps per window width, so as one leaves another
-  // arrives and the light in the tunnel stays even.
-  float spacing = asp / max(1.0, floor(asp / 0.75 + 0.5));
-  float x0 = asp * 0.5 + spacing * 0.5 - spacing * fract(uDrive.y + 0.5);
-  float dx = x - x0;
-  return dx - spacing * floor(dx / spacing + 0.5);
-}
-
 // How much of the window the tunnel covers at screen x (0..1), soft edged.
 float tunnelCover(float xs) {
   return smoothstep(uAct.x - 0.025, uAct.x + 0.025, xs) * smoothstep(uAct.y + 0.025, uAct.y - 0.025, xs);
 }
 
-// Inside a tunnel: the tiled wall rushes past close to the glass, sodium
-// lamps sweep across once per beat, small blue safety lights lower down.
+// The tunnel, in perspective: the car drives down a tiled tube toward a
+// vanishing point ahead-right of the window. World units, camera at the
+// origin looking down +z (y up); the near wall is close on the left.
+const float TN_F = 0.9;    // focal length (screen heights)
+const float TN_XL = -0.62; // near wall
+const float TN_XR = 1.55;  // far wall
+const float TN_YF = -0.42; // road
+const float TN_YC = 0.80;  // ceiling
+const float TN_S = 2.4;    // lamp spacing: one lamp passes per beat
+
+vec2 tunnelVP() {
+  return vec2(uMisc.z * 0.5 + 0.3 * min(uMisc.z, 1.0), 0.42);
+}
+
+// A row of sodium lamps along z at L (x, y), seen at screen offset s from
+// the vanishing point: the glowing tubes, smeared by speed, plus a halo.
+// run: how far the car has gone; mb: motion smear; w: screen blur;
+// stretch: extra smear along the row (wet-road reflections).
+vec2 lampRow(vec2 s, vec2 L, float run, float mb, float w, float stretch) {
+  float ll = length(L);
+  float sL = dot(s, L) / (ll * ll);
+  float z = TN_F / max(sL, 1e-3);
+  float ok = step(1e-3, sL) * step(z, 300.0);
+  float acr = length(s - sL * L) * z / TN_F;
+  float along = z + run;
+  float da = along - TN_S * floor(along / TN_S + 0.5);
+  float wz = w * z * z / (TN_F * ll) * stretch;
+  float wa = w * z / TN_F;
+  // Close by, the lamps rush past fastest on screen: smear them into
+  // streaks (spreading, not adding, their light) so the light stays even.
+  float base = 0.3 + mb;
+  float halfLen = min(base + 0.9 * max(0.0, 3.0 - z), TN_S * 0.5);
+  float ca = smoothstep(halfLen + wz + 0.03, halfLen - min(wz, halfLen) * 0.5, abs(da)) * mix(base / halfLen, 1.0, 0.35);
+  // Far away the lamps run together into one line (average them).
+  ca = mix(ca, 2.0 * halfLen / TN_S, clamp(wz / TN_S - 0.2, 0.0, 1.0));
+  float r = 0.045;
+  float cb = exp(-acr * acr / (r * r + wa * wa)) * r / sqrt(r * r + wa * wa);
+  float nearL = exp(-max(abs(da) - halfLen, 0.0) * 2.2 / stretch);
+  nearL = mix(nearL, min(1.0, (2.0 * halfLen + 0.9 * stretch) / TN_S), clamp(wz / TN_S - 0.1, 0.0, 1.0));
+  float halo = nearL * exp(-acr / (0.03 * z + 0.06)) * 0.25 + nearL * exp(-acr / (0.12 * z + 0.25)) * 0.06;
+  return vec2(ca * cb, halo) * ok;
+}
+
+// Light on a surface point P from a lamp row at L (nearest three lamps).
+float lampLight(vec3 P, vec2 L, float along) {
+  float da = along - TN_S * floor(along / TN_S + 0.5);
+  vec2 dxy = P.xy - L;
+  float r2 = dot(dxy, dxy);
+  float s = 0.0;
+  for (int k = -1; k < 2; k++) {
+    float a = da + float(k) * TN_S;
+    s += 1.0 / (1.0 + (a * a * 0.3 + r2) * 3.0);
+  }
+  return s;
+}
+
+// A car ahead: a dark rounded silhouette (body and cabin, its roof
+// catching the lamps), two tail-light bars and their red streaks on the
+// wet road. Returns (glow, body cover, roof light).
+float rbox(vec2 p, vec2 c, vec2 h, float r) {
+  vec2 q = abs(p - c) - h + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec3 tailCar(vec2 s, float x, float z) {
+  float sc = TN_F / z;
+  vec2 p = s / sc;  // back to world units on the car's plane
+  float aa = 0.004 / sc + 0.01;
+  float dBody = rbox(p, vec2(x, TN_YF + 0.21), vec2(0.42, 0.13), 0.06);
+  float dCab = rbox(p, vec2(x, TN_YF + 0.42), vec2(0.31, 0.12), 0.08);
+  float body = smoothstep(aa, -aa, min(dBody, dCab));
+  float roof = smoothstep(aa * 2.0, -aa, dCab) * smoothstep(TN_YF + 0.42, TN_YF + 0.54, p.y);
+  // Tail-light bars at the body's upper corners.
+  vec2 l1 = p - vec2(x - 0.33, TN_YF + 0.27);
+  vec2 l2 = p - vec2(x + 0.33, TN_YF + 0.27);
+  vec2 hb = vec2(0.075, 0.028);
+  float g = smoothstep(aa, -aa, rbox(l1, vec2(0.0), hb, 0.02)) + smoothstep(aa, -aa, rbox(l2, vec2(0.0), hb, 0.02));
+  float a1 = length(l1 * vec2(0.6, 1.0)), a2 = length(l2 * vec2(0.6, 1.0));
+  g += 0.25 * (exp(-a1 / 0.06) + exp(-a2 / 0.06)) + 0.05 * (exp(-a1 / 0.3) + exp(-a2 / 0.3));
+  // Reflections: soft streaks down the road below each light.
+  float below = clamp((TN_YF - p.y) / 0.9, 0.0, 1.0);
+  float ry = step(p.y, TN_YF) * (1.0 - below);
+  vec2 rq = vec2(l1.x, l2.x) / 0.07;
+  g += 0.3 * ry * (exp(-rq.x * rq.x) + exp(-rq.y * rq.y));
+  return vec3(g, body, roof);
+}
+
+// Inside a tunnel: tiled walls, a concrete ceiling and a wet road all
+// converging ahead, rows of sodium lamps streaking past (one per beat,
+// so the light stays even), tail lights of the traffic ahead.
 vec3 tunnelView(vec2 q, float sharp, float fog, float px) {
-  float asp = uMisc.z;
-  float y = q.y;
-  float blur = mix(0.035, 0.004, sharp) + 0.01 * fog + px;
-  vec3 col = mix(vec3(0.050, 0.032, 0.026), vec3(0.016, 0.011, 0.013), smoothstep(0.3, 0.95, y));
-  // Tile seams streaked by speed: faint horizontal lines.
-  float sy = abs(fract(y * 8.0 + 0.35) - 0.5);
-  col += vec3(0.022, 0.016, 0.012) * smoothstep(0.08 + blur * 8.0, 0.0, sy - 0.02) * smoothstep(0.95, 0.4, y);
-  // The lamp: a long soft capsule, with a broad wash across the wall.
-  float dx = lampDx(q.x);
-  vec2 lp = vec2(max(abs(dx) - 0.11, 0.0), y - 0.19);
-  float d = length(lp);
-  vec3 sod = vec3(1.0, 0.50, 0.13);
-  col += sod * (smoothstep(0.022 + blur, 0.022 - blur * 0.5, d) * 0.9 + exp(-d * 12.0) * 0.15);
-  col += sod * exp(-dx * dx * 9.0) * (0.016 + 0.02 * smoothstep(0.25, 0.9, y));
-  // A row of small safety lights near the road, nearer and faster.
-  float ex = mod(q.x + uDrive.y * 0.9, 0.45) - 0.225;
-  vec2 ep = vec2(max(abs(ex) - 0.018, 0.0), y - 0.8);
-  col += vec3(0.35, 0.7, 1.0) * (exp(-length(ep) * 70.0) * 0.5 + exp(-length(ep) * 14.0) * 0.04) * mix(0.8, 1.2, sharp);
-  // A reflective kerb line streaking past at the bottom.
-  col += vec3(0.5, 0.36, 0.2) * exp(-abs(y - 0.92) * 90.0) * 0.06;
+  vec2 s = vec2(q.x, 0.0) - vec2(tunnelVP().x, 0.0);
+  s.y = tunnelVP().y - q.y;
+  vec3 d = vec3(s, TN_F);
+  float tx = d.x < 0.0 ? TN_XL / min(d.x, -1e-4) : TN_XR / max(d.x, 1e-4);
+  float ty = d.y > 0.0 ? TN_YC / max(d.y, 1e-4) : TN_YF / min(d.y, -1e-4);
+  float t = min(min(tx, ty), 300.0);
+  vec3 P = d * t;
+  float z = P.z;
+  float spd = clamp(uAct2.y, 0.0, 1.5);
+  float run = uDrive.y * TN_S;
+  float along = z + run;
+  float w = mix(0.006, 0.001, sharp) + 0.003 * fog + px;
+  float mb = 0.08 + 0.3 * spd;
+
+  float onWall = step(tx, ty);
+  float nearWall = onWall * step(d.x, 0.0);
+  float onFloor = (1.0 - onWall) * step(d.y, 0.0);
+  float onCeil = (1.0 - onWall) * step(0.0, d.y);
+  // Screen-space footprint of one blur step on the surface.
+  float sn = onWall > 0.5 ? abs(s.x) : abs(s.y);
+  float wz = w * z / max(sn, 1e-3) + mb * 0.6;
+  float wa = w * z / TN_F;
+
+  // Lamp rows: wall-mounted high on the near wall, and one down the
+  // middle of the ceiling.
+  vec2 LA = vec2(TN_XL + 0.03, 0.60);
+  vec2 LB = vec2(0.55, TN_YC - 0.01);
+  vec2 LC = vec2(TN_XR - 0.03, 0.60);
+  float light = lampLight(P, LA, along) + 0.8 * lampLight(P, LB, along) + 0.9 * lampLight(P, LC, along);
+
+  vec3 sod = vec3(1.0, 0.52, 0.16);
+  vec3 col;
+  if (onWall > 0.5) {
+    // Glazed tiles: cream, a little uneven; seams along the wall stay
+    // crisp, the ones across it smear into speed lines.
+    float a = P.y;
+    float ti = h12(vec2(floor(along / 0.3), floor(a / 0.1) + 40.0 * nearWall));
+    ti = mix(ti, 0.5, clamp(max(wz / 0.3, wa / 0.1), 0.0, 1.0));
+    vec3 alb = vec3(0.52, 0.45, 0.37) * (0.85 + 0.3 * ti);
+    float hs = (0.5 - abs(fract(a / 0.1) - 0.5)) * 0.1;
+    float seamH = exp(-hs * hs / (0.00004 + wa * wa)) * 0.008 / (0.008 + wa);
+    float vs = (0.5 - abs(fract(along / 0.3) - 0.5)) * 0.3;
+    float seamV = exp(-vs * vs / (0.0001 + wz * wz)) * 0.012 / (0.012 + wz);
+    alb *= 1.0 - 0.4 * clamp(seamH + seamV, 0.0, 1.0);
+    // A grimy dark skirting band near the road.
+    alb *= mix(0.35, 1.0, smoothstep(TN_YF + 0.12, TN_YF + 0.3, a));
+    col = alb * (vec3(0.012, 0.014, 0.022) + vec3(0.5, 0.33, 0.17) * light);
+    // Glossy glaze: each lamp leaves a bright smeared sheen on the tiles.
+    float da = along - TN_S * floor(along / TN_S + 0.5);
+    float sh = exp(-da * da / (0.6 + mb * mb)) * exp(-(a - 0.25) * (a - 0.25) / 0.1225);
+    col += sod * sh * 0.05 * (0.6 + 0.4 * nearWall);
+    // Blue safety lights low on the walls, every half spacing.
+    float ea = along - TN_S * 0.5 * floor(along / (TN_S * 0.5) + 0.5);
+    vec2 ep = vec2(max(abs(ea) - 0.03 - mb * 0.3, 0.0) / (0.02 + wz), (a - (TN_YF + 0.2)) / (0.015 + wa));
+    col += vec3(0.30, 0.65, 1.0) * exp(-dot(ep, ep)) * 0.4 * 0.015 / (0.015 + wa);
+  } else if (onCeil > 0.5) {
+    // Raw concrete with soot; the lit patches around each lamp.
+    float cn = mix(vnoise(vec2(P.x * 6.0, along * 0.8)), 0.5, clamp(wa * 12.0, 0.0, 1.0));
+    col = vec3(0.2, 0.18, 0.17) * (0.7 + 0.4 * cn) * (vec3(0.008, 0.009, 0.014) + vec3(0.45, 0.3, 0.15) * light);
+    // Ventilation ribs across the ceiling (blurred by speed).
+    float rv = abs(fract(along / 1.2) - 0.5) * 1.2;
+    col *= 1.0 - 0.4 * exp(-rv * rv / (0.004 + wz * wz)) * 0.06 / (0.06 + wz);
+  } else {
+    // Wet asphalt: dark, with lane markings and mirror streaks of lamps.
+    float an = mix(vnoise(vec2(P.x * 9.0, along * 1.5)), 0.5, clamp(wa * 16.0, 0.0, 1.0));
+    col = vec3(0.05, 0.048, 0.052) * (0.8 + 0.3 * an) * (vec3(0.03, 0.03, 0.04) + vec3(0.28, 0.18, 0.1) * light);
+    float xm = P.x - 0.55;
+    float dash = smoothstep(0.32 + wz, 0.32 - wz * 0.5, abs(fract(along / 1.2) - 0.5) * 1.2);
+    dash = mix(dash, 0.55, clamp(wz / 1.2, 0.0, 1.0));
+    col += vec3(0.9, 0.85, 0.75) * 0.25 * dash * exp(-xm * xm / (0.004 + wa * wa)) * 0.06 / (0.06 + wa) * (0.2 + light);
+    float xe = P.x - (TN_XL + 0.18);
+    col += vec3(1.0, 0.75, 0.3) * 0.05 * exp(-xe * xe / (0.002 + wa * wa)) * 0.05 / (0.05 + wa) * (0.2 + light);
+  }
+  // The lamps themselves (in front of whatever they hang on).
+  vec2 la = lampRow(s, LA, run, mb, w, 1.0);
+  vec2 lb = lampRow(s, LB, run, mb, w, 1.0) + lampRow(s, LC, run, mb, w, 1.0);
+  col += sod * ((la.x + lb.x) * 1.6 + (la.y + lb.y) * (0.7 + 0.8 * fog));
+  // Their mirror images in the wet road, stretched into streaks.
+  if (onFloor > 0.5) {
+    vec2 ra = lampRow(s, vec2(LA.x, 2.0 * TN_YF - LA.y), run, mb, w + 0.004, 3.0);
+    vec2 rb = lampRow(s, vec2(LB.x, 2.0 * TN_YF - LB.y), run, mb, w + 0.004, 3.0);
+    col += sod * ((ra.x + rb.x) * 0.35 + (ra.y + rb.y) * 0.2);
+  }
+  // Depth: the far end sinks into a warm, smoky dark.
+  float haze = 1.0 - exp(-z * 0.045);
+  col = mix(col, sod * 0.025, haze);
+  // Traffic ahead: one car in our lane, one in the next, drifting.
+  vec3 c1 = tailCar(s, 0.05, 9.0 + 2.0 * sin(uTime * 0.11));
+  vec3 c2 = tailCar(s, 0.98, 15.0 + 4.0 * sin(uTime * 0.07 + 1.3));
+  float hz1 = exp(-0.045 * (9.0 + 2.0 * sin(uTime * 0.11)));
+  col = mix(col, vec3(0.006, 0.005, 0.006) + sod * 0.05 * c1.z, c1.y * hz1);
+  col = mix(col, vec3(0.006, 0.005, 0.006) + sod * 0.04 * c2.z, c2.y * (1.0 - c1.y) * 0.8);
+  vec3 red = vec3(1.0, 0.09, 0.05);
+  col += red * (c1.x * 0.7 + c2.x * 0.5 * (1.0 - c1.y));
   return col;
 }
 
@@ -749,8 +899,8 @@ void main() {
     // In a tunnel each drop catches the sodium lamp as it sweeps past.
     float lampNear = 0.0;
     if (uAct.x < 1.2) {
-      float ldx = lampDx(uv.x);
-      lampNear = tunnelCover(uv.x / max(uMisc.z, 1e-3)) * exp(-ldx * ldx * 6.0);
+      // Strongest near the lamp rows high on the near wall and ceiling.
+      lampNear = tunnelCover(uv.x / max(uMisc.z, 1e-3)) * 0.75 * smoothstep(0.75, 0.15, uv.y);
     }
     vec3 specC = mix(vec3(0.95, 0.93, 1.0), vec3(1.0, 0.62, 0.25) * 1.6, lampNear);
     col += specC * (spec + spec2) * sparkle * dM * (0.5 + 0.5 * z);
