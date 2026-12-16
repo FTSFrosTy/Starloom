@@ -59,6 +59,10 @@ class HazeScene extends Scene {
   static const int _nMotes = 110;
   final Float64List _mx = Float64List(_nMotes), _my = Float64List(_nMotes);
   final Float64List _ms = Float64List(_nMotes), _mSeed = Float64List(_nMotes), _mSpark = Float64List(_nMotes);
+
+  // ---- dust in the moonlight shafts (beam space: distance along, 0..1 across)
+  static const int _nDust = 48;
+  final Float64List _dA = Float64List(_nDust), _dU = Float64List(_nDust), _dSeed = Float64List(_nDust);
   bool _motesReady = false;
 
   // ---- sparks from the bowl ---------------------------------------------
@@ -155,6 +159,11 @@ class HazeScene extends Scene {
         _ms[i] = 0.4 + r.nextDouble() * r.nextDouble() * 1.6;
         _mSeed[i] = r.nextDouble() * 100;
       }
+      for (var i = 0; i < _nDust; i++) {
+        _dA[i] = 0.1 + r.nextDouble() * 1.1;
+        _dU[i] = r.nextDouble();
+        _dSeed[i] = r.nextDouble() * 100;
+      }
     }
   }
 
@@ -231,6 +240,7 @@ class HazeScene extends Scene {
     _moon = 0.8 + 0.12 * math.sin(_clock * 0.23) + 0.08 * math.sin(_clock * 0.61 + 1.3);
 
     _stepMotes(dt, play);
+    if (story.weights[2] > 0.01) _stepDust(dt, play);
     _stepSparks(dt);
     _wisps.step(dt, play, _aspect, _lx, _ly, _swell);
     _strip.step(f, dt, _flare);
@@ -325,6 +335,21 @@ class HazeScene extends Scene {
     }
   }
 
+  /// Dust drifting lazily through the moonlight: mostly sinking along the
+  /// shaft, wandering across it, a little quicker while music plays.
+  void _stepDust(double dt, double play) {
+    final t = _clock, sp = 0.5 + 0.5 * play;
+    for (var i = 0; i < _nDust; i++) {
+      final s = _dSeed[i];
+      _dA[i] += dt * sp * (0.006 + 0.010 * math.sin(t * 0.31 + s));
+      _dU[i] += dt * sp * 0.05 * math.sin(t * 0.23 + s * 1.7) * (0.6 + 0.4 * math.sin(t * 0.7 + s));
+      if (_dA[i] > 1.25) _dA[i] -= 1.15;
+      if (_dA[i] < 0.08) _dA[i] += 1.15;
+      if (_dU[i] > 1) _dU[i] -= 1;
+      if (_dU[i] < 0) _dU[i] += 1;
+    }
+  }
+
   void _stepSparks(double dt) {
     for (var j = 0; j < _nSparks; j++) {
       if (_sLife[j] <= 0) continue;
@@ -397,7 +422,8 @@ class HazeScene extends Scene {
   // Moonlight through the window: slow clouds passing outside.
   double _moon = 0.9;
 
-  /// The slatted moonbeam at (x, y), 0..1 (matches haze.frag).
+  /// The moonlight shaft at (x, y), 0..1 (matches haze.frag, without the
+  /// glass streaks): soft edges and the faint shadow of the window frame.
   double _beam(double x, double y) {
     const bdx = 0.418, bdy = -0.908; // normalize(0.46, -1)
     final ox = -0.5 * _aspect - 0.06, oy = 1.10;
@@ -405,13 +431,19 @@ class HazeScene extends Scene {
     final along = vx * bdx + vy * bdy;
     if (along < 0) return 0;
     final across = vx * -bdy + vy * bdx;
-    final u = across / (1 + 0.35 * along);
-    final ww = 0.20 + 0.10 * math.min(_aspect, 1.6);
-    if (u < 0.02 || u > ww) return 0;
-    final s = 0.5 + 0.5 * math.cos(u * 2 * math.pi * 11 / ww);
-    final slat = ((s - 0.15) / 0.4).clamp(0.0, 1.0);
-    final fall = math.min(1.0, along / 0.25) * math.exp(-along * 0.55);
-    return slat * fall;
+    final ww = 0.14 + 0.07 * math.min(_aspect, 1.6);
+    final un = across / (1 + 0.35 * along) / ww;
+    if (un < 0 || un > 1) return 0;
+    final edge = math.min(1.0, math.min(un, 1 - un) / (0.05 + 0.1 * along));
+    final bw = 0.035 + 0.12 * along;
+    double g(double c, double k) {
+      final m = (un - c) / (bw * k);
+      return math.exp(-m * m);
+    }
+
+    final frame = 1 - 0.55 * g(0.5, 1) - 0.3 * g(0.22, 0.7) - 0.3 * g(0.78, 0.7);
+    final fall = math.min(1.0, along / 0.3) * math.exp(-along * 0.6);
+    return edge * edge * (3 - 2 * edge) * frame * fall;
   }
 
   /// Heat lightning: a quick double flicker.
@@ -469,6 +501,27 @@ class HazeScene extends Scene {
       }
     }
     _p.blendMode = BlendMode.srcOver;
+
+    // Dust turning in the moonlight shafts.
+    if (wM > 0.01) {
+      final ww = 0.14 + 0.07 * math.min(_aspect, 1.6);
+      final ox = -0.5 * _aspect - 0.06;
+      for (var i = 0; i < _nDust; i++) {
+        final al = _dA[i], ac = _dU[i] * ww * (1 + 0.35 * al);
+        final x = ox + al * 0.418 + ac * 0.908, y = 1.10 - al * 0.908 + ac * 0.418;
+        final tw = 0.55 + 0.45 * math.sin(_clock * (0.9 + (_dSeed[i] % 1.3)) + _dSeed[i]);
+        final a = (_beam(x, y) * wM * _moon * tw * 1.1).clamp(0.0, 1.0);
+        if (a < 0.04) continue;
+        final r = (0.45 + 0.35 * (_dSeed[i] % 1.0)) * scale;
+        _p
+          ..blendMode = BlendMode.plus
+          ..color = const Color(0xFFCFE0FF).withValues(alpha: a * 0.18);
+        canvas.drawCircle(at(x, y), r * 3.2, _p);
+        _p.color = const Color(0xFFEAF2FF).withValues(alpha: a * 0.85);
+        canvas.drawCircle(at(x, y), r, _p);
+      }
+      _p.blendMode = BlendMode.srcOver;
+    }
 
     // The bowl, with incense curling up off its coals.
     final (rim, bw) = bowlFor(size, sink: _sinkEased);
