@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/main.dart';
+import 'package:starloom/models/models.dart' show Song;
 import 'package:starloom/screens/collection_screens.dart';
+import 'package:starloom/screens/guess_screen.dart';
 import 'package:starloom/screens/home_shell.dart';
 import 'package:starloom/screens/import_screen.dart';
 import 'package:starloom/screens/share_screen.dart';
@@ -16,6 +18,8 @@ import 'package:starloom/services/app_scope.dart';
 import 'package:starloom/services/connect.dart';
 import 'package:starloom/services/cover_finder.dart';
 import 'package:starloom/services/eq.dart';
+import 'package:starloom/services/guess_audio.dart';
+import 'package:starloom/services/guess_game.dart';
 import 'package:starloom/services/library.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
@@ -320,7 +324,101 @@ void main() {
       await check('devices', () => showDevices(ctx()));
       await check('party', () => showParty(ctx()));
       await check('queue', () => showQueue(ctx()));
+      await check('guessing game', () => openGuessGame());
+      await check('guessing game from a playlist', () => openGuessGame(songs: app.library.songs.take(5).toList(), from: 'Trip 3'));
 
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+
+  for (final (name, size, text) in [
+    ('phone', const Size(390, 844), 1.0),
+    ('small phone with big text', const Size(320, 568), 1.3),
+    ('phone with the largest text', const Size(393, 852), 2.0),
+    ('PC', const Size(1400, 900), 1.0),
+  ]) {
+    testWidgets('the guessing game plays through on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = text;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.reset);
+      _FakeGuessAudio? audio;
+      GuessScreen.debugAudio = (scope) => audio = _FakeGuessAudio(scope.player);
+      GuessScreen.debugFileExists = (_) => true;
+      addTearDown(() {
+        GuessScreen.debugAudio = null;
+        GuessScreen.debugFileExists = null;
+      });
+      final app = await tester.runAsync(scope);
+      await tester.pumpWidget(app!);
+      await tester.pump(const Duration(milliseconds: 500));
+      Future<void> settle() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+      Future<void> tap(String label) async {
+        // Long pages build lazily: scroll down until the button exists.
+        for (var i = 0; i < 20 && find.text(label).evaluate().isEmpty; i++) {
+          await tester.drag(find.byType(Scrollable).last, const Offset(0, -200));
+          await settle();
+        }
+        final f = find.text(label).last;
+        await tester.ensureVisible(f);
+        await settle();
+        await tester.tap(f);
+        await settle();
+        ok('tapping $label');
+      }
+
+      openGuessGame();
+      await settle();
+      ok('the game\'s setup');
+      await tap('5 songs');
+      await tap('Start');
+      expect(audio!.played.last.$3, 500, reason: 'the first clip is half a second');
+      expect(find.text('Name the song…'), findsOneWidget);
+
+      await tap('Skip · hear 1 s');
+      expect(audio!.played.last.$3, 1000);
+
+      // A wrong guess, then the right one.
+      final cat = GuessCatalog(app.library.songs);
+      final answer = cat.of(app.library.byId(audio!.played.last.$1)!)!;
+      final wrong = cat.all.firstWhere((g) => g.key != answer.key);
+      await tester.enterText(find.byType(TextField), wrong.title);
+      await settle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle();
+      ok('a wrong guess');
+      expect(audio!.played.last.$3, 2000, reason: 'a miss unlocks the next length');
+      await tester.enterText(find.byType(TextField), answer.title);
+      await settle();
+      ok('typing a guess');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle();
+      ok('the reveal');
+      expect(find.textContaining('Named it in 2 s'), findsOneWidget);
+
+      for (var i = 0; i < 4; i++) {
+        await tap('Next song');
+        await tap('Give up');
+        ok('giving up');
+      }
+      await tap('See how you did');
+      ok('the results');
+      expect(find.text('points'), findsOneWidget);
+      expect(find.text('60'), findsWidgets);
+
+      await tap('Play again');
+      ok('playing again');
+      Nav.root.currentState!.pop();
+      await settle();
+      ok('closing the game');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 5));
     });
@@ -503,4 +601,26 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
     semantics.dispose();
   });
+}
+
+/// The game's player without sound: notes what it was asked to play.
+class _FakeGuessAudio extends GuessAudio {
+  _FakeGuessAudio(super.main);
+
+  final List<(String, int, int)> played = [];
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<({int durationMs, List<double>? rms})> study(Song s) async => (durationMs: s.durationMs, rms: null);
+
+  @override
+  Future<void> play(Song s, int startMs, int lengthMs) async => played.add((s.id, startMs, lengthMs));
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {}
 }
