@@ -96,7 +96,7 @@ function loop(){
  if(d>0&&t>=d-0.25){if(ps===1)P.pauseVideo();return}
  if(!L.playing){
   setRate(1);if(ps===1||ps===3)P.pauseVideo();
-  if(ps===2||ps===5||ps===-1){const c=now(ps);if(Math.abs(c-t)>0.3&&Date.now()-seekAt>700)seek(t)}
+  if(ps===2||ps===5||ps===-1){const c=now(ps);if(Math.abs(c-t)>0.3&&Date.now()-seekAt>700)seek(t);else if(ps===2&&shown!==cur&&Math.abs(c-t)<0.3){shown=cur;tell({type:'aligned',v:cur})}}
   return}
  if(ps!==1){if(ps!==3){try{P.mute();P.playVideo()}catch(e){}}return}
  const c=now(ps),diff=t-c; // > 0: the video is behind the song
