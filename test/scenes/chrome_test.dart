@@ -149,10 +149,22 @@ void main() {
 
   test('the drop: the spire erupts, droplets hang, the camera swoops, the rig lights', () {
     final scene = ChromeScene();
-    final f = _run(scene, 20, song: _songWithDrop());
-    final u = _uniforms(scene, f);
+    // The spire stands only for a few seconds after the drop: look at the
+    // moment it is tallest.
+    var top = 0.0;
+    List<double>? best;
+    var standing = 0.0;
+    _run(scene, 30, song: _songWithDrop(), each: (t, f) {
+      if (scene.erupt > 0.5) standing += f.dt;
+      if (scene.erupt > top) {
+        top = scene.erupt;
+        best = List<double>.of(_uniforms(scene, f));
+      }
+    });
+    expect(top, greaterThan(0.9));
+    expect(standing, lessThan(9), reason: 'it melts back even while the song stays loud');
+    final u = best!;
     expect(u.every((v) => v.isFinite), isTrue);
-    expect(scene.erupt, greaterThan(0.9));
     expect(u[20], greaterThan(0.9));
     expect(u[18], lessThan(1.3), reason: 'the camera comes down');
     expect(u[17], lessThan(4.6), reason: 'and closer');

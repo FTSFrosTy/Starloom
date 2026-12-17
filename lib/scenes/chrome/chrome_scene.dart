@@ -61,6 +61,11 @@ class ChromeScene extends Scene {
 
   // The music video: drop eruption, camera, acts, freeze / shatter, rig.
   double _erupt = 0; // the sculpture's growth, 0 … 1
+  // The spire is an event, not a state: it rises when a drop hits, stands
+  // for a few seconds and melts back, even if the song stays loud.
+  bool _armed = true;
+  double _dropAge = 99, _dropCool = 0;
+  static const double _dropHold = 6.5;
   double _cam = 0; // the camera's swoop (follows _erupt, slower)
   double _orbPhase = 0; // the swing round the sculpture during a drop
   double _actOrbit = 0, _actHue = 0; // eased towards the act's own
@@ -138,7 +143,16 @@ class ChromeScene extends Scene {
     final play = f.play.clamp(0.0, 1.0);
     final bass = math.max(f.sub, 0.75 * f.drive);
     final lift = f.lift.clamp(0.0, 1.0);
-    final eruptT = play * _smooth(0.55, 0.85, lift);
+    // A drop: lift crosses 0.62 after being low. Re-arms once it falls.
+    if (lift < 0.45) _armed = true;
+    _dropAge += dt;
+    _dropCool -= dt;
+    if ((_armed || first) && lift > 0.62 && play > 0.5 && (_dropCool <= 0 || first)) {
+      _armed = false;
+      _dropAge = 0;
+      _dropCool = 20;
+    }
+    final eruptT = _dropAge < _dropHold ? play * _smooth(0.45, 0.62, lift) : 0.0;
     // While the spire melts away the crown holds round it, so it settles
     // back into a ring of spikes rather than sinking alone.
     final spikeT = math.max(play * (0.2 + 0.8 * bass).clamp(0.0, 1.0) * (0.85 + 0.15 * f.energy) * (1 - 0.85 * _freeze),
