@@ -13,6 +13,7 @@ import 'services/beat.dart';
 import 'services/cover_finder.dart';
 import 'services/eq.dart';
 import 'services/library.dart';
+import 'services/music_videos.dart';
 import 'services/player_service.dart';
 import 'services/party.dart';
 import 'services/playlists.dart';
@@ -151,6 +152,7 @@ Future<void> _start() async {
   final session = SessionKeeper(storage, library, player);
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
+    await MusicVideos.instance.init(storage, player);
     unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
     // Lyrics are looked up as a song starts (and the next one), so the
     // Lyrics tab shows them straight away.

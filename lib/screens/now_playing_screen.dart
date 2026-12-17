@@ -15,6 +15,7 @@ import '../widgets/context_menu.dart';
 import '../widgets/devices.dart';
 import '../widgets/focus_mode.dart';
 import '../widgets/lyric_lines.dart';
+import '../widgets/music_video.dart';
 import '../widgets/panels.dart';
 import '../widgets/ui_fx.dart';
 import '../widgets/nav.dart';
@@ -143,6 +144,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                     ? LyricsView(key: ValueKey('ly-${song.id}'), song: song)
                                     : RightClick(
                                         onMenu: (at) => song == null ? null : songMenu(context, at, song),
+                                        // The song's music video in place of the record, when it has one.
+                                        child: MusicVideoStage(
                                         child: Center(
                                         child: StageCover(
                                           player: player,
@@ -152,6 +155,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                             cover: _coverFor(context, song, player),
                                           ),
                                         ),
+                                      ),
                                       ),
                                       ),
                               ),
