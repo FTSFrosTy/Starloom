@@ -86,6 +86,77 @@ void main() {
     expect(flashes, lessThanOrEqualTo(2 * (38 / 7).ceil()));
   });
 
+  test('a drop: the wiper sweeps the glass, the rain pours', () {
+    final scene = NeonRainScene();
+    final song = FakeSong.trap(seconds: 30, loudness: (t) => t < 12 ? 0.4 : 1.0);
+    var wipesBefore = 0, wipes = 0;
+    var last = 99.0;
+    double? minAngle, maxAngle;
+    var rainBefore = 0.0;
+    play(scene, song, 28, each: (t, f) {
+      if (scene.wipe < last) (t < 12 ? wipesBefore++ : wipes++);
+      last = scene.wipe;
+      final a = scene.wiperAngle;
+      if (a != null) {
+        minAngle = math.min(minAngle ?? a, a);
+        maxAngle = math.max(maxAngle ?? a, a);
+      }
+      if ((t - 11.5).abs() < 1 / 120) rainBefore = scene.rain;
+    });
+    expect(wipesBefore, 0, reason: 'no wipe in the quiet part');
+    expect(wipes, inInclusiveRange(1, 3), reason: 'a wipe on the drop, then at most every ~9 s');
+    // The blade goes all the way across and back to rest.
+    expect(minAngle!, closeTo(-NeonRainScene.wipeA, 0.05));
+    expect(maxAngle!, closeTo(NeonRainScene.wipeA, 0.05));
+    expect(scene.drop, greaterThan(0.8));
+    expect(scene.rain, greaterThan(rainBefore + 0.2));
+  });
+
+  test('the drive: lights slide past while playing, a train and a tunnel come along, parked in silence', () {
+    final scene = NeonRainScene();
+    // Steady music (no drop), long enough for the story to play out.
+    final song = FakeSong.trap(seconds: 75);
+    var maxTunnel = 0.0, maxTrain = -1.0, minRainInTunnel = 9.0, maxSpeed = 0.0;
+    var tunnelSeconds = 0.0;
+    play(scene, song, 72, each: (t, f) {
+      maxTunnel = math.max(maxTunnel, scene.tunnel);
+      maxTrain = math.max(maxTrain, scene.train);
+      maxSpeed = math.max(maxSpeed, scene.speed);
+      if (scene.tunnel > 0.99) {
+        tunnelSeconds += f.dt;
+        if (tunnelSeconds > 4) minRainInTunnel = math.min(minRainInTunnel, scene.rain);
+      }
+    });
+    expect(maxTrain, greaterThan(0.5), reason: 'a train should pass');
+    expect(maxTunnel, 1.0, reason: 'the car should go through a tunnel');
+    expect(tunnelSeconds, inInclusiveRange(6.0, 13.0));
+    expect(scene.tunnel, 0, reason: 'and come out again');
+    expect(minRainInTunnel, lessThan(0.25), reason: 'no rain in the tunnel');
+    expect(maxSpeed, greaterThan(0.4));
+    // Silence: the car pulls over and stops.
+    final f = SceneFrame()..play = 0;
+    for (var i = 0; i < 60 * 30; i++) {
+      f.dt = 1 / 60;
+      f.time += f.dt;
+      scene.step(f, const Size(390, 844));
+    }
+    expect(scene.speed, lessThan(0.01));
+    expect(scene.tunnel, 0);
+  });
+
+  test('a drop bursts the car out of a tunnel early', () {
+    final scene = NeonRainScene();
+    final song = FakeSong.trap(seconds: 20, loudness: (t) => t < 10 ? 0.4 : 1.0);
+    var outAt = -1.0;
+    play(scene, song, 18, each: (t, f) {
+      if ((t - 7).abs() < 1 / 120) scene.debugStory(tunnelAt: 1);
+      if (t > 8 && outAt < 0 && scene.tunnel < 0.01) outAt = t;
+    });
+    // The tunnel was set to last ~9 s from t=6, the drop lands at ~10-12 s.
+    expect(outAt, greaterThan(9));
+    expect(outAt, lessThan(14.5));
+  });
+
   testWidgets('no strobe: kick + 808 + snare + lightning stay within the flash budget', (tester) async {
     await tester.runAsync(() async {
       final program = await ui.FragmentProgram.fromAsset('shaders/neonrain.frag');
@@ -122,6 +193,41 @@ void main() {
         expect(lum[i] / lum[i - 1], lessThan(1.25), reason: 'frame step at $i');
         final win = lum.sublist(i - 60, i)..sort();
         expect(lum[i] / win[30], lessThan(1.25), reason: 'frame $i vs the last second');
+      }
+    });
+  });
+
+  testWidgets('in a tunnel the passing lamps keep the light even (no beat flashing)', (tester) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset('shaders/neonrain.frag');
+      for (final size in const [Size(72, 156), Size(156, 100)]) {
+        final scene = NeonRainScene();
+        final lum = <double>[];
+        final imgs = <ui.Image>[];
+        play(scene, FakeSong.trap(seconds: 12), 10, each: (t, f) {
+          if ((t - 6).abs() < 1 / 120) scene.debugStory(tunnelAt: 1.5);
+          if (t < 7 || scene.tunnel < 0.999) return;
+          final sh = program.fragmentShader();
+          setSceneUniforms(sh, size, f);
+          scene.uniforms(sh, kSceneUniforms, f, size);
+          final rec = ui.PictureRecorder();
+          Canvas(rec).drawRect(Offset.zero & size, Paint()..shader = sh);
+          imgs.add(rec.endRecording().toImageSync(size.width.toInt(), size.height.toInt()));
+          sh.dispose();
+        });
+        for (final img in imgs) {
+          final bd = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          var s = 0.0;
+          double lin(int v) => math.pow(v / 255, 2.2).toDouble();
+          for (var i = 0; i < bd.lengthInBytes; i += 4) {
+            s += 0.2126 * lin(bd.getUint8(i)) + 0.7152 * lin(bd.getUint8(i + 1)) + 0.0722 * lin(bd.getUint8(i + 2));
+          }
+          lum.add(s);
+          img.dispose();
+        }
+        expect(lum.length, greaterThan(60), reason: 'should render a second or more inside the tunnel');
+        final lo = lum.reduce(math.min), hi = lum.reduce(math.max);
+        expect(hi / lo, lessThan(1.25), reason: 'tunnel light at $size');
       }
     });
   });

@@ -6,6 +6,10 @@
 // lit by the bulb underneath. The blobs move in Dart (LavaSim) and come in
 // as uniforms: uB* = (x, y, radius, heat), uV* = (vx, vy, wobble, seed),
 // in "lamp units" (the screen height is 1, y up, origin at the centre).
+//
+// Round 3: the colours come from the current act (LavaDirector) and a
+// camera (zoom, height) can pull back on a drop to show the lamp itself
+// (glass, metal cap and base, the dark room) while the liquid swirls.
 
 uniform vec2 uSize;
 uniform float uTime;
@@ -25,6 +29,8 @@ uniform vec4 uB6;
 uniform vec4 uB7;
 uniform vec4 uB8;
 uniform vec4 uB9;
+uniform vec4 uBA;
+uniform vec4 uBB;
 uniform vec4 uV0;
 uniform vec4 uV1;
 uniform vec4 uV2;
@@ -35,8 +41,30 @@ uniform vec4 uV6;
 uniform vec4 uV7;
 uniform vec4 uV8;
 uniform vec4 uV9;
+uniform vec4 uVA;
+uniform vec4 uVB;
 uniform vec4 uG;  // bulb glow, heat shift, pool swell, gooeyness
 uniform vec4 uH;  // pool wobble, liquid warmth, swell, blob scale
+// The act's palette (xyz) with the camera and effects in w.
+uniform vec4 uP0; // wax cool;    w: vortex strength
+uniform vec4 uP1; // wax hot;     w: camera zoom (1 = the screen is the lamp)
+uniform vec4 uP2; // wax molten;  w: camera height
+uniform vec4 uP3; // wax white;   w: lamp reveal 0..1
+uniform vec4 uQ0; // liquid top;  w: heat shimmer
+uniform vec4 uQ1; // liquid mid
+uniform vec4 uQ2; // liquid low
+uniform vec4 uQ3; // bulb (cool side)
+uniform vec4 uQ4; // bulb (hot side)
+uniform vec4 uQ5; // rim (cool)
+uniform vec4 uQ6; // rim (hot)
+uniform vec4 uQ7; // caustics
+uniform vec4 uQ8; // far wax A
+uniform vec4 uQ9; // far wax B
+uniform vec4 uQA; // drop tint (a multiplier)
+uniform vec4 uQB; // glass
+uniform vec4 uF0; // far wax 0 and 1 centres (x, y, x, y)
+uniform vec4 uF1; // far wax 2 and 3 centres
+uniform vec4 uF2; // far wax 0..3 vertical squash
 
 out vec4 fragColor;
 
@@ -44,6 +72,14 @@ float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
+}
+
+// 1D value noise (half the hashes of vnoise, for the bulb's beams).
+float vnoise1(float x, float seed) {
+  float i = floor(x);
+  float f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(hash(vec2(i, seed)), hash(vec2(i + 1.0, seed)), f);
 }
 
 float vnoise(vec2 p) {
@@ -178,6 +214,8 @@ vec3 field(vec2 p, out float heat, out vec2 lq, out float crease, out vec2 sgrad
   acc(p, uB7, uV7, k, d, dmin, hw, sg, rw);
   acc(p, uB8, uV8, k, d, dmin, hw, sg, rw);
   acc(p, uB9, uV9, k, d, dmin, hw, sg, rw);
+  acc(p, uBA, uVA, k, d, dmin, hw, sg, rw);
+  acc(p, uBB, uVB, k, d, dmin, hw, sg, rw);
   float wsum = max(hw.w, 1e-5);
   heat = hw.w > 1e-5 ? hw.x / wsum : 0.3;
   lq = hw.yz / wsum;
@@ -187,16 +225,12 @@ vec3 field(vec2 p, out float heat, out vec2 lq, out float crease, out vec2 sgrad
   return d;
 }
 
-// Wax colour by heat: cool plum, hot magenta-pink, molten orange, white-gold.
+// Wax colour by heat: the act's cool, hot, molten and white-hot colours.
 vec3 waxColor(float h) {
-  vec3 c0 = vec3(0.34, 0.035, 0.26);
-  vec3 c1 = vec3(0.86, 0.10, 0.40);
-  vec3 c2 = vec3(1.00, 0.36, 0.17);
-  vec3 c3 = vec3(1.00, 0.60, 0.36);
   h = clamp(h, 0.0, 1.6);
-  vec3 c = mix(c0, c1, smoothstep(0.0, 0.45, h));
-  c = mix(c, c2, smoothstep(0.5, 0.98, h));
-  c = mix(c, c3, smoothstep(1.02, 1.4, h));
+  vec3 c = mix(uP0.xyz, uP1.xyz, smoothstep(0.0, 0.45, h));
+  c = mix(c, uP2.xyz, smoothstep(0.5, 0.98, h));
+  c = mix(c, uP3.xyz, smoothstep(1.02, 1.4, h));
   return c;
 }
 
@@ -211,11 +245,74 @@ float caustic(vec2 p, float t) {
   return pow(r1, 6.0) * 0.6 + pow(r2, 7.0) * 0.4;
 }
 
+// ---- the lamp seen from outside (only while the camera pulls back) --------
+
+// The lamp seen from outside. While the camera pulls back its glass walls,
+// cap and base slide in from just off screen (rv = reveal 0..1), so at
+// rv = 0 the glass is exactly the screen and nothing outside shows.
+float glassBot(float rv) { return -0.5 - 0.25 * (1.0 - rv); }
+float glassTop(float rv) { return 0.5 + 0.25 * (1.0 - rv); }
+
+// Half-width of the glass at height y: widest low down, tapering toward
+// the cap, a little in at the base.
+float glassHW(float y, float A, float rv) {
+  float yb = glassBot(rv), yt = glassTop(rv);
+  float s = clamp((y - yb) / (yt - yb), 0.0, 1.0);
+  float shape = 1.03 - 0.28 * smoothstep(0.3, 1.0, s) - 0.09 * smoothstep(0.3, 0.0, s);
+  return A * mix(1.3, shape, rv);
+}
+
+// The dark room, the table and the lamp's metal cap and base. Returns the
+// colour; `glass` is how much of the pixel is the glass (the inside).
+vec3 lampOutside(vec2 p, float A, float rv, float px, vec3 bulbCol, out float glass) {
+  float yb = glassBot(rv), yt = glassTop(rv);
+  float foot = yb - 0.28, capTop = yt + 0.115;
+  float ax = abs(p.x);
+  float hw = glassHW(p.y, A, rv);
+  glass = smoothstep(px, -px, ax - hw) * smoothstep(yt + px, yt - px, p.y) * smoothstep(yb - px, yb + px, p.y);
+  vec3 deep = uQ0.xyz;
+  // The wall: near black, lit by the lamp around the glass.
+  float gd = max(ax - hw, 0.0) + max(p.y - yt, 0.0) + max(yb - p.y, 0.0) * 0.6;
+  vec3 c = deep * 0.45 + bulbCol * (0.16 * exp(-gd * 7.0) + 0.05 * exp(-gd * 1.8));
+  // The table the lamp stands on, with the lamp's light pooled on it.
+  if (p.y < foot) {
+    float dy = foot - p.y;
+    float pool = exp(-ax / (A * 1.25) * 1.6) * exp(-dy * 6.0);
+    c = deep * 0.3 + bulbCol * 0.20 * pool + vec3(1.0) * 0.03 * exp(-dy / max(px * 2.5, 1e-4)) * exp(-ax / A);
+  }
+  // Base: a cone widening to the foot.
+  float tb = clamp((p.y - foot) / (yb - foot), 0.0, 1.0);
+  float bhw = A * mix(1.15, 0.97, tb);
+  float mb = smoothstep(px, -px, ax - bhw) * smoothstep(foot - px, foot + px, p.y) * smoothstep(yb + px, yb - px, p.y);
+  // Cap: a short cone narrowing up, rounded on top.
+  float tc = clamp((p.y - yt) / (capTop - yt), 0.0, 1.0);
+  float chw = A * mix(0.77, 0.50, tc) * sqrt(max(1.0 - pow(max(tc - 0.6, 0.0) / 0.4, 2.0) * 0.6, 0.0));
+  float mc = smoothstep(px, -px, ax - chw) * smoothstep(yt - px, yt + px, p.y) * smoothstep(capTop + px, capTop - px, p.y);
+  float m = max(mb, mc);
+  if (m > 0.0) {
+    // Brushed metal, shaded as a cylinder, with the room and the bulb in it.
+    float nx = p.x / max(p.y < 0.0 ? bhw : chw, 1e-3);
+    float cyl = sqrt(max(1.0 - nx * nx, 0.0));
+    // Dark polished metal: mostly the dark room, with a crisp window of
+    // light on the left, the lamp's own glow on the right, dark edges.
+    vec3 metal = mix(vec3(0.012, 0.010, 0.014), vec3(0.075, 0.060, 0.070), cyl);
+    float h1 = (nx + 0.46) / 0.075, h2 = (nx + 0.18) / 0.22, h3 = (nx - 0.52) / 0.12;
+    metal += vec3(1.0, 0.95, 0.97) * 0.50 * exp(-h1 * h1);
+    metal += vec3(0.9, 0.85, 0.9) * 0.05 * exp(-h2 * h2);
+    metal += bulbCol * 0.22 * exp(-h3 * h3);
+    // The bulb's light leaks onto the base's lip and the cap's underside.
+    float lip = p.y < 0.0 ? exp(-(yb - p.y) * 28.0) : exp(-(p.y - yt) * 40.0) * 0.4;
+    metal += bulbCol * lip * 0.55;
+    c = mix(c, metal, m);
+  }
+  return c;
+}
+
 void main() {
   vec2 frag = FlutterFragCoord().xy;
   float H = max(uSize.y, 1.0);
-  vec2 p = vec2((frag.x - 0.5 * uSize.x) / H, 0.5 - frag.y / H);
   float aspect = max(uMisc.z, 0.1);
+  float A = 0.5 * aspect;
   float t = uTime;
   float flow = uMisc.y;
   float play = uMisc.x;
@@ -226,140 +323,193 @@ void main() {
   float heatShift = uG.y;   // drops: everything runs hotter
   float warm = uH.y;        // liquid warmth
   float scale = clamp(uH.w, 1.0, 2.0);
+  float zoom = clamp(uP1.w, 0.7, 2.0);
+  float reveal = clamp(uP3.w, 0.0, 1.0);
 
-  // ---- liquid -----------------------------------------------------------
-  float yb = p.y + 0.5; // 0 at the bottom
-  vec3 deep = vec3(0.030, 0.012, 0.062);
-  vec3 mid = vec3(0.105, 0.028, 0.150);
-  vec3 low = vec3(0.235, 0.040, 0.200);
-  vec3 liquid = mix(low, mid, smoothstep(0.0, 0.45, yb));
-  liquid = mix(liquid, deep, smoothstep(0.35, 1.0, yb));
-  // The bulb's glow, rising from below the bottom edge.
-  vec2 bq = vec2(p.x / (0.55 + 0.35 * aspect), yb + 0.18);
-  float bl = exp(-length(bq) * 3.1);
-  vec3 bulbCol = mix(vec3(0.95, 0.20, 0.30), vec3(1.0, 0.48, 0.18), 0.35 + 0.35 * warm);
-  liquid += bulbCol * bl * 0.42 * bulb;
-  // A few broad, soft beams fanning up from the bulb.
-  float ang = atan(p.x, yb + 0.35);
-  float beams = vnoise(vec2(ang * 4.0, t * 0.08)) * 0.65 + vnoise(vec2(ang * 9.0 + 4.0, -t * 0.12)) * 0.35;
-  liquid += bulbCol * beams * beams * exp(-yb * 2.4) * 0.10 * bulb;
-  // Caustics: strongest low down, warped by the flow.
-  float ca = caustic(vec2(p.x, p.y * 0.8), flow * 0.35 + t * 0.15);
-  liquid += vec3(1.0, 0.45, 0.55) * ca * (0.045 + 0.075 * exp(-yb * 2.0)) * (0.7 + 0.3 * bulb);
-  // Out-of-focus wax further back in the lamp: soft, dim, slow.
-  for (int j = 0; j < 4; j++) {
-    float fj = float(j);
-    vec2 c = vec2(sin(t * (0.031 + 0.011 * fj) + fj * 2.3) * aspect * 0.38,
-                  sin(t * (0.023 + 0.009 * fj) + fj * 1.7 + 0.6) * 0.33);
-    float r = 0.10 + 0.035 * fj;
-    float bd = length((p - c) * vec2(1.0, 0.85 + 0.1 * sin(t * 0.2 + fj)));
-    float soft = smoothstep(r, r * 0.15, bd);
-    vec3 bc = mix(vec3(0.42, 0.06, 0.30), vec3(0.65, 0.16, 0.22), 0.5 + 0.5 * sin(fj * 1.9));
-    liquid += bc * soft * soft * 0.22 * (0.6 + 0.4 * bulb);
+  // Camera: screen -> lamp units.
+  vec2 s = vec2((frag.x - 0.5 * uSize.x) / H, 0.5 - frag.y / H);
+  vec2 p = s * zoom + vec2(0.0, uP2.w);
+  float px = zoom / H;
+
+  vec3 bulbCol = mix(uQ3.xyz, uQ4.xyz, 0.35 + 0.35 * warm);
+
+  // Seen from outside, a wide view's lamp is drawn narrower than the
+  // screen (its glass squeezes what's inside), so it keeps a lamp's shape.
+  float kx = 1.0 + (max(1.0, A / 0.58) - 1.0) * reveal;
+  float Ag = A / kx;
+
+  float inGlass = 1.0;
+  vec3 room = vec3(0.0);
+  if (reveal > 0.001) {
+    float g;
+    room = lampOutside(p, Ag, reveal, px, bulbCol * (0.6 + 0.4 * bulb), g);
+    inGlass = g;
   }
 
-  // Warmer tint on drops.
-  liquid = mix(liquid, liquid * vec3(1.18, 0.92, 0.80), warm * 0.5);
+  vec3 col = room;
+  if (inGlass > 0.0) {
+    // The liquid swirls into a vortex (on drops): content turns about the
+    // middle, most near it. q is where in the lamp this pixel looks.
+    vec2 q = vec2(p.x * kx, p.y);
+    float rc = 1.0, rs = 0.0;
+    float sw = uP0.w;
+    float spiral = 0.0;
+    if (sw > 0.001) {
+      vec2 d = q - vec2(0.0, -0.02);
+      float r2 = dot(d, d);
+      float th = sw * 1.6 * exp(-r2 / 0.09);
+      // Faint glowing arms winding into the eye of the vortex.
+      float arms = 0.5 + 0.5 * cos(3.0 * atan(d.y, d.x) - 16.0 * sqrt(r2) + t * 2.5);
+      arms *= arms;
+      spiral = arms * arms * sw * exp(-r2 / 0.1) * smoothstep(0.0, 0.05, r2);
+      rc = cos(th);
+      rs = sin(th);
+      q = vec2(0.0, -0.02) + vec2(rc * d.x + rs * d.y, -rs * d.x + rc * d.y);
+    }
+    // Heat shimmer: the hot liquid over the bulb bends the light.
+    float shim = uQ0.w;
+    q.x += shim * 0.0032 * sin(q.y * 62.0 - t * 7.0 + q.x * 11.0) * smoothstep(0.4, -0.45, q.y);
 
-  // ---- wax --------------------------------------------------------------
-  float heat;
-  vec2 lq;
-  float crease;
-  vec2 sgrad;
-  float rad;
-  vec3 fd = field(p, heat, lq, crease, sgrad, rad);
-  float d = fd.x;
-  vec2 g = fd.yz;
-  heat = clamp(heat + heatShift, 0.0, 1.35);
-  vec3 wc = waxColor(heat);
+    // ---- liquid -----------------------------------------------------------
+    float yb = q.y + 0.5; // 0 at the bottom
+    vec3 liquid = mix(uQ2.xyz, uQ1.xyz, smoothstep(0.0, 0.45, yb));
+    liquid = mix(liquid, uQ0.xyz, smoothstep(0.35, 1.0, yb));
+    // The bulb's glow, rising from below the bottom edge.
+    vec2 bq = vec2(q.x / (0.55 + 0.35 * aspect), yb + 0.18);
+    float bl = exp(-length(bq) * 3.1);
+    liquid += bulbCol * bl * 0.42 * bulb;
+    // A few broad, soft beams fanning up from the bulb.
+    float ang = atan(q.x, yb + 0.35);
+    // (The beams sway slowly sideways.)
+    float beams = vnoise1(ang * 4.0 + 0.6 * sin(t * 0.05), 3.0) * 0.65 + vnoise1(ang * 9.0 + 4.0 - t * 0.04, 7.0) * 0.35;
+    liquid += bulbCol * beams * beams * exp(-yb * 2.4) * 0.10 * bulb;
+    // Caustics: strongest low down, warped by the flow.
+    float ca = caustic(vec2(q.x, q.y * 0.8), flow * 0.35 + t * 0.15);
+    liquid += uQ7.xyz * ca * (0.045 + 0.075 * exp(-yb * 2.0)) * (0.7 + 0.3 * bulb);
+    // Out-of-focus wax further back in the lamp: soft, dim, slow.
+    // (Their paths are worked out once a frame in Dart: see farWax.)
+    vec4 farSoft = vec4(
+        smoothstep(0.10, 0.015, length((q - uF0.xy) * vec2(1.0, uF2.x))),
+        smoothstep(0.135, 0.02025, length((q - uF0.zw) * vec2(1.0, uF2.y))),
+        smoothstep(0.17, 0.0255, length((q - uF1.xy) * vec2(1.0, uF2.z))),
+        smoothstep(0.205, 0.03075, length((q - uF1.zw) * vec2(1.0, uF2.w))));
+    farSoft *= farSoft;
+    // Colour mix per blob (0.5 + 0.5 sin(j * 1.9)) between far wax A and B.
+    vec4 farM = vec4(0.5, 0.97315, 0.19407, 0.22466);
+    liquid += (uQ8.xyz * dot(farSoft, 1.0 - farM) + uQ9.xyz * dot(farSoft, farM)) * 0.22 * (0.6 + 0.4 * bulb);
 
-  // Glow of the wax in the liquid around it.
-  float od = max(d, 0.0);
-  float hotness = 0.35 + 0.65 * smoothstep(0.2, 1.0, heat);
-  // (capped short of gold: a dim gold glow reads olive under the scrim)
-  vec3 gc = waxColor(min(heat, 0.95));
-  liquid += gc * exp(-od * 16.0) * 0.30 * hotness;
-  liquid += gc * exp(-od * 60.0) * 0.20 * hotness;
+    liquid += bulbCol * spiral * 0.10;
+    // Warmer tint on drops.
+    liquid = mix(liquid, liquid * uQA.xyz, warm * 0.5);
 
-  vec3 col = liquid;
-  float px = 1.0 / H;
-  if (d < 2.0 * px) {
-    // A dome over the outline: steep at the rim, flat inside. Its slope
-    // comes straight from the field's gradient.
-    // The dome reaches its flat top before the middle of even a small
-    // blob, so its slope (and highlight) is smooth through the centre.
-    float R = min(0.09 * scale, 0.9 * rad);
-    float depth = clamp(-d / R, 0.0, 1.0);
-    float u = 1.0 - depth;
-    float slope = u * inversesqrt(max(1.0 - u * u, 0.035));
-    // Shade with the soft gradient (shorter than 1 in the middle of a
-    // join, where the surface is a smooth saddle).
-    vec2 sgv = sgrad;
-    float gl = length(sgv);
-    vec2 gn = gl > 1e-4 ? sgv / gl : vec2(0.0, 1.0);
-    vec3 n = normalize(vec3(sgv * slope * 0.9, 1.0));
+    // ---- wax --------------------------------------------------------------
+    float heat;
+    vec2 lq;
+    float crease;
+    vec2 sgrad;
+    float rad;
+    vec3 fd = field(q, heat, lq, crease, sgrad, rad);
+    float d = fd.x;
+    heat = clamp(heat + heatShift, 0.0, 1.35);
+    vec3 wc = waxColor(heat);
 
+    // Glow of the wax in the liquid around it.
+    float od = max(d, 0.0);
+    float hotness = 0.35 + 0.65 * smoothstep(0.2, 1.0, heat);
+    // (capped short of white-hot: a dim pale glow reads muddy under the scrim)
+    vec3 gc = waxColor(min(heat, 0.95));
+    liquid += gc * exp(-od * 16.0) * 0.30 * hotness;
+    liquid += gc * exp(-od * 60.0) * 0.20 * hotness;
 
-    // Lights: the bulb from below (wrapped, warm), a soft key from the
-    // upper left, the viewer.
-    vec3 Lb = normalize(vec3(0.0, -1.0, 0.45));
-    vec3 Lk = normalize(vec3(-0.5, 0.6, 0.65));
-    float wrapB = clamp((dot(n, Lb) + 0.6) / 1.6, 0.0, 1.0);
-    float diffK = max(dot(n, Lk), 0.0);
-    float bulbAt = mix(1.25, 0.35, smoothstep(-0.5, 0.45, p.y)) * bulb;
-    vec3 Hk = normalize(Lk + vec3(0.0, 0.0, 1.0));
-    float nh = max(dot(n, Hk), 0.0);
-    float spec = pow(nh, 48.0);
-    float sheen = pow(nh, 7.0);
-    float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.4);
-    float under = clamp(-gn.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 ic = liquid;
+    if (d < 2.0 * px) {
+      // A dome over the outline: steep at the rim, flat inside. Its slope
+      // comes straight from the field's gradient.
+      // The dome reaches its flat top before the middle of even a small
+      // blob, so its slope (and highlight) is smooth through the centre.
+      float R = min(0.09 * scale, 0.9 * rad);
+      float depth = clamp(-d / R, 0.0, 1.0);
+      float u = 1.0 - depth;
+      float slope = u * inversesqrt(max(1.0 - u * u, 0.035));
+      // Shade with the soft gradient (shorter than 1 in the middle of a
+      // join, where the surface is a smooth saddle), turned back by the
+      // vortex so the light stays put.
+      vec2 sgv = vec2(rc * sgrad.x - rs * sgrad.y, rs * sgrad.x + rc * sgrad.y);
+      float gl = length(sgv);
+      vec2 gn = gl > 1e-4 ? sgv / gl : vec2(0.0, 1.0);
+      vec3 n = normalize(vec3(sgv * slope * 0.9, 1.0));
 
-    // Translucent wax: the body is rich and a little dense in the middle;
-    // light from the bulb comes through the thin rim, hotter and brighter,
-    // most on the side facing the bulb.
-    vec3 hotC = waxColor(min(heat + 0.3, 1.12));
-    vec3 wax = wc * (0.20 + 0.30 * diffK);
-    wax += wc * wrapB * bulbAt * 0.62;
-    wax += wc * (0.16 + 0.50 * heat) * (0.30 + 0.70 * depth) * 0.55;
-    float thin = exp(-depth * 3.2);
-    wax += hotC * thin * (0.18 + 0.55 * under * bulbAt) * hotness;
-    // The liquid's caustic web plays over the wax too.
-    wax += hotC * ca * (0.10 + 0.12 * heat) * (0.4 + 0.6 * depth);
-    // Rim light and a cool fresnel edge.
-    wax += mix(vec3(1.0, 0.32, 0.58), vec3(1.0, 0.58, 0.26), under) * fres * (0.22 + 0.45 * under * bulbAt);
-    // Creases where blobs join hold a little shadow.
-    wax *= 1.0 - 0.14 * crease * (1.0 - depth * 0.6);
+      // Lights: the bulb from below (wrapped, warm), a soft key from the
+      // upper left, the viewer.
+      vec3 Lb = normalize(vec3(0.0, -1.0, 0.45));
+      vec3 Lk = normalize(vec3(-0.5, 0.6, 0.65));
+      float wrapB = clamp((dot(n, Lb) + 0.6) / 1.6, 0.0, 1.0);
+      float diffK = max(dot(n, Lk), 0.0);
+      float bulbAt = mix(1.25, 0.35, smoothstep(-0.5, 0.45, q.y)) * bulb;
+      vec3 Hk = normalize(Lk + vec3(0.0, 0.0, 1.0));
+      float nh = max(dot(n, Hk), 0.0);
+      float spec = pow(nh, 48.0);
+      float sheen = pow(nh, 7.0);
+      float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.4);
+      float under = clamp(-gn.y * 0.5 + 0.5, 0.0, 1.0);
 
-    // Hue-preserving roll-off: hot rims stay orange instead of clipping
-    // to yellow (which reads olive once the UI's scrim darkens it).
-    float mx = max(wax.r, max(wax.g, wax.b));
-    if (mx > 0.9) wax *= (0.9 + 0.1 * (1.0 - exp(-(mx - 0.9) * 6.0))) / mx;
-    // Satin sheen and a crisp highlight on top.
-    wax += vec3(1.0, 0.82, 0.88) * (sheen * 0.08 + spec * 0.55);
-    float cover = smoothstep(1.0 * px, -1.0 * px, d);
-    col = mix(col, wax, cover);
+      // Translucent wax: the body is rich and a little dense in the middle;
+      // light from the bulb comes through the thin rim, hotter and brighter,
+      // most on the side facing the bulb.
+      vec3 hotC = waxColor(min(heat + 0.3, 1.12));
+      vec3 wax = wc * (0.20 + 0.30 * diffK);
+      wax += wc * wrapB * bulbAt * 0.62;
+      wax += wc * (0.16 + 0.50 * heat) * (0.30 + 0.70 * depth) * 0.55;
+      float thin = exp(-depth * 3.2);
+      wax += hotC * thin * (0.18 + 0.55 * under * bulbAt) * hotness;
+      // The liquid's caustic web plays over the wax too.
+      wax += hotC * ca * (0.10 + 0.12 * heat) * (0.4 + 0.6 * depth);
+      // Rim light and a cool fresnel edge.
+      wax += mix(uQ5.xyz, uQ6.xyz, under) * fres * (0.22 + 0.45 * under * bulbAt);
+      // Creases where blobs join hold a little shadow.
+      wax *= 1.0 - 0.14 * crease * (1.0 - depth * 0.6);
+
+      // Hue-preserving roll-off: hot rims keep their hue instead of
+      // clipping toward white-yellow (muddy once the UI's scrim darkens it).
+      float mx = max(wax.r, max(wax.g, wax.b));
+      if (mx > 0.9) wax *= (0.9 + 0.1 * (1.0 - exp(-(mx - 0.9) * 6.0))) / mx;
+      // Satin sheen and a crisp highlight on top.
+      wax += mix(vec3(1.0), uQ5.xyz, 0.18) * (sheen * 0.08 + spec * 0.55);
+      float cover = smoothstep(1.0 * px, -1.0 * px, d);
+      ic = mix(ic, wax, cover);
+    }
+
+    // ---- glass ------------------------------------------------------------
+    // The walls: the screen's sides, or the glass's curve once the camera
+    // has pulled back far enough to see it.
+    float wall = A;
+    if (reveal > 0.001) {
+      wall = mix(A, glassHW(p.y, Ag, reveal), smoothstep(0.0, 0.5, reveal));
+      // Seen from outside, the glass's edge catches a thin bright line.
+      float edge = max(wall - abs(p.x), 0.0) / max(px, 1e-5);
+      ic += uQB.xyz * reveal * (0.22 * exp(-edge * 0.35) + 0.05 * exp(-edge * 0.04));
+    }
+    float hx = abs(p.x) / wall;
+    // Curved-glass falloff toward the sides, and the lamp's glass catching
+    // the room: a broad soft band with a crisp line on the left, fainter on
+    // the right.
+    ic *= mix(1.0, 0.6, smoothstep(0.5, 1.0, hx));
+    float sx = p.x / wall;
+    float band = smoothstep(-0.97, -0.90, sx) * smoothstep(-0.70, -0.82, sx);
+    float lx = (sx + 0.93) * 140.0 * min(aspect, 1.0) / zoom;
+    float line = exp(-lx * lx);
+    float bandR = smoothstep(0.80, 0.86, sx) * smoothstep(0.95, 0.88, sx);
+    float vfade = 0.55 + 0.45 * smoothstep(-0.5, 0.35, p.y);
+    ic += uQB.xyz * (band * (0.035 + 0.05 * reveal) + line * (0.02 + 0.10 * reveal) + bandR * (0.02 + 0.03 * reveal)) * vfade;
+
+    // Hat glitter is drawn crisply in Dart; a faint shimmer here.
+    ic += uQ7.xyz * uHits.z * 0.010 * vnoise(q * 140.0 + t);
+    col = mix(room, ic, inGlass);
   }
-
-  // ---- glass ------------------------------------------------------------
-  float hx = abs(p.x) / (0.5 * aspect);
-  // Curved-glass falloff toward the sides, and the lamp's glass catching
-  // the room: a broad soft band with a crisp line on the left, fainter on
-  // the right.
-  col *= mix(1.0, 0.6, smoothstep(0.5, 1.0, hx));
-  float sx = p.x / (0.5 * aspect);
-  float band = smoothstep(-0.97, -0.90, sx) * smoothstep(-0.70, -0.82, sx);
-  float lx = (sx + 0.93) * 140.0 * min(aspect, 1.0);
-  float line = exp(-lx * lx);
-  float bandR = smoothstep(0.80, 0.86, sx) * smoothstep(0.95, 0.88, sx);
-  float vfade = 0.55 + 0.45 * smoothstep(-0.5, 0.35, p.y);
-  col += vec3(0.85, 0.68, 0.98) * (band * 0.035 + line * 0.02 + bandR * 0.02) * vfade;
-
-  // Hat glitter is drawn crisply in Dart; a faint shimmer here.
-  col += vec3(1.0, 0.8, 0.7) * uHits.z * 0.010 * vnoise(p * 140.0 + t);
 
   // Keep every standard uniform live (unused ones must not be dropped).
   col += 1e-6 * (uHits.y + uHits.z + uLevels.x + uLevels.y + uLevels.w + kick + sub + lift + play
-      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.w + uH.z);
+      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.w + uH.z + uQ1.w + uQ2.w);
 
   // Dither against banding in the dark liquid.
   col += (hash(frag + fract(t) * 17.0) + hash(frag.yx + 3.1 + fract(t * 1.3) * 11.0) - 1.0) / 255.0;

@@ -7,7 +7,7 @@ name: Build Starloom
 
 on:
   push:
-    branches: [main, wip-ci-speed, rewind]
+    branches: [main, wip-ci-speed, rewind, wip-themes-r3, test-combined]
   workflow_dispatch:
 
 concurrency:

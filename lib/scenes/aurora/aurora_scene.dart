@@ -6,6 +6,8 @@ import 'dart:ui' show Canvas, Color, Offset, Paint, Rect, Size;
 import '../../theme/palette.dart';
 import '../scene.dart';
 import 'aurora_land.dart';
+import 'aurora_props.dart';
+import 'aurora_story.dart';
 import 'aurora_strip.dart';
 
 /// Aurora: a winter night. Northern-light curtains fold and ripple over
@@ -15,11 +17,15 @@ import 'aurora_strip.dart';
 ///   air on the right).
 /// * 808 (sub): the curtains surge lower, taller and brighter.
 /// * kick: a bright wave runs along the curtains, left to right.
-/// * snare: now and then, a shooting star.
+/// * snare: now and then, a shooting star; on a drop, a meteor shower.
 /// * hi-hats: stars twinkle.
-/// * drops (lift): the aurora grows huge and turns pink and violet, a
-///   corona opening overhead.
+/// * drops (lift past ~0.6 or a sudden jump): the camera tilts up into a
+///   corona, the aurora converging overhead in a spiralling crown, pink
+///   and violet; the stars wheel faster and streak (a time-lapse) and the
+///   fox, if it's out, sits down to watch.
 /// * phase: the curtains sway in time.
+/// * acts, every ~40 s of music (see [AuroraStory]): clear night,
+///   snowfall, moonrise, the lake waking up.
 /// * silence: a slow, serene green aurora.
 class AuroraScene extends Scene {
   @override
@@ -45,20 +51,22 @@ class AuroraScene extends Scene {
   bool _primed = false;
   double surge = 0, hue = 0, glow = 0.85, drift = 0, sway = 0;
 
-  // ---- stars ----------------------------------------------------------
-  static const _starCount = 150;
-  final _sx = Float64List(_starCount), _sy = Float64List(_starCount);
+  // ---- stars: wheeling round the pole -----------------------------------
+  static const _starCount = 420;
+  final _sa = Float64List(_starCount), _sr = Float64List(_starCount);
   final _sb = Float64List(_starCount), _ss = Float64List(_starCount), _sp = Float64List(_starCount);
   final _tw = Float64List(_starCount);
   final _rnd = math.Random(5);
-  // Point lists for each (size, brightness) bucket, reused every frame.
+  // Point / line lists for each (size, brightness) bucket, reused every frame.
   final List<Float32List> _bucket = List.generate(9, (_) => Float32List(_starCount * 2));
-  final List<int> _bucketN = List.filled(9, 0);
+  final List<Float32List> _trail = List.generate(9, (_) => Float32List(_starCount * 4));
+  final List<int> _bucketN = List.filled(9, 0), _trailN = List.filled(9, 0);
   final _glints = Float32List(_starCount * 8);
-
-  // ---- shooting star ---------------------------------------------------
-  double _shotAge = 99, _shotLife = 1, _shotX = 0, _shotY = 0, _shotDx = 0, _shotDy = 0, _shotLen = 0;
   double _shotCool = 0;
+
+  /// The night's acts, the drop, the moon, the fox.
+  final story = AuroraStory();
+  final props = AuroraProps();
 
   AuroraLand? _land;
   // One strip per size on screen (phone Now Playing, PC panel...).
@@ -66,8 +74,8 @@ class AuroraScene extends Scene {
 
   AuroraScene() {
     for (var i = 0; i < _starCount; i++) {
-      _sx[i] = _rnd.nextDouble();
-      _sy[i] = math.pow(_rnd.nextDouble(), 1.2).toDouble();
+      _sa[i] = _rnd.nextDouble();
+      _sr[i] = math.sqrt(_rnd.nextDouble());
       final r = _rnd.nextDouble();
       _ss[i] = r < 0.65 ? 0 : (r < 0.92 ? 1 : 2);
       _sb[i] = 0.35 + 0.65 * _rnd.nextDouble();
@@ -78,6 +86,10 @@ class AuroraScene extends Scene {
   /// Aurora light colour for lighting the clay: green, turning violet-pink
   /// on drops.
   Color get auroraColor => Color.lerp(const Color(0xFF46F5A6), const Color(0xFFC77BFF), (hue * 0.8).clamp(0.0, 1.0))!;
+
+  /// Where the horizon is now (px from the top): lower while the camera
+  /// tilts up on a drop.
+  double horizonAt(Size size) => size.height * (auroraHorizon(size) + story.tilt * AuroraStory.tiltSpan);
 
   @override
   void step(SceneFrame f, Size size) {
@@ -92,10 +104,17 @@ class AuroraScene extends Scene {
       _lastKicks = f.kicks;
       _lastSnares = f.snares;
       _lastHats = f.hats;
-      // A preview frame: show a kick wave part way along.
+      // A preview frame: show a kick wave part way along, and the drop.
       if (f.kick > 0.3 && play > 0.5) {
         ripAge[0] = 0.55;
         ripAmp0[0] = 0.9;
+      }
+      story.prime(f);
+      if (story.crown > 0.4 && size.width > 0) {
+        for (var k = 0; k < 4; k++) {
+          props.spawnMeteor(size, shower: true, bright: 0.8);
+          props.ageMeteors(0.12);
+        }
       }
     }
     final subT = f.sub * play;
@@ -112,7 +131,8 @@ class AuroraScene extends Scene {
     if (f.hats < _lastHats) _lastHats = f.hats;
 
     // Kick: a wave along the curtains.
-    if (f.kicks != _lastKicks) {
+    final newKick = f.kicks != _lastKicks;
+    if (newKick) {
       _lastKicks = f.kicks;
       if (play > 0.05) {
         ripAge[_ripNext] = 0;
@@ -126,7 +146,8 @@ class AuroraScene extends Scene {
     }
 
     // Hats: a few stars flash.
-    if (f.hats != _lastHats) {
+    final hatHit = f.hats != _lastHats;
+    if (hatHit) {
       _lastHats = f.hats;
       if (play > 0.05) {
         for (var k = 0; k < 5; k++) {
@@ -139,30 +160,29 @@ class AuroraScene extends Scene {
       _tw[i] = math.max(0, _tw[i] - dt * 3.2);
     }
 
-    // Snare: now and then a shooting star. Silence: a rare one.
+    story.step(f, size, newKick: newKick);
+    props.step(dt, f.time, size, story);
+
+    // Snare: now and then a shooting star; on the drop a meteor shower
+    // (snares, some hats, and a steady trickle). Silence: a rare one.
+    final crown = story.crown;
     _shotCool -= dt;
-    _shotAge += dt;
-    var spawn = false;
     if (f.snares != _lastSnares) {
       _lastSnares = f.snares;
-      if (play > 0.3 && _shotCool <= 0 && _rnd.nextDouble() < 0.4 + 0.35 * f.lift) spawn = true;
+      if (play > 0.3 && crown > 0.3) {
+        props.spawnMeteor(size, shower: true);
+        if (_rnd.nextDouble() < crown) props.spawnMeteor(size, shower: true, bright: 0.7);
+      } else if (play > 0.3 && _shotCool <= 0 && _rnd.nextDouble() < 0.4 + 0.35 * f.lift) {
+        props.spawnMeteor(size, shower: false);
+        _shotCool = 1.6 + 1.2 * _rnd.nextDouble() - 0.6 * f.lift;
+      }
     }
-    if (play < 0.2 && _shotCool <= 0 && _rnd.nextDouble() < dt / 18) spawn = true;
-    if (spawn && size.width > 0) _spawnShot(f);
-
-  }
-
-  void _spawnShot(SceneFrame f) {
-    _shotAge = 0;
-    _shotLife = 0.75 + 0.35 * _rnd.nextDouble();
-    _shotCool = 1.6 + 1.2 * _rnd.nextDouble() - 0.6 * f.lift;
-    final fromLeft = _rnd.nextBool();
-    _shotX = fromLeft ? 0.1 + 0.4 * _rnd.nextDouble() : 0.5 + 0.4 * _rnd.nextDouble();
-    _shotY = 0.04 + 0.22 * _rnd.nextDouble();
-    final ang = (0.32 + 0.3 * _rnd.nextDouble());
-    _shotDx = (fromLeft ? 1 : -1) * math.cos(ang);
-    _shotDy = math.sin(ang);
-    _shotLen = 0.16 + 0.1 * _rnd.nextDouble();
+    if (hatHit && crown > 0.5 && _rnd.nextDouble() < 0.3 * crown) props.spawnMeteor(size, shower: true, bright: 0.6);
+    if (crown > 0.3 && _rnd.nextDouble() < dt * 2.2 * crown) props.spawnMeteor(size, shower: true, bright: 0.75);
+    if (play < 0.2 && _shotCool <= 0 && _rnd.nextDouble() < dt / 18) {
+      props.spawnMeteor(size, shower: false);
+      _shotCool = 2;
+    }
   }
 
   @override
@@ -174,19 +194,35 @@ class AuroraScene extends Scene {
     for (var k = 0; k < 4; k++) {
       put(ripAmp[k]);
     }
-    put(1 - auroraHorizon(size));
+    final hz0 = auroraHorizon(size);
+    final tiltQ = story.tilt * AuroraStory.tiltSpan;
+    put(1 - hz0 - tiltQ);
     put(surge);
     put(hue);
     put(sway);
     put(glow);
     put(drift);
     put((1 - f.play).clamp(0.0, 1.0));
+    put(story.starRot);
+    put(story.crown);
+    put(story.iceGlow);
+    put(story.moon);
+    put(story.snow);
+    final h = math.max(1.0, size.height);
+    final (mc, mr) = AuroraProps.moonAt(size, size.height * hz0, story.moonUp);
+    put(mc.dx / h);
+    put(1 - (mc.dy + tiltQ * size.height) / h);
+    put(story.crownSpin);
+    put(story.iceReach);
+    put(tiltQ);
+    put(mr / h);
+    put(0);
     put(0);
   }
 
   @override
   void paintBack(Canvas canvas, Size size, SceneFrame f, StarTheme theme) {
-    final hz = size.height * auroraHorizon(size);
+    final hz = horizonAt(size);
     canvas.drawRect(
       Offset.zero & size,
       Paint()
@@ -198,6 +234,7 @@ class AuroraScene extends Scene {
   // Reused paints.
   final _p = Paint()..isAntiAlias = true;
   final _layer = Paint();
+  double _blurU = -1;
   final _stroke = Paint()
     ..style = ui.PaintingStyle.stroke
     ..strokeCap = ui.StrokeCap.round
@@ -209,59 +246,92 @@ class AuroraScene extends Scene {
     final land = (_land != null && _land!.size == size) ? _land! : (_land = AuroraLand(size));
     final u = land.unit;
     final w = size.width, h = size.height;
-    final tint = auroraColor;
-    final lit = (glow * (0.85 + 0.25 * surge) * (1 + 0.35 * hue)).clamp(0.4, 1.6);
+    final moon = story.moon;
+    final tint = Color.lerp(auroraColor, const Color(0xFFDDE4FF), 0.3 * moon)!;
+    final lit = (glow * (0.85 + 0.25 * surge) * (1 + 0.35 * hue) + 0.15 * moon).clamp(0.4, 1.6);
     final hz = land.horizon;
     final mist = Color.lerp(const Color(0xFF16213C), tint, 0.05 + 0.03 * lit)!;
 
+    props.paintMeteors(canvas, size, tint);
+    // The camera tilts up on the drop: the whole world slides down.
+    final tiltPx = story.tilt * AuroraStory.tiltSpan * h;
+    canvas.save();
+    canvas.translate(0, tiltPx);
     _paintStars(canvas, size, f, land);
-    _paintShot(canvas, size);
+    props.paintMoon(canvas, size, hz, story.moonUp, tint, lit);
 
-    // ---- the peaks and the shore forest mirrored in the black ice, fading
-    // out toward us and broken by streaks of polish.
+    // ---- the range mirrored in the black ice: dark, soft, stretched down
+    // the way a reflection on wet ice smears, fading out toward us and
+    // broken by streaks of polish (the aurora's own reflection, from the
+    // shader, glows through the gaps).
+    if (_blurU != u) {
+      _blurU = u;
+      _layer.imageFilter = ui.ImageFilter.blur(sigmaX: u * 0.6, sigmaY: u * 3.6, tileMode: ui.TileMode.decal);
+    }
     canvas.saveLayer(Rect.fromLTRB(0, hz - 2, w, h), _layer);
     canvas.save();
     canvas.translate(0, hz);
-    canvas.scale(1, -0.9);
+    canvas.scale(1, -1.22);
     canvas.translate(0, -hz);
     for (final pk in land.peaks) {
       final far = pk.layer == 0;
       _p
         ..shader = null
-        ..color = Color.lerp(far ? const Color(0xFF141C33) : const Color(0xFF19223D), mist, far ? 0.35 : pk.depth * 0.4)!;
+        ..color = pk.layer == 3 ? const Color(0xFF070C18) : Color.lerp(far ? const Color(0xFF0D1428) : const Color(0xFF0F1730), mist, far ? 0.3 : pk.depth * 0.3)!;
       canvas.drawPath(pk.body, _p);
-      _p.color = Color.lerp(far ? const Color(0xFF34416A) : const Color(0xFF55658F), tint, (far ? 0.1 : 0.18) * lit)!.withValues(alpha: far ? 0.55 : 0.7);
+      _p.color = Color.lerp(far ? const Color(0xFF2C3858) : const Color(0xFF4A5A86), tint, (far ? 0.12 : 0.22) * lit)!.withValues(alpha: far ? 0.5 : (pk.layer == 3 ? 0.4 : 0.72));
       canvas.drawPath(pk.snow, _p);
-      _p.color = const Color(0xFF070C1A).withValues(alpha: 0.4);
+      _p.color = const Color(0xFF050914).withValues(alpha: 0.5);
       canvas.drawPath(pk.shadow, _p);
     }
-    _p.color = const Color(0xFF0A1122);
+    _p.color = const Color(0xFF060A14);
     canvas.drawPath(land.forest, _p);
     canvas.restore();
     _stroke
       ..blendMode = ui.BlendMode.dstOut
       ..strokeCap = ui.StrokeCap.butt
-      ..strokeWidth = u * 1.6
-      ..color = const Color(0xFF000000).withValues(alpha: 0.4);
+      ..strokeWidth = u * 2.2
+      ..color = const Color(0xFF000000).withValues(alpha: 0.5);
     canvas.drawRawPoints(ui.PointMode.lines, land.streaks, _stroke);
+    _stroke
+      ..strokeWidth = u * 0.9
+      ..color = const Color(0xFF000000).withValues(alpha: 0.6);
+    canvas.drawRawPoints(ui.PointMode.lines, land.cracks, _stroke);
     _stroke
       ..blendMode = ui.BlendMode.srcOver
       ..strokeCap = ui.StrokeCap.round;
     _p
       ..color = const Color(0xFFFFFFFF)
       ..blendMode = ui.BlendMode.dstIn
-      ..shader = ui.Gradient.linear(Offset(0, hz), Offset(0, hz + (h - hz) * 0.62), const [Color(0xB8FFFFFF), Color(0x40FFFFFF), Color(0x00FFFFFF)], const [0, 0.45, 1]);
+      ..shader = ui.Gradient.linear(Offset(0, hz), Offset(0, hz + (h - hz) * 0.6), const [Color(0xD0FFFFFF), Color(0x48FFFFFF), Color(0x00FFFFFF)], const [0, 0.4, 1]);
     canvas.drawRect(Rect.fromLTRB(0, hz - 2, w, h), _p);
     _p
       ..blendMode = ui.BlendMode.srcOver
       ..shader = null;
     canvas.restore();
+    // Polish on the ice catching the aurora: faint tinted streaks.
+    _stroke
+      ..blendMode = ui.BlendMode.plus
+      ..strokeCap = ui.StrokeCap.butt
+      ..strokeWidth = u * 1.1
+      ..color = tint.withValues(alpha: (0.07 * lit).clamp(0.0, 1.0));
+    canvas.drawRawPoints(ui.PointMode.lines, land.streaks, _stroke);
+    _stroke
+      ..blendMode = ui.BlendMode.srcOver
+      ..strokeCap = ui.StrokeCap.round;
 
     // ---- the peaks, back to front.
-    var mistDone = false;
+    var mistDone = false, footDone = false;
     for (final pk in land.peaks) {
       final l = pk.layer;
       final far = l == 0;
+      if (l == 3 && !footDone) {
+        // Mist pooling at the foot of the big peaks, behind the near range.
+        footDone = true;
+        _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.09), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.7)]);
+        canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.09, w, hz + 2), _p);
+        _p.shader = null;
+      }
       if (!far && !mistDone) {
         // Haze over the far range, glowing faintly with the aurora.
         mistDone = true;
@@ -269,8 +339,8 @@ class AuroraScene extends Scene {
         canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.12, w, hz + 2), _p);
         _p.shader = null;
       }
-      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E)][l];
-      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A)][l];
+      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E), Color(0xFF0E1530)][l];
+      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A), Color(0xFF050912)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.base), [rockTop, rockBot]);
       canvas.drawPath(pk.body, _p);
       _p.shader = null;
@@ -287,9 +357,17 @@ class AuroraScene extends Scene {
         _p.color = const Color(0xFF0B1022).withValues(alpha: 0.45);
         canvas.drawPath(pk.snowDrop, _p);
       }
-      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD)][l], tint, (far ? 0.14 : 0.24) * lit)!;
-      final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8)][l];
+      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD), Color(0xFF6E7EAA)][l], tint, (far ? 0.14 : 0.24) * lit)!;
+      final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8), Color(0xFF2E3A60)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.snowLine + (pk.base - pk.top) * 0.1), [snowTop, snowBot]);
+      canvas.drawPath(pk.snow, _p);
+      // The face turned to the aurora catches its colour; the far side
+      // falls into cold shade.
+      final mid = (pk.left + pk.right) * 0.5;
+      _p.shader = ui.Gradient.linear(Offset(pk.left, 0), Offset(mid + (pk.right - mid) * 0.15, 0), [
+        tint.withValues(alpha: ((far ? 0.1 : 0.22) * lit).clamp(0.0, 1.0)),
+        tint.withValues(alpha: ((far ? 0.04 : 0.08) * lit).clamp(0.0, 1.0)),
+      ]);
       canvas.drawPath(pk.snow, _p);
       // Form shading: rounder, darker toward the shaded side.
       _p.shader = ui.Gradient.linear(Offset(pk.left, 0), Offset(pk.right, 0), [
@@ -358,9 +436,9 @@ class AuroraScene extends Scene {
       }
     }
 
-    // Mist pooling at the foot of the peaks.
-    _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.055), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.5)]);
-    canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.055, w, hz + 2), _p);
+    // A thin breath of mist along the shore.
+    _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.025), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.35)]);
+    canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.025, w, hz + 2), _p);
     _p.shader = null;
 
     // The far shore: a dark strip, a pine forest, a lip of lit snow.
@@ -372,6 +450,17 @@ class AuroraScene extends Scene {
       ..strokeWidth = u * 1.1
       ..color = Color.lerp(const Color(0xFF8C9CC8), tint, 0.25 * lit)!.withValues(alpha: 0.55);
     canvas.drawPath(land.shoreLit, _stroke);
+
+    // The moon's path on the ice, and the fox crossing it.
+    props.paintGlitter(canvas, size, hz, story.moonUp, moon, f.time, f.hat * f.play);
+    if (story.foxX >= 0) {
+      final fs = AuroraStory.foxScale(size);
+      final fy = hz + (h - hz) * 0.4;
+      final along = story.foxX * fs - fs * 2;
+      final fx = story.foxRight ? along : w - along;
+      props.paintFox(canvas, fx, fy + fs * 0.02, fs, story.foxRight, story.foxStep, story.foxSit, tint, lit, reflection: true);
+      props.paintFox(canvas, fx, fy, fs, story.foxRight, story.foxStep, story.foxSit, tint, lit);
+    }
 
     // ---- foreground snow banks and spruces.
     _p.shader = ui.Gradient.linear(Offset(0, land.bankTop), Offset(0, h), [
@@ -409,49 +498,94 @@ class AuroraScene extends Scene {
       _p.color = Color.lerp(const Color(0xFF93A5CE), tint, 0.18 * lit)!;
       canvas.drawPath(pine.snow, _p);
     }
+    canvas.restore();
+
+    props.paintSnow(canvas, size, story.snow, f.hat * f.play);
   }
 
+  /// The stars wheel round a pole above the screen. They're placed in a
+  /// wedge around the pole that covers the sky at any tilt; leaving one
+  /// side of it (off screen) they come back in at the other.
   void _paintStars(Canvas canvas, Size size, SceneFrame f, AuroraLand land) {
     for (var b = 0; b < 9; b++) {
       _bucketN[b] = 0;
+      _trailN[b] = 0;
     }
     var g = 0;
-    final skyH = land.horizon * 0.97;
+    final w = size.width, h = size.height;
+    final hz = land.horizon;
+    final skyH = hz * 0.97;
+    final px = w * 0.5, py = hz - 0.75 * h;
+    // The widest the visible sky gets seen from the pole (at full tilt the
+    // top of the screen is tiltSpan * h higher in land coordinates).
+    final top = py + AuroraStory.tiltSpan * h;
+    final wedge = top < 0 ? math.min(math.pi, math.atan2(0.5 * w, -top) + 0.18) : math.pi;
+    final span = 2 * wedge;
+    final rMax = math.sqrt(0.25 * w * w + 0.5625 * h * h) * 1.02;
+    final rot = story.starRot;
+    final trail = story.starSpin * 0.55;
     final t = f.time;
+    final topY = -AuroraStory.tiltSpan * h * story.tilt - 4;
     for (var i = 0; i < _starCount; i++) {
-      final x = _sx[i] * size.width, y = _sy[i] * skyH;
+      final fa = (_sa[i] + rot / span) % 1.0;
+      final th = math.pi / 2 - wedge + span * fa;
+      final r = _sr[i] * rMax;
+      final x = px + r * math.cos(th), y = py + r * math.sin(th);
+      if (y > skyH || y < topY || x < -3 || x > w + 3) continue;
       final tw = _tw[i];
       final b = _sb[i] * (0.78 + 0.22 * math.sin(t * (0.8 + _sp[i]) + _sp[i] * 7)) + tw * 0.8;
       final level = b > 0.95 ? 2 : (b > 0.6 ? 1 : 0);
       final k = _ss[i].toInt() * 3 + level;
-      final n = _bucketN[k];
-      _bucket[k][n * 2] = x;
-      _bucket[k][n * 2 + 1] = y;
-      _bucketN[k] = n + 1;
+      final fb = fa - trail / span;
+      if (r * trail > 1.6 && fb >= 0 && level > 0) {
+        // Time-lapse: a short arc (as a chord) behind the star.
+        final tb = th - trail;
+        final n = _trailN[k];
+        final l = _trail[k];
+        l[n * 4] = px + r * math.cos(tb);
+        l[n * 4 + 1] = py + r * math.sin(tb);
+        l[n * 4 + 2] = x;
+        l[n * 4 + 3] = y;
+        _trailN[k] = n + 1;
+      } else {
+        final n = _bucketN[k];
+        _bucket[k][n * 2] = x;
+        _bucket[k][n * 2 + 1] = y;
+        _bucketN[k] = n + 1;
+      }
       if (tw > 0.2 && g < _starCount) {
-        final r = (3 + 7 * tw) * land.unit * (1 + _ss[i] * 0.4);
+        final rr = (3 + 7 * tw) * land.unit * (1 + _ss[i] * 0.4);
         final o = g * 8;
-        _glints[o] = x - r;
+        _glints[o] = x - rr;
         _glints[o + 1] = y;
-        _glints[o + 2] = x + r;
+        _glints[o + 2] = x + rr;
         _glints[o + 3] = y;
         _glints[o + 4] = x;
-        _glints[o + 5] = y - r;
+        _glints[o + 5] = y - rr;
         _glints[o + 6] = x;
-        _glints[o + 7] = y + r;
+        _glints[o + 7] = y + rr;
         g++;
       }
     }
     final s = land.unit;
+    // Snow and moonlight wash the fainter stars out.
+    final dim = 1 - 0.45 * story.snow - 0.3 * story.moon;
     const alphas = [0.4, 0.68, 0.95];
     for (var k = 0; k < 9; k++) {
-      final n = _bucketN[k];
-      if (n == 0) continue;
       final sizeClass = k ~/ 3;
+      final a = (alphas[k % 3] * (k % 3 == 2 ? math.max(dim, 0.75) : dim)).clamp(0.0, 1.0);
       _stroke
         ..strokeWidth = math.max(0.8, (1.1 + sizeClass * 0.75) * s * 1.2)
-        ..color = const Color(0xFFDCE6FF).withValues(alpha: alphas[k % 3]);
-      canvas.drawRawPoints(ui.PointMode.points, Float32List.sublistView(_bucket[k], 0, n * 2), _stroke);
+        ..color = const Color(0xFFDCE6FF).withValues(alpha: a);
+      final n = _bucketN[k];
+      if (n > 0) canvas.drawRawPoints(ui.PointMode.points, Float32List.sublistView(_bucket[k], 0, n * 2), _stroke);
+      final m = _trailN[k];
+      if (m > 0) {
+        _stroke
+          ..strokeWidth = math.max(0.7, (0.8 + sizeClass * 0.5) * s * 1.2)
+          ..color = const Color(0xFFDCE6FF).withValues(alpha: a * 0.7);
+        canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(_trail[k], 0, m * 4), _stroke);
+      }
     }
     if (g > 0) {
       _stroke
@@ -459,31 +593,6 @@ class AuroraScene extends Scene {
         ..color = const Color(0xFFE8F4FF).withValues(alpha: 0.75);
       canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(_glints, 0, g * 8), _stroke);
     }
-  }
-
-  void _paintShot(Canvas canvas, Size size) {
-    if (_shotAge >= _shotLife) return;
-    final k = _shotAge / _shotLife;
-    final fade = math.min(1.0, k * 6) * (1 - k) * (1 - k);
-    final travel = size.width * 0.55 * k + size.height * 0.05 * k;
-    final head = Offset(_shotX * size.width + _shotDx * travel, _shotY * size.height + _shotDy * travel);
-    final len = math.max(size.width, size.height) * _shotLen * math.min(1.0, k * 3);
-    final tail = head - Offset(_shotDx, _shotDy) * len;
-    final u = math.max(0.35, math.min(size.width, size.height * 0.75) / 600);
-    _stroke
-      ..strokeWidth = 4 * u
-      ..shader = ui.Gradient.linear(tail, head, [const Color(0x00A0FFE0), const Color(0xFFA0FFE0).withValues(alpha: 0.22 * fade)]);
-    canvas.drawLine(tail, head, _stroke);
-    _stroke
-      ..strokeWidth = 1.4 * u
-      ..shader = ui.Gradient.linear(tail, head, [const Color(0x00FFFFFF), const Color(0xFFFFFFFF).withValues(alpha: 0.95 * fade)]);
-    canvas.drawLine(tail, head, _stroke);
-    _stroke.shader = null;
-    _p
-      ..style = ui.PaintingStyle.fill
-      ..shader = ui.Gradient.radial(head, 6 * u, [const Color(0xFFFFFFFF).withValues(alpha: 0.9 * fade), const Color(0x00B0FFE8)]);
-    canvas.drawCircle(head, 6 * u, _p);
-    _p.shader = null;
   }
 
   @override

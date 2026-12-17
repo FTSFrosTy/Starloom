@@ -4,26 +4,40 @@ import 'dart:ui' as ui;
 
 import '../../theme/palette.dart';
 import '../scene.dart';
+import 'warp_journey.dart';
 import 'warp_planet.dart';
+import 'warp_rocks.dart';
 import 'warp_strip.dart';
 
-/// Warp Drive: flying through a deep-space nebula.
+/// Warp Drive: a journey through deep space.
 ///
-/// The shader paints the gas (a broad river of violet / magenta / teal
-/// emission with dark dust lanes, a bright heart at the vanishing point and
-/// thin wisps flying past). On the canvas, at full resolution: a 3D starfield
-/// flying at the viewer, a few bright embedded suns with diffraction glints,
-/// and a little clay planet with a ring and a moon.
+/// The ship travels in acts that change about every 45 s of music (see
+/// [WarpJourney]): a nebula cruise (a river of violet / magenta / teal gas
+/// with dust lanes and a bright heart; the ringed clay planet comes up to
+/// meet us and, as we leave, sweeps past close by), an ice-rock field (clay
+/// rocks drifting past, rim-lit by the nebula), a black hole (an accretion
+/// disk with a lensed halo, the sky and stars bent around it) and a binary
+/// star (two suns in orbit, gas streaming from one onto the other).
+///
+/// The shader paints the soft things; on the canvas, at full resolution: a
+/// 3D starfield flying at the viewer, bright embedded suns with diffraction
+/// glints, the binary's crisp cores, the ice rocks and the planet.
 ///
 /// How it plays with the music:
-/// * drive / lift: forward speed; on a drop ([SceneFrame.lift]) the stars
-///   stretch into warp streaks, the gas streaks past and the colours deepen.
-/// * kick: a forward lurch (a burst of speed) and a tiny lens punch (zoom).
-/// * 808 (sub): the nebula glows and breathes.
-/// * snare: a faint shock ring ripples out from the vanishing point.
-/// * hats: distant stars twinkle.
+/// * drive / lift: forward speed; on a drop the stars stretch into warp
+///   streaks, and on a fresh drop the camera banks and plunges into a
+///   hyperspace tunnel that opens from the vanishing point; it comes out
+///   (as the drop ends, or after ~16 s) in the next act.
+/// * kick: the camera thumps, a forward lurch, a tiny lens punch, the
+///   black hole's disk flares, the small star of the binary flashes, a ring
+///   of light flies down the tunnel.
+/// * 808 (sub): the nebula, the disk and the tunnel walls glow and breathe.
+/// * snare: a faint shock ring ripples out from the vanishing point; the
+///   binary's big star flares; the tunnel brightens a touch.
+/// * hats: distant stars twinkle, frost glints on the rocks, sparks in the
+///   tunnel walls.
 /// * phase: the core pulses in time between kicks.
-/// * silence: a slow, calm drift through the nebula.
+/// * silence: a slow, calm drift; the journey holds where it is.
 class WarpScene extends Scene {
   @override
   String get id => 'warp';
@@ -52,8 +66,37 @@ class WarpScene extends Scene {
   double _ringA = 9, _ringAs = 0, _ringB = 9, _ringBs = 0;
   int _snares = -1, _hats = -1;
 
-  /// The lens zoom (kick punch), shared by the shader and the stars.
-  double get zoom => 1 + 0.032 * _punch;
+  final WarpJourney journey = WarpJourney();
+  final WarpRocks _rocks = WarpRocks();
+  int _lastAct = 0;
+
+  // The landmarks, in the sky frame (S units from the vanishing point).
+  double _holeX = 0.04, _holeY = -0.02, _rs = 0.02, _tilt = 0.18;
+  double _ax = 0, _ay = 0, _bx = 0, _by = 0, _rb = 0.03;
+
+  /// The lens zoom (kick punch + the plunge), shared by the shader and the stars.
+  double get zoom => 1 + 0.032 * _punch + journey.dolly;
+
+  /// The sky's turn plus the camera's roll.
+  double get _sky => _turn + journey.roll;
+
+  // Lensed sky position (out values, to avoid allocating).
+  double _lx = 0, _ly = 0;
+
+  /// Bends a sky-frame point around the black hole (its primary image).
+  void _lens(double x, double y, double amount) {
+    _lx = x;
+    _ly = y;
+    if (amount < 0.005) return;
+    final bx = x - _holeX, by = y - _holeY;
+    final b2 = bx * bx + by * by;
+    if (b2 < 1e-12) return;
+    final b = math.sqrt(b2);
+    final re = 3.3 * _rs;
+    final th = (b + math.sqrt(b2 + 4 * amount * re * re)) / 2;
+    _lx = _holeX + bx / b * th;
+    _ly = _holeY + by / b * th;
+  }
 
   // ---- starfield (struct of arrays) -------------------------------------
   static const int _maxStars = 640;
@@ -144,7 +187,8 @@ class WarpScene extends Scene {
     final play = f.play.clamp(0.0, 1.0);
 
     // Drops: the warp opens over a second or so, closes slower.
-    final drop = play * _smooth(0.45, 0.85, f.lift) * (0.6 + 0.4 * f.energy);
+    final hyper = journey.tunnel == 1 || journey.tunnel == 2 ? play : 0.0;
+    final drop = math.max(play * _smooth(0.45, 0.85, f.lift) * (0.6 + 0.4 * f.energy), hyper);
     _warp = _ease(_warp, drop, 1.4, 0.6, dt);
     _boost = _ease(_boost, play * (0.55 * f.lift + 0.45 * f.energy), 1.2, 0.5, dt);
     _breath = _ease(_breath, play * f.sub, 14, 3, dt);
@@ -160,12 +204,35 @@ class WarpScene extends Scene {
     _travel += v * dt * 0.35;
     if (_travel > 4096) _travel -= 4096;
     _turn += dt * (0.004 + 0.012 * play * f.drive);
+    _rocks.step(dt, v, journey.weight[1]);
     if (_turn > math.pi * 2) _turn -= math.pi * 2;
 
     // The vanishing point: high on a phone (the showpiece is the top),
     // a little above centre on a wide screen; it wanders slowly.
     final portrait = size.height > size.width * 1.15;
-    _vp = ui.Offset(0.5 + 0.028 * math.sin(_t * 0.071), (portrait ? 0.27 : 0.42) + 0.016 * math.sin(_t * 0.053 + 1.3));
+    journey.step(f, dt, warp: _warp);
+    _vp = ui.Offset(0.5 + 0.028 * math.sin(_t * 0.071),
+        (portrait ? 0.27 : 0.42) + 0.016 * math.sin(_t * 0.053 + 1.3) + 0.35 * journey.thump * (portrait ? 0.6 : 1.0));
+
+    // Landmarks: the black hole sits just off the vanishing point and grows
+    // a little as we close in; the binary turns round its middle.
+    final approach = math.min(1.0, journey.actAge / 40);
+    _holeX = 0.05 + 0.012 * math.sin(_t * 0.045);
+    _holeY = -0.025 + 0.008 * math.sin(_t * 0.06 + 0.7);
+    _rs = (portrait ? 0.024 : 0.025) * (0.82 + 0.18 * approach) * (0.7 + 0.3 * journey.weight[2]);
+    _tilt = 0.2 + 0.05 * math.sin(_t * 0.03);
+    final sep = (portrait ? 0.27 : 0.29) * (0.75 + 0.25 * journey.weight[3]);
+    _rb = (portrait ? 0.056 : 0.054) * (0.75 + 0.25 * journey.weight[3]);
+    const bcx = -0.04, bcy = 0.005;
+    final oc = math.cos(journey.orbit), os = math.sin(journey.orbit) * 0.5;
+    _ax = bcx + oc * sep * 0.7;
+    _ay = bcy + os * sep * 0.7;
+    _bx = bcx - oc * sep * 0.3;
+    _by = bcy - os * sep * 0.3;
+    if (journey.act != _lastAct) {
+      _lastAct = journey.act;
+      if (journey.act == 1 && journey.inside) _rocks.scatter();
+    }
 
     // Snare rings.
     if (_snares < 0) _snares = f.snares;
@@ -265,13 +332,20 @@ class WarpScene extends Scene {
     _tw[i] = 0;
   }
 
+  /// Jumps the journey to act [a] (previews and tests).
+  void showAct(int a) {
+    journey.showAct(a);
+    _lastAct = journey.act;
+    if (journey.act == 1) _rocks.scatter();
+  }
+
   @override
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, ui.Size size) {
     void put(double v) => shader.setFloat(i++, v.isFinite ? v : 0);
     put(_vp.dx);
     put(_vp.dy);
     put(zoom);
-    put(_turn);
+    put(_sky);
     // Wisps: the slices wrap every 1 of travel; each gets a new seed.
     final ta = _travel, tb = _travel + 0.5;
     put(ta - ta.floorToDouble());
@@ -286,6 +360,31 @@ class WarpScene extends Scene {
     put(_punch);
     put((ta.floor() % 97).toDouble());
     put((tb.floor() % 97).toDouble() + 0.5);
+    final j = journey;
+    put(j.weight[1]);
+    put(j.weight[2]);
+    put(j.weight[3]);
+    put(j.spin);
+    put(_holeX);
+    put(_holeY);
+    put(_rs);
+    put(_tilt);
+    put(_ax);
+    put(_ay);
+    put(_bx);
+    put(_by);
+    put(_rb);
+    put(_rb * 1.05);
+    put(math.sin(j.orbit) > 0 ? 1 : 0);
+    put(0);
+    put(j.irisIn);
+    put(j.irisOut);
+    put(j.tunnelTravel);
+    put(j.tunnelSpin);
+    put(j.kickAge);
+    put(f.play * f.snare);
+    put(f.play * f.hat);
+    put(_breath);
   }
 
   // ---- painting --------------------------------------------------------
@@ -308,19 +407,120 @@ class WarpScene extends Scene {
     final vp = ui.Offset(size.width * _vp.dx, size.height * _vp.dy);
     final play = f.play.clamp(0.0, 1.0);
 
-    _paintDust(canvas, size, s, vp);
-    _paintSuns(canvas, size, s, vp, f);
+    final j = journey;
+    // Open space hides behind the hyperspace iris.
+    final clip = _iris(size, s, vp);
+    if (!j.inside) {
+      canvas.save();
+      if (clip) canvas.clipPath(_clip);
+      _paintDust(canvas, size, s, vp);
+      _paintSuns(canvas, size, s, vp, f);
+      if (j.weight[3] > 0.01) _paintBinary(canvas, size, s, vp, f);
+      canvas.restore();
+    }
     _paintStars(canvas, size, s, vp, f);
-    _planet.paint(canvas, size, vp, f, breath: _breath, boost: _boost, warp: _warp, play: play);
+    if (!j.inside) {
+      canvas.save();
+      if (clip) canvas.clipPath(_clip);
+      final heart = _heart(s, vp);
+      _rocks.paint(canvas, size, vp, s, zoom, j.roll, heart,
+          shown: j.weight[1], glint: play * f.hat, breath: _breath);
+      final shake = ui.Offset(0, 0.35 * j.thump * size.height * (size.height > size.width * 1.15 ? 0.6 : 1.0));
+      _planet.paint(canvas, size, heart, f,
+          breath: _breath, boost: _boost, warp: _warp, play: play, journey: j.planet, shake: shake);
+      canvas.restore();
+    }
   }
 
+  final ui.Path _clip = ui.Path();
+
+  /// Builds the iris clip for open space; false when nothing is hidden.
+  bool _iris(ui.Size size, double s, ui.Offset vp) {
+    final j = journey;
+    if (j.tunnel == 1) {
+      _clip
+        ..reset()
+        ..fillType = ui.PathFillType.evenOdd
+        ..addRect(ui.Offset.zero & size)
+        ..addOval(ui.Rect.fromCircle(center: vp, radius: math.max(0.0, j.irisIn) * s * zoom));
+      return true;
+    }
+    if (j.tunnel == 3) {
+      _clip
+        ..reset()
+        ..fillType = ui.PathFillType.nonZero
+        ..addOval(ui.Rect.fromCircle(center: vp, radius: math.max(0.0, j.irisOut) * s * zoom));
+      return true;
+    }
+    return false;
+  }
+
+  /// Where the light comes from: the nebula's heart (the vanishing point).
+  ui.Offset _heart(double s, ui.Offset vp) => vp;
+
+  /// Sky frame to screen.
+  ui.Offset _toScreen(double x, double y, double s, ui.Offset vp) {
+    final cs = math.cos(_sky), sn = math.sin(_sky);
+    return vp + ui.Offset(cs * x + sn * y, -sn * x + cs * y) * (s * zoom);
+  }
+
+  /// The binary's small white-hot star, crisp (the giant is a disc in the
+  /// shader).
+  void _paintBinary(ui.Canvas canvas, ui.Size size, double s, ui.Offset vp, SceneFrame f) {
+    final w = journey.weight[3];
+    final unit = s * 0.012;
+    final a = _toScreen(_ax, _ay, s, vp);
+    final b = _toScreen(_bx, _by, s, vp);
+    final ka = 0.85 + 0.35 * _punch + 0.15 * _breath;
+    // Only the small star gets crisp glints (the giant is a disc in the
+    // shader); hidden when it passes behind the giant.
+    final behind = math.sin(journey.orbit) <= 0 && (a - b).distance < _rb * s * zoom * 1.1;
+    if (!behind) _glint(canvas, a, unit * 0.55, _haloWhite, _spikeTeal, ka * w, 1.0, wide: 3.5);
+  }
+
+  void _glint(ui.Canvas canvas, ui.Offset c, double r, ui.Paint halo, ui.Paint spike, double glow, double spikes, {double wide = 8}) {
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    halo.color = ui.Color.fromRGBO(255, 255, 255, (0.35 * glow).clamp(0.0, 1.0));
+    canvas.save();
+    canvas.scale(r * wide);
+    canvas.drawCircle(ui.Offset.zero, 1, halo);
+    canvas.restore();
+    halo.color = ui.Color.fromRGBO(255, 255, 255, (1.0 * glow).clamp(0.0, 1.0));
+    canvas.save();
+    canvas.scale(r * 2.4);
+    canvas.drawCircle(ui.Offset.zero, 1, halo);
+    canvas.restore();
+    final len = r * 13 * spikes * (0.9 + 0.2 * _boost);
+    final th = math.max(0.7, r * 0.08);
+    for (var k = 0; k < 4; k++) {
+      final diag = k.isOdd;
+      canvas.save();
+      canvas.rotate(k * math.pi / 4 + 0.12);
+      canvas.scale(len * (diag ? 0.4 : (k == 0 ? 1.0 : 0.8)), diag ? th * 0.7 : th);
+      spike.color = ui.Color.fromRGBO(255, 255, 255, ((diag ? 0.35 : 0.8) * glow).clamp(0.0, 1.0));
+      canvas.drawRect(const ui.Rect.fromLTRB(-1, -1, 1, 1), spike);
+      canvas.restore();
+    }
+    canvas.restore();
+  }
+
+  final _counts = List<int>.filled(8, 0);
+
   void _paintDust(ui.Canvas canvas, ui.Size size, double s, ui.Offset vp) {
-    final cs = math.cos(_turn), sn = math.sin(_turn);
+    final cs = math.cos(_sky), sn = math.sin(_sky);
     final k = s * zoom;
-    final counts = List<int>.filled(8, 0);
+    final counts = _counts..fillRange(0, 8, 0);
+    final hole = journey.weight[2];
+    // The binary's giant hides the stars behind it.
+    final giant = journey.weight[3] > 0.3;
+    final gc = _toScreen(_bx, _by, s, vp);
+    final gr2 = math.pow(_rb * k * 1.05, 2).toDouble();
     for (var i = 0; i < _dustN; i++) {
-      final x = vp.dx + (cs * _dx[i] + sn * _dy[i]) * k;
-      final y = vp.dy + (-sn * _dx[i] + cs * _dy[i]) * k;
+      _lens(_dx[i], _dy[i], hole);
+      final x = vp.dx + (cs * _lx + sn * _ly) * k;
+      final y = vp.dy + (-sn * _lx + cs * _ly) * k;
+      if (giant && (x - gc.dx) * (x - gc.dx) + (y - gc.dy) * (y - gc.dy) < gr2) continue;
       if (x < -2 || y < -2 || x > size.width + 2 || y > size.height + 2) continue;
       final b = (i % 4) * 2 + (i ~/ 4) % 2;
       final l = _dustPts[b];
@@ -356,13 +556,15 @@ class WarpScene extends Scene {
   ];
 
   void _paintSuns(ui.Canvas canvas, ui.Size size, double s, ui.Offset vp, SceneFrame f) {
-    final cs = math.cos(_turn), sn = math.sin(_turn);
+    final cs = math.cos(_sky), sn = math.sin(_sky);
+    final hole = journey.weight[2];
     final z = zoom;
     final unit = s * 0.012;
     for (var i = 0; i < _suns.length; i++) {
       final sun = _suns[i];
       // Sky to screen (inverse of the shader's turn).
-      final px = cs * sun[0] + sn * sun[1], py = -sn * sun[0] + cs * sun[1];
+      _lens(sun[0], sun[1], hole);
+      final px = cs * _lx + sn * _ly, py = -sn * _lx + cs * _ly;
       final c = vp + ui.Offset(px, py) * (s * z);
       final r = unit * sun[2];
       if (c.dx < -r * 12 || c.dy < -r * 12 || c.dx > size.width + r * 12 || c.dy > size.height + r * 12) continue;
@@ -404,6 +606,25 @@ class WarpScene extends Scene {
     return (ai << 24) | (r << 16) | (g << 8) | b;
   }
 
+  /// A camera-frame point (S units from the vanishing point) to screen
+  /// units: rolled, then lensed around the hole at ([hcx], [hcy]).
+  void _cam(double x, double y, double lens, double hcx, double hcy, double cr, double sr) {
+    var px = cr * x - sr * y, py = sr * x + cr * y;
+    if (lens > 0.005) {
+      final bx = px - hcx, by = py - hcy;
+      final b2 = bx * bx + by * by;
+      if (b2 > 1e-12) {
+        final b = math.sqrt(b2);
+        final re = 3.3 * _rs;
+        final th = (b + math.sqrt(b2 + 4 * lens * re * re)) / 2;
+        px = hcx + bx / b * th;
+        py = hcy + by / b * th;
+      }
+    }
+    _lx = px;
+    _ly = py;
+  }
+
   void _paintStars(ui.Canvas canvas, ui.Size size, double s, ui.Offset vp, SceneFrame f) {
     final k = s * zoom;
     final px = math.max(0.6, s / 640); // a pixel-ish unit that scales with the screen
@@ -416,12 +637,20 @@ class WarpScene extends Scene {
     final portrait = size.height > size.width * 1.15;
     final calmFrom = size.height * 0.45, calmTo = size.height * 0.92;
     final halo = _haloWhite;
+    final cr = math.cos(-journey.roll), sr = math.sin(-journey.roll);
+    final hole = journey.weight[2];
+    final cs = math.cos(_sky), sn = math.sin(_sky);
+    final hcx = cs * _holeX + sn * _holeY, hcy = -sn * _holeX + cs * _holeY;
     for (var i = 0; i < _count; i++) {
       final z = _sz[i];
       if (z <= 0.015) continue;
-      final hx = vp.dx + _sx[i] / z * k, hy = vp.dy + _sy[i] / z * k;
       final zt = math.min(math.min(z + v * streakT, z * 5), 1.4);
-      var tx = vp.dx + _sx[i] / zt * k, ty = vp.dy + _sy[i] / zt * k;
+      // The camera's roll, and the black hole bending the far stars.
+      final lw = hole * _smooth(0.35, 0.9, z);
+      _cam(_sx[i] / z, _sy[i] / z, lw, hcx, hcy, cr, sr);
+      final hx = vp.dx + _lx * k, hy = vp.dy + _ly * k;
+      _cam(_sx[i] / zt, _sy[i] / zt, lw, hcx, hcy, cr, sr);
+      var tx = vp.dx + _lx * k, ty = vp.dy + _ly * k;
       final near = 1 - z;
       final fadeIn = _smooth(1.0, 0.82, z);
       final tw = _tw[i];

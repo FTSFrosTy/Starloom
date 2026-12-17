@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
@@ -11,9 +12,10 @@ import 'package:starloom/theme/palette.dart';
 import '../helpers/fake_song.dart';
 
 /// Runs a fake trap beat through [scene] for [seconds], silent after
-/// [stopAt] (no frames at all, like a pause).
-SceneFrame _run(ChromeScene scene, double seconds, {double stopAt = 999}) {
-  final song = FakeSong.trap(seconds: seconds + 1);
+/// [stopAt] (no frames at all, like a pause). [song] defaults to a steady
+/// trap beat. [each] sees every frame.
+SceneFrame _run(ChromeScene scene, double seconds, {double stopAt = 999, FakeSong? song, void Function(double t, SceneFrame f)? each}) {
+  song ??= FakeSong.trap(seconds: seconds + 1);
   final p = Pulse();
   final f = SceneFrame();
   p.tickAt(0);
@@ -27,8 +29,23 @@ SceneFrame _run(ChromeScene scene, double seconds, {double stopAt = 999}) {
     p.tickAt(t + dt);
     f.readMusic(dt, p, p.sub);
     scene.step(f, const Size(390, 844));
+    each?.call(t, f);
   }
   return f;
+}
+
+/// A quiet verse (0-8 s), a build, the drop (10 s on), a breakdown with no
+/// drums (24-28 s), then the drop again.
+FakeSong _songWithDrop() {
+  final t = FakeSong.trap(seconds: 60);
+  bool gap(double x) => x >= 24 && x < 28;
+  return FakeSong(
+    kicksAt: t.kicksAt.where((x) => !gap(x)).toList(),
+    snaresAt: t.snaresAt.where((x) => !gap(x)).toList(),
+    hatsAt: t.hatsAt,
+    subs: t.subs.where((s) => !gap(s.$1)).toList(),
+    loudness: (x) => x < 8 ? 0.45 : (x < 10 ? 0.45 + 0.2 * (x - 8) : 1.0),
+  );
 }
 
 List<double> _uniforms(ChromeScene scene, SceneFrame f) => List.of(scene.uniformValues(f));
@@ -48,11 +65,11 @@ void main() {
     expect(ChromeScene().id, kChrome.id);
   });
 
-  test('uniforms: 16 finite floats, spikes rise with the 808 and settle when paused', () {
+  test('uniforms: all finite, spikes rise with the 808 and settle when paused', () {
     final scene = ChromeScene();
     final playing = _run(scene, 10);
     final u = _uniforms(scene, playing);
-    expect(u.length, 16);
+    expect(u.length, ChromeScene.uniformCount);
     expect(u.every((v) => v.isFinite), isTrue);
     // A kick ring is running out across the pool, and it's a real wave.
     expect(List.generate(4, (r) => u[r] > 0.3 && u[r] < 4 && u[4 + r] > 0.01).any((x) => x), isTrue);
@@ -116,6 +133,109 @@ void main() {
       last = u;
     }
     expect(births, greaterThan(5));
+  });
+
+  test('the verse is the round-2 pool: camera at rest, no rig, no spire', () {
+    final scene = ChromeScene();
+    var worst = 0.0;
+    _run(scene, 7.5, song: _songWithDrop(), each: (t, f) {
+      if (t < 2) return;
+      final u = scene.uniformValues(f);
+      worst = [worst, u[16].abs(), (u[17] - 5).abs(), (u[18] - 1.55).abs(), (u[19] - 0.3).abs(), u[20], u[23]].reduce(math.max);
+      expect(u.sublist(28, 48).every((v) => v == 0), isTrue, reason: 'no droplets at t=$t');
+    });
+    expect(worst, lessThan(1e-3));
+  });
+
+  test('the drop: the spire erupts, droplets hang, the camera swoops, the rig lights', () {
+    final scene = ChromeScene();
+    final f = _run(scene, 20, song: _songWithDrop());
+    final u = _uniforms(scene, f);
+    expect(u.every((v) => v.isFinite), isTrue);
+    expect(scene.erupt, greaterThan(0.9));
+    expect(u[20], greaterThan(0.9));
+    expect(u[18], lessThan(1.3), reason: 'the camera comes down');
+    expect(u[17], lessThan(4.6), reason: 'and closer');
+    expect(u[23], greaterThan(0.8), reason: 'the rig is up');
+    final radii = [for (var d = 0; d < ChromeScene.maxDrops; d++) u[31 + 4 * d]];
+    expect(radii.where((r) => r > 0.02).length, greaterThanOrEqualTo(4));
+    expect(radii.every((r) => r < 0.1), isTrue);
+    // They hang round the spire, clear of the pool.
+    for (var d = 0; d < ChromeScene.maxDrops; d++) {
+      if (radii[d] < 0.02) continue;
+      expect(u[29 + 4 * d], greaterThan(0.3));
+      expect(math.sqrt(u[28 + 4 * d] * u[28 + 4 * d] + u[30 + 4 * d] * u[30 + 4 * d]), inInclusiveRange(0.5, 1.8));
+    }
+  });
+
+  test('a breakdown freezes the pool still; the next kick shatters it', () {
+    final scene = ChromeScene();
+    double? frozenAt, shatterAt;
+    var maxFreeze = 0.0;
+    _run(scene, 31, song: _songWithDrop(), each: (t, f) {
+      final u = scene.uniformValues(f);
+      expect(u.every((v) => v.isFinite), isTrue);
+      if (t > 24 && t < 28.2) maxFreeze = math.max(maxFreeze, scene.freeze);
+      if (scene.freeze > 0.8 && frozenAt == null) frozenAt = t;
+      if (u[21] > 0.9 && shatterAt == null && frozenAt != null) shatterAt = t;
+      if (scene.freeze > 0.9) {
+        expect(u[15], lessThan(0.2), reason: 'the swell all but stops');
+        expect(u.sublist(4, 8).every((a) => a < 0.01), isTrue, reason: 'no ring rides a frozen pool');
+      }
+    });
+    expect(maxFreeze, greaterThan(0.85));
+    expect(frozenAt, greaterThan(24));
+    expect(shatterAt, isNotNull);
+    expect(shatterAt, greaterThan(28));
+    expect(scene.freeze, lessThan(0.05));
+  });
+
+  test('acts: a new act freezes the pool until a kick, the camera and colours move on', () {
+    final scene = ChromeScene();
+    final f = _run(scene, 6);
+    final before = _uniforms(scene, f);
+    scene.debugActEndsIn(0);
+    var peak = 0.0;
+    var p = Pulse();
+    // Keep playing: the hold lasts a couple of bars, then a kick breaks it.
+    final song = FakeSong.trap(seconds: 20);
+    final g = SceneFrame()
+      ..time = f.time
+      ..flow = f.flow;
+    p = Pulse();
+    p.tickAt(0);
+    var next = 0.0;
+    var shattered = false;
+    for (var t = 0.0; t < 9; t += 1 / 60) {
+      if (t >= next) {
+        p.feedAt(song.frame(t), t);
+        next += 1 / 30;
+      }
+      p.tickAt(t + 1 / 60);
+      g.readMusic(1 / 60, p, p.sub);
+      scene.step(g, const Size(390, 844));
+      peak = math.max(peak, scene.freeze);
+      if (scene.uniformValues(g)[21] > 0.5) shattered = true;
+    }
+    expect(scene.act, 1);
+    expect(peak, greaterThan(0.8));
+    expect(shattered, isTrue);
+    final after = _uniforms(scene, g);
+    expect((after[16] - before[16]).abs(), greaterThan(0.2), reason: 'a new camera angle');
+    expect((after[12] - before[12]).abs(), greaterThan(0.15), reason: 'new colours');
+  });
+
+  test('paused after a drop: everything settles back into a calm mirror', () {
+    final scene = ChromeScene();
+    final f = _run(scene, 40, stopAt: 20, song: _songWithDrop());
+    final u = _uniforms(scene, f);
+    expect(u.every((v) => v.isFinite), isTrue);
+    expect(f.play, lessThan(0.05));
+    expect(u[20], lessThan(0.02), reason: 'the spire has sunk');
+    expect(u[23], lessThan(0.05), reason: 'the rig is off');
+    expect(u.sublist(28, 48).every((v) => v == 0) || [for (var d = 0; d < 5; d++) u[31 + 4 * d]].every((r) => r == 0), isTrue);
+    expect(u[18], greaterThan(1.5), reason: 'the camera is back up');
+    expect(u[15], greaterThan(0.9), reason: 'the slow glassy swell, not a frozen pool');
   });
 
   testWidgets('strip and front paint at every size, even tiny or silent', (tester) async {
