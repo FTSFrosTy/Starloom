@@ -43,7 +43,7 @@ class PartyService extends ChangeNotifier implements PartyGuest {
 
   /// `starloom://join?u=<party link>` from the party page's button.
   void _onLink(Uri uri) {
-    if (uri.scheme != 'starloom') return;
+    if (uri.scheme != 'starloom' || uri.host == 'spotify-callback') return;
     final link = normalizeLink(uri.queryParameters['u'] ?? uri.toString());
     if (link == null) return;
     if (!_ready) {

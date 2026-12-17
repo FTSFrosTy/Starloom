@@ -9,6 +9,7 @@ import 'package:starloom/screens/collection_screens.dart';
 import 'package:starloom/screens/home_shell.dart';
 import 'package:starloom/screens/import_screen.dart';
 import 'package:starloom/screens/share_screen.dart';
+import 'package:starloom/screens/spotify_screen.dart';
 import 'package:starloom/screens/sync_screen.dart';
 import 'package:starloom/screens/watch_screen.dart';
 import 'package:starloom/screens/now_playing_screen.dart';
@@ -297,6 +298,7 @@ void main() {
       await page('artist', ArtistScreen(name: s3.mainArtist));
       await page('liked songs', const LikedScreen());
       await page('import', const ImportScreen());
+      await page('spotify (set up)', const SpotifyScreen());
       await page('sync', const SyncScreen());
       await page('device to device', const ShareScreen());
       app.sync.share

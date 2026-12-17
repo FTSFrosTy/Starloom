@@ -61,10 +61,14 @@ class PlayerService extends ChangeNotifier {
   /// (lock screen, queue, scrubber) works the same.
   RemoteOutput? get output => _output;
 
+  /// YouTube and Spotify songs play a silent track as their clock; their
+  /// real length is the song's own.
+  static bool _standIn(Song s) => (s.id.startsWith('yt:') && !s.id.startsWith('yt::')) || s.id.startsWith('sp:');
+
   /// The speaker's volume or state changed.
   void outputChanged() {
     final yt = current;
-    if (yt != null && yt.id.startsWith('yt:') && !yt.id.startsWith('yt::') && yt.durationMs > 0) {
+    if (yt != null && _standIn(yt) && yt.durationMs > 0) {
       duration = Duration(milliseconds: yt.durationMs);
     }
     notifyListeners();
@@ -128,7 +132,7 @@ class PlayerService extends ChangeNotifier {
       // YouTube songs play a silent track; when its length is only a
       // stand-in, show the video's real length.
       final yt = current;
-      if (yt != null && yt.id.startsWith('yt:') && !yt.id.startsWith('yt::') && yt.durationMs > 0) {
+      if (yt != null && _standIn(yt) && yt.durationMs > 0) {
         duration = Duration(milliseconds: yt.durationMs);
         notifyListeners();
         return;

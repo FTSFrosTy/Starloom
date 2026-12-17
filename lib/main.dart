@@ -19,6 +19,8 @@ import 'services/playlists.dart';
 import 'services/storage.dart';
 import 'services/connect.dart';
 import 'services/session.dart';
+import 'services/spotify_api.dart';
+import 'services/spotify_tracks.dart';
 import 'services/sync.dart';
 import 'services/watch_bridge.dart';
 import 'services/updater.dart';
@@ -109,7 +111,7 @@ Future<void> _start() async {
 
   await prefs.init();
   Squish.haptics = prefs.haptics;
-  await Future.wait([playlists.init(), player.init(), user.init(), YouTubeSearch.instance.init(storage)]);
+  await Future.wait([playlists.init(), player.init(), user.init(), YouTubeSearch.instance.init(storage), SpotifyAccount.instance.init(storage)]);
   await eq.init(player.player);
   await player.setVolume(prefs.volume);
   await player.restoreModes(
@@ -151,6 +153,7 @@ Future<void> _start() async {
   final session = SessionKeeper(storage, library, player);
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
+    await SpotifyTracks.instance.init(storage, library, player, playlists);
     unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
     // Lyrics are looked up as a song starts (and the next one), so the
     // Lyrics tab shows them straight away.
@@ -158,7 +161,7 @@ Future<void> _start() async {
       final i = player.index;
       for (final s in [player.current, if (i + 1 < player.queue.length && i >= 0) player.queue[i + 1]]) {
         if (s == null) continue;
-        final local = !s.id.startsWith('yt:') && !s.path.startsWith('http');
+        final local = !s.id.startsWith('yt:') && !s.id.startsWith('sp:') && !s.path.startsWith('http');
         if (!local) {
           OnlineLyrics.instance.prefetch(s);
           continue;

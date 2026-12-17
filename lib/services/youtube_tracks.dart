@@ -332,6 +332,9 @@ class YouTubeTracks extends ChangeNotifier {
   // Silent tracks
   // ---------------------------------------------------------------------
 
+  /// [_ensureSilence] for other stand-in songs (Spotify).
+  static Future<bool> ensureSilence(String path, int ms) => _ensureSilence(path, ms);
+
   /// A silent WAV of [ms] (or 6 hours when unknown): 2 kHz, 8-bit, mono,
   /// 2 KB a second. Written once, reused.
   static Future<bool> _ensureSilence(String path, int ms) async {

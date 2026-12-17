@@ -135,7 +135,7 @@ class AutoLyrics extends ChangeNotifier {
 
   /// Whether [s] (with these [plain] lyrics) could be timed at all.
   bool canTime(Song s, String plain) {
-    if (!supported || s.id.startsWith('yt:') || s.path.startsWith('http')) return false;
+    if (!supported || s.id.startsWith('yt:') || s.id.startsWith('sp:') || s.path.startsWith('http')) return false;
     if (!_formats.contains(p.extension(s.path).toLowerCase())) return false;
     final lines = plain.split('\n').where((l) => l.trim().isNotEmpty && !isLyricHeader(l)).length;
     return lines >= 4 && plain.trim().toLowerCase() != 'instrumental';
