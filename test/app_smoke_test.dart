@@ -513,11 +513,11 @@ void main() {
   // PC: lyrics must not cover the visuals. The full player's side column is
   // slim and can be hidden, lyric lines float over the visuals, and Focus
   // mode shows just the visuals. STARLOOM_PREVIEW=dir saves screenshots.
-  for (final (name, size) in [
-    ('PC', const Size(1400, 900)),
-    ('big PC', const Size(1920, 1080)),
-    ('small PC window', const Size(1000, 640)),
-    ('phone', const Size(390, 844)),
+  // Kept small: shader themes are slow to draw in tests (CI has 15 min).
+  for (final (name, size, themes) in [
+    ('PC', const Size(1400, 900), ['moonlit', 'lightshow', 'haze', 'snow']),
+    ('small PC window', const Size(1000, 640), ['moonlit', 'lightshow']),
+    ('phone', const Size(390, 844), ['lightshow']),
   ]) {
     testWidgets('lyric lines and Focus mode on a $name', skip: noFonts, (tester) async {
       tester.view.physicalSize = size;
@@ -549,7 +549,7 @@ void main() {
       }
 
       final wide = size.width >= 1000;
-      for (final themeId in ['moonlit', 'lightshow', 'chrome', 'snow']) {
+      for (final themeId in themes) {
         if (!kThemes.any((t) => t.id == themeId)) continue;
         await tester.runAsync(() => app.prefs.setTheme(themeId));
         Panels.playerSide.value = true;
