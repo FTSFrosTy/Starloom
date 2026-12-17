@@ -165,7 +165,7 @@ void main() {
     expect(standing, lessThan(9), reason: 'it melts back even while the song stays loud');
     final u = best!;
     expect(u.every((v) => v.isFinite), isTrue);
-    expect(u[20], greaterThan(0.9));
+    expect(u[20], 0, reason: 'no spire in the middle, ever');
     expect(u[18], lessThan(1.3), reason: 'the camera comes down');
     expect(u[17], lessThan(4.6), reason: 'and closer');
     expect(u[23], greaterThan(0.8), reason: 'the rig is up');

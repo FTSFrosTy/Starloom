@@ -413,7 +413,9 @@ class ChromeScene extends Scene {
     _u[17] = 5.0 - 0.7 * _cam;
     _u[18] = 1.55 - 0.45 * _cam;
     _u[19] = 0.3 + 0.24 * _cam;
-    _u[20] = _erupt;
+    // No spire: Jacob doesn't want any tall shape rising in the middle.
+    // The drop is the camera move, the rig, the droplets and the crown.
+    _u[20] = 0;
     _u[21] = _shatter * _shatter;
     _u[22] = _spin;
     _u[23] = _rig;
@@ -560,7 +562,7 @@ class ChromeScene extends Scene {
         final qx = da < db ? ax : bx, qy = da < db ? ay : by;
         if (_tipHeight(qx, qy) < 0.25 && tries < 5) continue;
         // Not on a spike hidden inside the sculpture.
-        if (_erupt > 0.2 && (qx * qx + qy * qy) * _cell * _cell < 0.16 && tries < 5) continue;
+        // (Glints may land anywhere on the crown: there is no spire to avoid.)
         _glintQx[_nextGlint] = qx;
         _glintQy[_nextGlint] = qy;
         _glintAge[_nextGlint] = 0;
