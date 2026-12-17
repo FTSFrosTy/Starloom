@@ -359,7 +359,8 @@ const float SR = 0.42;   // the spire's foot radius
 // As the drop fades it melts: lower, wider, rounder, the flutes smoothing
 // out, until it is a bead of chrome settling back into the crown.
 float spireMelt() { return 1.0 - smoothstep(0.5, 0.9, uFx3.x); }
-float spireH() { return (1.3 + 0.25 * uFx.x) * (0.55 + 0.45 * uFx3.x) * (0.93 + 0.07 * uRig.z) * (1.0 - 0.45 * spireMelt()); }
+// Breathes with the 808 (uFx.x): tall on a hit, sinking between them.
+float spireH() { return (0.5 + 0.7 * uFx.x) * (0.55 + 0.45 * uFx3.x) * (0.93 + 0.07 * uRig.z) * (1.0 - 0.45 * spireMelt()); }
 float spireY(float H) { return -0.12 - (1.0 - uFx3.x) * 0.62 * H; }
 
 // The spire's twisting ridges at p (1 on a ridge, 0 in a groove).
