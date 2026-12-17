@@ -17,6 +17,7 @@ import 'package:starloom/services/connect.dart';
 import 'package:starloom/services/cover_finder.dart';
 import 'package:starloom/services/eq.dart';
 import 'package:starloom/services/library.dart';
+import 'package:starloom/services/music_videos.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/playlists.dart';
@@ -27,6 +28,7 @@ import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
 import 'package:starloom/widgets/context_menu.dart';
 import 'package:starloom/widgets/devices.dart';
+import 'package:starloom/widgets/music_video.dart';
 import 'package:starloom/widgets/nav.dart';
 import 'package:starloom/widgets/panels.dart';
 import 'package:starloom/widgets/party.dart';
@@ -216,6 +218,78 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       // Lyrics lookups back off for a few minutes; let their timers run out.
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+
+  for (final (name, size) in [
+    ('phone', const Size(390, 844)),
+    ('small phone', const Size(320, 568)),
+    ('PC', const Size(1400, 900)),
+    ('small PC window', const Size(900, 600)),
+  ]) {
+    testWidgets('a music video in place of the record draws on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      MusicVideoPlayer.debugStub = true;
+      addTearDown(() {
+        MusicVideoPlayer.debugStub = false;
+        MusicVideos.instance.debugShow(null);
+        MusicVideos.instance.preferVideo = true;
+      });
+      final app = await tester.runAsync(scope);
+      final player = app!.player;
+      player.queue = [app.library.byId('m::s2')!];
+      player.index = 0;
+      player.duration = const Duration(minutes: 3);
+      player.currentId.value = 'm::s2';
+      MusicVideos.instance.debugShow(const MusicVideo(v: 'aaaaaaaaaaa', title: 'Juice WRLD - Song 2 (Official Music Video)', channel: 'JuiceWrldVEVO', durationMs: 215000));
+      await tester.pumpWidget(app);
+      await tester.pump(const Duration(milliseconds: 500));
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+      if (size.width >= 1100) {
+        expect(find.byType(MusicVideoFrame), findsOneWidget, reason: 'PC right panel shows the video');
+        ok('right panel video');
+      }
+      openNowPlaying(tester.element(find.byType(HomeShell)));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byType(MusicVideoFrame), findsWidgets);
+      ok('Now Playing video');
+
+      // The options menu opens and a sync nudge sticks.
+      await tester.tap(find.byTooltip('Music video options').last);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      ok('options menu');
+      await tester.tap(find.textContaining('Video is behind the song').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(MusicVideos.instance.video!.offsetMs, 100);
+
+      // Spotlight: opens, draws, closes with Esc.
+      await tester.tap(find.byTooltip('Spotlight: the video big, with the visuals around it').last);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.text('Close (Esc)', skipOffstage: false), findsNothing);
+      expect(find.byTooltip('Close (Esc)'), findsOneWidget);
+      ok('spotlight');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byTooltip('Close (Esc)'), findsNothing);
+
+      // Back to the record: the chip offers the video again.
+      await tester.tap(find.byTooltip('Show the record instead of the video').last);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Music video'), findsWidgets);
+      ok('record with the video chip');
+
+      await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 5));
     });
   }

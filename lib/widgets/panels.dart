@@ -17,6 +17,7 @@ import '../theme/palette.dart';
 import 'clay.dart';
 import 'context_menu.dart';
 import 'cover.dart';
+import 'music_video.dart';
 import 'nav.dart';
 import 'scenery.dart';
 import 'song_tile.dart';
@@ -1215,13 +1216,17 @@ class _NowPlayingTab extends StatelessWidget {
               onMenu: song == null ? (_) {} : (at) => songMenu(context, at, song),
               child: SizedBox(
                 height: 236,
-                child: Center(
-                  child: StageCover(
-                    player: player,
-                    child: ClayRecord(
-                      spinning: player.playing,
-                      seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
-                      cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                // The song's music video in place of the record, when it has one.
+                child: MusicVideoStage(
+                  compact: true,
+                  child: Center(
+                    child: StageCover(
+                      player: player,
+                      child: ClayRecord(
+                        spinning: player.playing,
+                        seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
+                        cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                      ),
                     ),
                   ),
                 ),

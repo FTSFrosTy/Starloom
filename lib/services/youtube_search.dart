@@ -110,6 +110,17 @@ class YouTubeSearch extends ChangeNotifier {
     );
   }
 
+  /// One call to YouTube's Data API with this device's key (for music
+  /// videos). Null json with an error message when it didn't work.
+  Future<({Map<String, Object?>? json, String? error})> api(String path, Map<String, String> params) async {
+    final key = _key;
+    if (key == null || key.isEmpty) return (json: null, error: 'needKey');
+    return _get(path, params, key);
+  }
+
+  /// Turns HTML entities in API titles back into text.
+  static String unescape(String s) => _unescape(s);
+
   /// Videos matching [q] that can play outside YouTube (embeddable).
   Future<YtSearch> search(String q) async {
     q = q.trim();
