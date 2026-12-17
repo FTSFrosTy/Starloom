@@ -97,11 +97,15 @@ class AppPrefs extends ChangeNotifier {
     Panels.leftCollapsed.value = panels['leftCollapsed'] == true;
     Panels.rightOpen.value = panels['rightOpen'] != false;
     Panels.rightTab.value = RightTab.values.where((t) => t.name == panels['rightTab']).firstOrNull ?? RightTab.nowPlaying;
+    Panels.playerSide.value = panels['playerSide'] != false;
+    Panels.lyricLines.value = panels['lyricLines'] == true;
     void save() {
       panels = {
         'leftCollapsed': Panels.leftCollapsed.value,
         'rightOpen': Panels.rightOpen.value,
         'rightTab': Panels.rightTab.value.name,
+        'playerSide': Panels.playerSide.value,
+        'lyricLines': Panels.lyricLines.value,
       };
       _storage.write('prefs.json', _json());
     }
@@ -109,6 +113,8 @@ class AppPrefs extends ChangeNotifier {
     Panels.leftCollapsed.addListener(save);
     Panels.rightOpen.addListener(save);
     Panels.rightTab.addListener(save);
+    Panels.playerSide.addListener(save);
+    Panels.lyricLines.addListener(save);
   }
 
   /// Saved quietly (no rebuild).

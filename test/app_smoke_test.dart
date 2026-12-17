@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/main.dart';
@@ -27,6 +30,9 @@ import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
 import 'package:starloom/widgets/context_menu.dart';
 import 'package:starloom/widgets/devices.dart';
+import 'package:starloom/widgets/focus_mode.dart';
+import 'package:starloom/widgets/lyric_lines.dart';
+import 'package:starloom/services/online_lyrics.dart';
 import 'package:starloom/widgets/nav.dart';
 import 'package:starloom/widgets/panels.dart';
 import 'package:starloom/widgets/party.dart';
@@ -502,5 +508,115 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 5));
     semantics.dispose();
+  });
+
+  // PC: lyrics must not cover the visuals. The full player's side column is
+  // slim and can be hidden, lyric lines float over the visuals, and Focus
+  // mode shows just the visuals. STARLOOM_PREVIEW=dir saves screenshots.
+  for (final (name, size) in [
+    ('PC', const Size(1400, 900)),
+    ('big PC', const Size(1920, 1080)),
+    ('small PC window', const Size(1000, 640)),
+    ('phone', const Size(390, 844)),
+  ]) {
+    testWidgets('lyric lines and Focus mode on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final app = await tester.runAsync(scope);
+      final player = app!.player;
+      player.queue = [for (final id in ['m::s3', 'm::s1']) app.library.byId(id)!];
+      player.index = 0;
+      player.duration = const Duration(minutes: 3);
+      player.currentId.value = 'm::s3';
+      OnlineLyrics.instance.saveOwn(app.library.byId('m::s3')!, [
+        '[00:00.00]Lucid dreams, I can\'t find you anywhere',
+        '[00:04.00]Starlight running through the window',
+        '[00:08.00]Third line',
+        '[00:12.00]Fourth line',
+      ].join('\n'));
+      await tester.pumpWidget(app);
+      await tester.pump(const Duration(milliseconds: 500));
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+        // The lyric lookup reads the (missing) file first, off the test clock.
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+        await tester.pump(const Duration(seconds: 7));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      final wide = size.width >= 1000;
+      for (final themeId in ['moonlit', 'lightshow', 'chrome', 'snow']) {
+        if (!kThemes.any((t) => t.id == themeId)) continue;
+        await tester.runAsync(() => app.prefs.setTheme(themeId));
+        Panels.playerSide.value = true;
+        Panels.lyricLines.value = true;
+        openNowPlaying(tester.element(find.byType(HomeShell)));
+        await settle();
+        expect(find.byType(NowPlayingScreen), findsOneWidget);
+        ok('Now Playing with lyric lines in $themeId');
+        if (wide) {
+          expect(find.byType(LyricLines), findsOneWidget, reason: 'lyric lines in the full player on a $name');
+          expect(find.text('Starlight running through the window'), findsOneWidget, reason: 'next line shows ($themeId)');
+          // The side column stays slim: well under half the window.
+          final side = find.byTooltip('Hide this panel');
+          expect(side, findsOneWidget);
+          await _preview(tester, '$name-$themeId-player');
+          await tester.tap(side);
+          await settle();
+          ok('side panel hidden in $themeId');
+          expect(find.byTooltip('Show Up next and Lyrics'), findsOneWidget);
+          await _preview(tester, '$name-$themeId-player-noside');
+        }
+        await tester.tap(find.byTooltip('Focus mode (F)'));
+        await settle();
+        expect(find.byType(FocusModeScreen), findsOneWidget);
+        ok('Focus mode in $themeId');
+        expect(find.byType(LyricLines), findsWidgets);
+        // Mouse moved: the controls show.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset(size.width / 2, size.height / 3));
+        await mouse.moveTo(Offset(size.width / 2 + 5, size.height / 3));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byTooltip('Leave focus (Esc)'), findsOneWidget);
+        await _preview(tester, '$name-$themeId-focus');
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(Panels.lyricLines.value, isFalse, reason: 'L turns lyric lines off');
+        ok('Focus without lines in $themeId');
+        await tester.pump(const Duration(seconds: 4)); // controls fade away
+        await tester.pump(const Duration(milliseconds: 400));
+        await _preview(tester, '$name-$themeId-focus-clean');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await mouse.removePointer();
+        await settle();
+        expect(find.byType(FocusModeScreen), findsNothing, reason: 'Esc leaves Focus');
+        Nav.root.currentState!.pop();
+        await settle();
+        ok('closing in $themeId');
+      }
+      Panels.playerSide.value = true;
+      Panels.lyricLines.value = false;
+      await tester.runAsync(() => app.prefs.setTheme(kThemes.first.id));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+}
+
+/// Saves the screen to `STARLOOM_PREVIEW/name.png` when that is set.
+Future<void> _preview(WidgetTester tester, String name) async {
+  final out = Platform.environment['STARLOOM_PREVIEW'];
+  if (out == null) return;
+  final view = tester.binding.renderViews.first;
+  final layer = view.debugLayer! as OffsetLayer;
+  await tester.runAsync(() async {
+    final img = await layer.toImage(Offset.zero & view.size);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    Directory(out).createSync(recursive: true);
+    File('$out/${name.replaceAll(' ', '-')}.png').writeAsBytesSync(png!.buffer.asUint8List());
   });
 }

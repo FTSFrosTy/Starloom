@@ -13,6 +13,7 @@ import '../widgets/clay.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/cover.dart';
 import '../widgets/devices.dart';
+import '../widgets/focus_mode.dart';
 import '../widgets/nav.dart';
 import '../widgets/panels.dart';
 import '../widgets/ui_fx.dart';
@@ -467,6 +468,8 @@ class PlayerBar extends StatelessWidget {
                         ..._panelToggles(context),
                         const DevicesButton(size: 21),
                         _barIcon(Icons.open_in_full_rounded, 'Full screen player', () => openNowPlaying(context), size: 19),
+                        if (MediaQuery.sizeOf(context).width >= 1250)
+                          _barIcon(Icons.center_focus_strong_rounded, 'Focus mode', () => openFocusMode(context), size: 19),
                         const SizedBox(width: 4),
                         Flexible(child: SizedBox(width: 160, child: VolumeSlider(player: player))),
                       ],
