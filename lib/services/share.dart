@@ -455,11 +455,18 @@ class ShareService extends ChangeNotifier {
   // Connecting to another phone
   // =====================================================================
 
-  Uri _uri(String host, String path, [Map<String, String>? q]) =>
-      Uri(scheme: 'http', host: host, port: kSyncPort, path: path, queryParameters: q);
+  Uri _uri(String host, String path, [Map<String, String>? q]) => SyncService.addressUri(host, path, q);
 
-  Future<Object?> _call(String host, String auth, String method, String path, {Object? body, Duration timeout = const Duration(seconds: 8)}) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+  Future<Object?> _call(
+    String host,
+    String auth,
+    String method,
+    String path, {
+    Object? body,
+    Duration timeout = const Duration(seconds: 8),
+    Duration connect = const Duration(seconds: 4),
+  }) async {
+    final client = HttpClient()..connectionTimeout = connect;
     try {
       final req = await client.openUrl(method, _uri(host, path));
       req.headers.set('x-starloom-share', auth);
@@ -482,7 +489,7 @@ class ShareService extends ChangeNotifier {
     } on FormatException {
       throw const SyncError('http', 'The other device sent something unexpected. Update Starloom on both devices.');
     } catch (_) {
-      throw const SyncError('network', 'Can\'t reach the other device. Keep Starloom open on both devices, on the same Wi-Fi.');
+      throw const SyncError('network', 'Can\'t reach the other device. Keep Starloom open on both devices, on the same Wi-Fi (or on Tailscale).');
     } finally {
       client.close(force: true);
     }
@@ -493,7 +500,9 @@ class ShareService extends ChangeNotifier {
     final mine = await SyncService.lanAddresses();
     if (mine.isEmpty) return null;
     final own = {for (final a in mine) a.address};
-    final targets = [for (final f in first) if (!own.contains(f)) f];
+    // A typed address with a :port can't be scanned (the scan uses
+    // Starloom's usual port); it was already tried directly.
+    final targets = [for (final f in first) if (!own.contains(f) && !f.contains(':')) f];
     for (final a in mine.take(3)) {
       final prefix = a.address.split('.').take(3).join('.');
       for (var i = 1; i < 255; i++) {
@@ -535,16 +544,25 @@ class ShareService extends ChangeNotifier {
     return null;
   }
 
-  /// Finds the phone showing [code] on this Wi-Fi. Returns it, or throws a
-  /// [SyncError] that says what to do.
-  Future<FoundPhone> find(String code) async {
+  /// Finds the phone showing [code] on this Wi-Fi, or at [address] if one
+  /// was typed (another device's Tailscale address, say: no Wi-Fi needed).
+  /// Returns it, or throws a [SyncError] that says what to do.
+  Future<FoundPhone> find(String code, {String? address}) async {
     code = code.replaceAll(RegExp(r'\s'), '');
     if (code.length != 6) throw const SyncError('wrong-code', 'Type the 6-digit code shown on the other device.');
+    final typed = address == null || address.trim().isEmpty ? null : SyncService.tidyAddress(address);
+    if (address != null && address.trim().isNotEmpty && typed == null) {
+      throw const SyncError('network', 'That doesn\'t look like an address. Type something like 100.101.102.103 or 192.168.1.23.');
+    }
     finding = true;
     notifyListeners();
     try {
+      if (typed != null) return await _findAt(typed, code);
       final targets = await _wifiTargets(const []);
-      if (targets == null) throw const SyncError('network', 'This device isn\'t on Wi-Fi. Join the same Wi-Fi as the other device and try again.');
+      if (targets == null) {
+        throw const SyncError('network', 'This device isn\'t on Wi-Fi. Join the same Wi-Fi as the other device, '
+            'or tap "Type an address instead" and type its Tailscale address (it shows under the code on that device).');
+      }
       var wrong = false;
       final found = await _scan<FoundPhone>(targets, (ip, ping) async {
         if (ping['sharing'] != true) return null;
@@ -576,6 +594,27 @@ class ShareService extends ChangeNotifier {
       finding = false;
       notifyListeners();
     }
+  }
+
+  /// [find] at one typed address.
+  Future<FoundPhone> _findAt(String address, String code) async {
+    final Object? hello;
+    try {
+      hello = await _call(address, code, 'GET', '/share/hello', timeout: const Duration(seconds: 6), connect: const Duration(seconds: 8));
+    } on SyncError catch (e) {
+      if (!e.unreachable) rethrow;
+      throw SyncError('network', 'Couldn\'t reach a device at $address. Check that Starloom is open there and sharing, '
+          'that the address matches the one under its code, and that Tailscale is on for both (or both are on the same Wi-Fi).');
+    }
+    final scope = hello is Map ? ShareScope.values.where((s) => s.name == hello['scope']).firstOrNull : null;
+    if (hello is! Map || scope == null) throw const SyncError('http', 'That address isn\'t a Starloom that\'s sharing.');
+    return FoundPhone(
+      address: address,
+      name: (hello['name'] as String?) ?? 'Device',
+      id: (hello['id'] as String?) ?? '',
+      scope: scope,
+      code: code,
+    );
   }
 
   /// Links with your own phone found by [find], then syncs right away.
@@ -641,7 +680,7 @@ class ShareService extends ChangeNotifier {
         }
       }
     }
-    throw SyncError('network', 'Can\'t find ${l.name}. Open Starloom on it, on the same Wi-Fi, and try again.');
+    throw SyncError('network', 'Can\'t find ${l.name}. Open Starloom on it, on the same Wi-Fi (or with Tailscale on for both), and try again.');
   }
 
   void _rename(LinkedPhone l, Object? name) {

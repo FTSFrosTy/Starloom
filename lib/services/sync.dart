@@ -69,13 +69,19 @@ class SyncService extends ChangeNotifier {
   // ---- settings ----
   bool hostEnabled = false; // PC side
   String code = '';
-  String? pcAddress; // phone side
+  String? pcAddress; // phone side: the PC's address that last worked
   String? pcCode;
+  /// Phone side: an address you typed for the PC (its Tailscale address,
+  /// say). Tried along with [pcAddress], and needs no Wi-Fi.
+  String? pcTyped;
   int? lastSyncMs;
 
   // ---- runtime ----
   HttpServer? _server;
   List<String> myAddresses = [];
+
+  /// This device's Tailscale addresses (100.64.0.0/10), if Tailscale is on.
+  List<String> myTailscale = [];
   bool busy = false;
   String? status;
   double? progress;
@@ -132,6 +138,7 @@ class SyncService extends ChangeNotifier {
       code = (raw['code'] as String?) ?? '';
       pcAddress = raw['pcAddress'] as String?;
       pcCode = raw['pcCode'] as String?;
+      pcTyped = raw['pcTyped'] as String?;
       lastSyncMs = (raw['lastSyncMs'] as num?)?.toInt();
       phoneAddress = raw['phoneAddress'] as String?;
       phoneName = raw['phoneName'] as String?;
@@ -163,6 +170,7 @@ class SyncService extends ChangeNotifier {
         'code': code,
         'pcAddress': pcAddress,
         'pcCode': pcCode,
+        'pcTyped': pcTyped,
         'lastSyncMs': lastSyncMs,
         'phoneAddress': phoneAddress,
         'phoneName': phoneName,
@@ -383,7 +391,81 @@ class SyncService extends ChangeNotifier {
   /// Works out this device's address on the Wi-Fi again (it can change).
   Future<void> refreshAddresses() async {
     myAddresses = [for (final a in await lanAddresses()) a.address];
+    myTailscale = await tailscaleAddresses();
     notifyListeners();
+  }
+
+  /// Tailscale hands out addresses from 100.64.0.0/10.
+  static bool isTailscale(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4 || parts[0] != '100') return false;
+    final b = int.tryParse(parts[1]) ?? 0;
+    return b >= 64 && b <= 127;
+  }
+
+  /// This device's Tailscale addresses, if Tailscale is on.
+  static Future<List<String>> tailscaleAddresses() async {
+    try {
+      final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      return {
+        for (final i in ifs)
+          for (final a in i.addresses)
+            if (isTailscale(a.address)) a.address,
+      }.toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Reads a typed address: "100.101.102.103", "frosty", "frosty:47811",
+  /// "http://192.168.1.23:47811/" or "[fd7a::1]:47811". Null if it isn't one.
+  static ({String host, int port})? parseAddress(String text) {
+    var t = text.trim().replaceFirst(RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://'), '');
+    final slash = t.indexOf('/');
+    if (slash >= 0) t = t.substring(0, slash);
+    if (t.isEmpty) return null;
+    String host;
+    var port = kSyncPort;
+    if (t.startsWith('[')) {
+      final end = t.indexOf(']');
+      if (end < 0) return null;
+      host = t.substring(1, end);
+      final rest = t.substring(end + 1);
+      if (rest.isNotEmpty) {
+        if (!rest.startsWith(':')) return null;
+        final n = int.tryParse(rest.substring(1));
+        if (n == null) return null;
+        port = n;
+      }
+    } else if (':'.allMatches(t).length == 1) {
+      final i = t.indexOf(':');
+      host = t.substring(0, i);
+      final n = int.tryParse(t.substring(i + 1));
+      if (n == null) return null;
+      port = n;
+    } else {
+      host = t; // a name, an IPv4 address or a bare IPv6 address
+    }
+    if (host.isEmpty || port < 1 || port > 65535) return null;
+    if (!RegExp(r'^[A-Za-z0-9.\-_:%]+$').hasMatch(host)) return null;
+    return (host: host, port: port);
+  }
+
+  /// [text] tidied into the form Starloom saves, or null if it isn't an address.
+  static String? tidyAddress(String text) {
+    final a = parseAddress(text);
+    if (a == null) return null;
+    final host = a.host.contains(':') ? '[${a.host}]' : a.host;
+    return a.port == kSyncPort ? host : '$host:${a.port}';
+  }
+
+  /// The host part of a saved address (without any :port).
+  static String hostOf(String address) => parseAddress(address)?.host ?? address;
+
+  /// A link to [path] on the Starloom at [address] (which may carry a :port).
+  static Uri addressUri(String address, String path, [Map<String, String>? q]) {
+    final a = parseAddress(address);
+    return Uri(scheme: 'http', host: a?.host ?? address, port: a?.port ?? kSyncPort, path: path, queryParameters: q);
   }
 
   /// This device's addresses on the local network, best guess first:
@@ -403,7 +485,8 @@ class SyncService extends ChangeNotifier {
       const virtualHints = ['vethernet', 'virtual', 'vmware', 'vbox', 'wsl', 'hyper-v', 'tailscale', 'zerotier', 'docker', 'loopback', 'bluetooth'];
       final virtual = virtualHints.any(n.contains);
       for (final a in i.addresses) {
-        if (a.isLoopback || a.address.startsWith('169.254')) continue;
+        // Tailscale addresses aren't on the Wi-Fi; they're shown separately.
+        if (a.isLoopback || a.address.startsWith('169.254') || isTailscale(a.address)) continue;
         var score = virtual ? 0 : 10;
         if (a.address.startsWith('192.168.')) {
           score += 3;
@@ -502,7 +585,8 @@ class SyncService extends ChangeNotifier {
   bool _lockedOut(String from) {
     final now = DateTime.now().millisecondsSinceEpoch;
     if ((_blockedUntil[from] ?? 0) > now) return true;
-    return _allBlockedUntil > now && from != peerAddress;
+    final peer = peerAddress;
+    return _allBlockedUntil > now && (peer == null || from != hostOf(peer));
   }
 
   bool lockedOut(String from) => _lockedOut(from);
@@ -674,8 +758,7 @@ class SyncService extends ChangeNotifier {
   // Phone side: talking to the PC
   // =====================================================================
 
-  Uri _uri(String path, [Map<String, String>? q, String? host]) =>
-      Uri(scheme: 'http', host: host ?? pcAddress, port: kSyncPort, path: path, queryParameters: q);
+  Uri _uri(String path, [Map<String, String>? q, String? host]) => addressUri(host ?? pcAddress ?? '', path, q);
 
   /// One request to the PC. Throws a [SyncError] with a plain message.
   Future<Object?> _call(
@@ -685,8 +768,9 @@ class SyncService extends ChangeNotifier {
     Duration timeout = const Duration(seconds: 8),
     String? host,
     String? withCode,
+    Duration connect = const Duration(seconds: 4),
   }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    final client = HttpClient()..connectionTimeout = connect;
     try {
       final req = await client.openUrl(method, _uri(path, null, host));
       req.headers.set('x-starloom-code', withCode ?? pcCode ?? '');
@@ -733,23 +817,52 @@ class SyncService extends ChangeNotifier {
     }
   }
 
-  /// Looks for Starloom on every address of this Wi-Fi (a few seconds) and
-  /// returns the PC that accepts [pairCode]. Only plain connections to
-  /// Starloom's own port; nothing is sent until a Starloom answers.
-  Future<PcSearch> findPc(String pairCode) async {
+  /// Asks the Starloom at [address] whether it's a PC with sync on that
+  /// accepts [pairCode]. Never throws: the result says what it found.
+  Future<PcSearch> _askAt(String address, String pairCode, {Duration connect = const Duration(seconds: 4)}) async {
+    try {
+      final ping = await _call('GET', '/ping', host: address, timeout: const Duration(seconds: 4), connect: connect);
+      if (ping is! Map || ping['app'] != 'starloom') return PcSearch();
+      if (ping['host'] != true) {
+        // A phone, or a PC with "Let my phone sync" off.
+        final n = ping['name'];
+        return PcSearch(syncOffOn: n is String && !n.toLowerCase().contains('iphone') ? n : null);
+      }
+      final hello = await _call('GET', '/hello', host: address, withCode: pairCode, timeout: const Duration(seconds: 5), connect: connect);
+      if (hello is Map && hello['app'] == 'starloom') return PcSearch(address: address, name: hello['name'] as String?);
+    } on SyncError catch (e) {
+      if (e.kind == 'wrong-code') return PcSearch(wrongCode: true);
+    }
+    return PcSearch();
+  }
+
+  /// Finds the PC that accepts [pairCode]: first at the addresses that
+  /// worked before or that you typed (these need no Wi-Fi, so Tailscale
+  /// works from anywhere), then on every address of this Wi-Fi (a few
+  /// seconds). Only plain connections to Starloom's own port; nothing is
+  /// sent until a Starloom answers. [tried] addresses are skipped.
+  Future<PcSearch> findPc(String pairCode, {Set<String> tried = const {}}) async {
+    var wrongCode = false;
+    String? syncOffOn;
+    for (final a in {?pcAddress, ?pcTyped}) {
+      if (tried.contains(a)) continue;
+      final r = await _askAt(a, pairCode, connect: const Duration(seconds: 6));
+      if (r.address != null) return r;
+      wrongCode |= r.wrongCode;
+      syncOffOn ??= r.syncOffOn;
+    }
     final mine = await lanAddresses();
+    if (mine.isEmpty) return PcSearch(noWifi: true, wrongCode: wrongCode, syncOffOn: syncOffOn, typed: pcTyped);
     final own = {for (final a in mine) a.address};
-    final targets = <String>[?pcAddress];
+    final skip = {...tried, ?pcAddress, ?pcTyped};
+    final targets = <String>[];
     for (final a in mine.take(3)) {
       final prefix = a.address.split('.').take(3).join('.');
       for (var i = 1; i < 255; i++) {
         final ip = '$prefix.$i';
-        if (!own.contains(ip) && !targets.contains(ip)) targets.add(ip);
+        if (!own.contains(ip) && !skip.contains(ip) && !targets.contains(ip)) targets.add(ip);
       }
     }
-    if (mine.isEmpty) return PcSearch(noWifi: true);
-    var wrongCode = false;
-    String? syncOffOn;
     for (var i = 0; i < targets.length; i += 64) {
       final open = <String>[];
       await Future.wait([
@@ -759,22 +872,13 @@ class SyncService extends ChangeNotifier {
           }),
       ]);
       for (final ip in open) {
-        try {
-          final ping = await _call('GET', '/ping', host: ip, timeout: const Duration(seconds: 3));
-          if (ping is! Map || ping['app'] != 'starloom') continue;
-          if (ping['host'] != true) {
-            // A phone, or a PC with "Let my phone sync" off.
-            if ((ping['name'] as String?) != null && !(ping['name'] as String).toLowerCase().contains('iphone')) syncOffOn ??= ping['name'] as String;
-            continue;
-          }
-          final hello = await _call('GET', '/hello', host: ip, withCode: pairCode, timeout: const Duration(seconds: 4));
-          if (hello is Map && hello['app'] == 'starloom') return PcSearch(address: ip, name: hello['name'] as String?);
-        } on SyncError catch (e) {
-          if (e.kind == 'wrong-code') wrongCode = true;
-        }
+        final r = await _askAt(ip, pairCode);
+        if (r.address != null) return r;
+        wrongCode |= r.wrongCode;
+        syncOffOn ??= r.syncOffOn;
       }
     }
-    return PcSearch(wrongCode: wrongCode, syncOffOn: syncOffOn);
+    return PcSearch(wrongCode: wrongCode, syncOffOn: syncOffOn, typed: pcTyped);
   }
 
   /// PC side: the phone's address changed (new Wi-Fi lease). Ask around
@@ -815,35 +919,40 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<Map<String, Object?>> _hello(String host, String pairCode) async {
-    final hello = await _call('GET', '/hello', host: host, withCode: pairCode, timeout: const Duration(seconds: 4));
+    final hello = await _call('GET', '/hello',
+        host: host, withCode: pairCode, timeout: const Duration(seconds: 5), connect: const Duration(seconds: 6));
     if (hello is! Map || hello['app'] != 'starloom') throw const SyncError('http', 'That address isn\'t Starloom on a PC.');
     return hello.cast<String, Object?>();
   }
 
+  static const badAddress = 'That doesn\'t look like an address. Type something like 100.101.102.103 or 192.168.1.23 '
+      '(add :port only if you changed it).';
+
   /// Saves the PC's address + code after checking they work. With no
-  /// address, looks for the PC on the Wi-Fi.
+  /// address, looks for the PC on the Wi-Fi. A typed address (like the
+  /// PC's Tailscale address) is remembered and needs no Wi-Fi.
   Future<String?> pair(String address, String pairCode) async {
     address = address.trim();
     pairCode = pairCode.replaceAll(RegExp(r'\s'), '');
     if (pairCode.isEmpty) return 'Type the pairing code shown on your PC.';
+    final typed = address.isEmpty ? null : tidyAddress(address);
+    if (address.isNotEmpty && typed == null) return badAddress;
     if (checkingPc) return null;
     checkingPc = true;
     notifyListeners();
     try {
-      final String host;
-      String? name;
-      if (address.isEmpty) {
-        final found = await findPc(pairCode);
-        if (found.address == null) return found.problem;
-        host = found.address!;
-        name = found.name;
-      } else {
-        host = address;
-        name = (await _hello(host, pairCode))['name'] as String?;
+      final found = typed == null
+          ? await findPc(pairCode)
+          : await _askAt(typed, pairCode, connect: const Duration(seconds: 8));
+      if (found.address == null) {
+        return typed == null
+            ? found.problem
+            : PcSearch(wrongCode: found.wrongCode, syncOffOn: found.syncOffOn, typed: typed, typedOnly: true).problem;
       }
-      pcAddress = host;
+      pcAddress = found.address;
+      if (typed != null) pcTyped = typed;
       pcCode = pairCode;
-      pcName = name;
+      pcName = found.name;
       await _save();
       _markPc(true);
       return null;
@@ -855,8 +964,42 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  /// Phone, already paired: reach the PC at [address] from now on (its
+  /// Tailscale address, say). Checked first and saved only if it works.
+  Future<String?> setPcAddress(String address) async {
+    final typed = tidyAddress(address);
+    if (typed == null) return badAddress;
+    if (!paired) return 'Pair with your PC first.';
+    if (checkingPc) return 'Still looking for your PC. Try again in a moment.';
+    checkingPc = true;
+    notifyListeners();
+    try {
+      final found = await _askAt(typed, pcCode!, connect: const Duration(seconds: 8));
+      if (found.address == null) {
+        return PcSearch(wrongCode: found.wrongCode, syncOffOn: found.syncOffOn, typed: typed, typedOnly: true).problem;
+      }
+      pcAddress = typed;
+      pcTyped = typed;
+      pcName = found.name ?? pcName;
+      await _save();
+      _markPc(true);
+      return null;
+    } finally {
+      checkingPc = false;
+      notifyListeners();
+    }
+  }
+
+  /// Stop trying the typed address (the Wi-Fi search still works).
+  Future<void> forgetTypedAddress() async {
+    pcTyped = null;
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> unpair() async {
     pcAddress = null;
+    pcTyped = null;
     pcCode = null;
     pcName = null;
     pcLibrary = null;
@@ -867,9 +1010,10 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Makes sure the PC answers, finding it again on the Wi-Fi if its
-  /// address changed (routers hand out new ones now and then). Throws a
-  /// [SyncError] if it can't.
+  /// Makes sure the PC answers: at the address that worked last, then at
+  /// the one you typed, then by finding it again on the Wi-Fi (routers
+  /// hand out new addresses now and then). Remembers whichever worked.
+  /// Throws a [SyncError] if it can't.
   Future<void> reachPc({bool force = false}) async {
     if (!paired) throw const SyncError('network', 'Pair with your PC first.');
     if (!force && DateTime.now().millisecondsSinceEpoch - _pcOkMs < 20000) return;
@@ -877,18 +1021,28 @@ class SyncService extends ChangeNotifier {
     checkingPc = true;
     notifyListeners();
     try {
-      try {
-        final hello = await _hello(pcAddress!, pcCode!);
-        pcName = (hello['name'] as String?) ?? pcName;
-        _markPc(true);
-        return;
-      } on SyncError catch (e) {
-        if (e.kind == 'wrong-code') {
-          _markPc(false, e.message);
-          rethrow;
+      final tried = <String>{};
+      SyncError? refused;
+      for (final a in {pcAddress!, ?pcTyped}) {
+        tried.add(a);
+        try {
+          final hello = await _hello(a, pcCode!);
+          pcName = (hello['name'] as String?) ?? pcName;
+          if (a != pcAddress) {
+            pcAddress = a;
+            await _save();
+          }
+          _markPc(true);
+          return;
+        } on SyncError catch (e) {
+          if (e.kind == 'wrong-code') refused ??= e;
         }
       }
-      final found = await findPc(pcCode!);
+      if (refused != null) {
+        _markPc(false, refused.message);
+        throw refused;
+      }
+      final found = await findPc(pcCode!, tried: tried);
       if (found.address == null) {
         final err = found.wrongCode ? SyncError.wrongCode : SyncError('network', found.problem);
         _markPc(false, err.message);
@@ -1227,8 +1381,9 @@ class SyncError implements Exception {
   factory SyncError.network(Object? cause) => SyncError(
         'network',
         Platform.isIOS
-            ? 'Can\'t reach your PC. Check that Starloom is open there with "Let my phone sync" on, and that this iPhone is on the same Wi-Fi (not cellular).'
-            : 'Can\'t reach the other device. Check that Starloom is open there and that both are on the same Wi-Fi.',
+            ? 'Can\'t reach your PC. Check that Starloom is open there with "Let my phone sync" on, and that this iPhone is on the same Wi-Fi '
+                '(or that Tailscale is on for both).'
+            : 'Can\'t reach the other device. Check that Starloom is open there and that both are on the same Wi-Fi (or on Tailscale).',
       );
 
   @override
@@ -1237,7 +1392,7 @@ class SyncError implements Exception {
 
 /// What [SyncService.findPc] found.
 class PcSearch {
-  PcSearch({this.address, this.name, this.wrongCode = false, this.syncOffOn, this.noWifi = false});
+  PcSearch({this.address, this.name, this.wrongCode = false, this.syncOffOn, this.noWifi = false, this.typed, this.typedOnly = false});
 
   final String? address;
   final String? name;
@@ -1245,12 +1400,26 @@ class PcSearch {
   final String? syncOffOn;
   final bool noWifi;
 
+  /// The address you typed, if one was tried too.
+  final String? typed;
+
+  /// Only [typed] was tried (no Wi-Fi search).
+  final bool typedOnly;
+
+  static const noWifiMessage = 'This phone isn\'t on Wi-Fi. Join the same Wi-Fi as your PC, or tap "Type an address instead" '
+      'and type your PC\'s Tailscale address (the PC shows it on its Sync screen).';
+
   /// Why nothing was found, in plain words.
   String get problem {
-    if (noWifi) return 'This phone isn\'t on Wi-Fi. Join the same Wi-Fi as your PC and try again.';
     if (wrongCode) return 'Found Starloom on your PC, but the code doesn\'t match. Check the code on the PC\'s Sync screen.';
     if (syncOffOn != null) return 'Found Starloom on $syncOffOn, but "Let my phone sync" is off there. Turn it on in Settings › Sync on the PC.';
-    return 'Couldn\'t find your PC on this Wi-Fi. Check that Starloom is open on the PC with "Let my phone sync" on, that both are on the same Wi-Fi, '
-        'and that Windows Firewall allows Starloom (Private networks). You can also type the PC\'s address instead.';
+    if (typed != null && (typedOnly || noWifi)) {
+      return 'Couldn\'t reach your PC at $typed. Check that Starloom is open on the PC with "Let my phone sync" on, '
+          'that the address matches the one on the PC\'s Sync screen, and that Tailscale is on for both devices (or both are on the same Wi-Fi).';
+    }
+    if (noWifi) return noWifiMessage;
+    return 'Couldn\'t find your PC on this Wi-Fi${typed != null ? ' or at $typed' : ''}. Check that Starloom is open on the PC with "Let my phone sync" on, '
+        'that both are on the same Wi-Fi, and that Windows Firewall allows Starloom (Private networks). '
+        'You can also type the PC\'s address instead, like its Tailscale address.';
   }
 }

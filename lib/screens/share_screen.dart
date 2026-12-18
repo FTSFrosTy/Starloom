@@ -63,6 +63,8 @@ class ShareScreen extends StatefulWidget {
 class _ShareScreenState extends State<ShareScreen> {
   final _code = TextEditingController();
   final _name = TextEditingController();
+  final _addr = TextEditingController();
+  bool _manual = false;
   String? _error;
   String? _linkError;
   final Map<String, ({List<RemoteSong> theirs, List<RemoteSong> missingHere, List<Song> missingThere})> _compared = {};
@@ -83,6 +85,7 @@ class _ShareScreenState extends State<ShareScreen> {
   void dispose() {
     _code.dispose();
     _name.dispose();
+    _addr.dispose();
     super.dispose();
   }
 
@@ -95,7 +98,7 @@ class _ShareScreenState extends State<ShareScreen> {
       builder: (context, _) => ListView(
         padding: const EdgeInsets.only(bottom: 30),
         children: [
-          const ScreenHeader(title: 'Device to device', subtitle: 'Same Wi-Fi, straight between the devices'),
+          const ScreenHeader(title: 'Device to device', subtitle: 'Same Wi-Fi or Tailscale, straight between the devices'),
           _shareCard(scope.sync, share),
           _joinCard(share),
           if (share.linked.isNotEmpty) _linkedCard(share),
@@ -164,6 +167,11 @@ class _ShareScreenState extends State<ShareScreen> {
       const SizedBox(height: 10),
       Text('CODE', style: TextStyle(color: Clay.ash, fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.w700)),
       SelectableText(share.sessionCode!, style: Clay.title(34, color: Clay.candle)),
+      const SizedBox(height: 4),
+      if (sync.myAddresses.isNotEmpty) _address('Address on this Wi-Fi', sync.myAddresses.first),
+      if (sync.myTailscale.isNotEmpty) _address('Tailscale address (works from anywhere)', sync.myTailscale.join(', ')),
+      if (sync.myAddresses.isNotEmpty || sync.myTailscale.isNotEmpty)
+        _note('Only needed if the other device taps "Type an address instead".'),
       const SizedBox(height: 6),
       if (share.visitors.isEmpty)
         _note('Waiting for the other device. Keep Starloom open here.')
@@ -186,11 +194,24 @@ class _ShareScreenState extends State<ShareScreen> {
     ], 1401);
   }
 
+  Widget _address(String label, String value) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label.toUpperCase(), style: TextStyle(color: Clay.ash, fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.w700)),
+          SelectableText(value, style: TextStyle(color: Clay.bone, fontSize: 16, fontWeight: FontWeight.w700)),
+        ]),
+      );
+
   Widget _joinCard(ShareService share) {
     return _card([
       Text('Connect to another device', style: Clay.title(24)),
       const SizedBox(height: 6),
-      Text('On the other device, tap Share here first. Then type the code it shows.', style: Clay.book(15)),
+      Text(
+          _manual
+              ? 'On the other device, tap Share here first. Then type the code and the address it shows. '
+                  'Its Tailscale address works from anywhere, even on cellular.'
+              : 'On the other device, tap Share here first. Then type the code it shows.',
+          style: Clay.book(15)),
       const SizedBox(height: 12),
       TextField(
         controller: _code,
@@ -199,18 +220,37 @@ class _ShareScreenState extends State<ShareScreen> {
         style: TextStyle(color: Clay.bone, fontSize: 20, letterSpacing: 4),
         decoration: const InputDecoration(hintText: '6-digit code', counterText: ''),
       ),
+      if (_manual) ...[
+        const SizedBox(height: 10),
+        TextField(
+          controller: _addr,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          enableSuggestions: false,
+          style: TextStyle(color: Clay.bone),
+          decoration: const InputDecoration(hintText: 'Address, like 100.101.102.103'),
+        ),
+      ],
       const SizedBox(height: 10),
-      ClayButton(
-        label: share.finding ? 'Looking on this Wi-Fi…' : 'Find it',
-        icon: Icons.wifi_find_rounded,
-        color: Clay.pumpkin,
-        seed: 44,
-        onTap: share.finding || share.busy ? null : () => _join(share),
-      ),
+      Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ClayButton(
+          label: share.finding ? (_manual ? 'Connecting…' : 'Looking on this Wi-Fi…') : (_manual ? 'Connect' : 'Find it'),
+          icon: _manual ? Icons.link_rounded : Icons.wifi_find_rounded,
+          color: Clay.pumpkin,
+          seed: 44,
+          onTap: share.finding || share.busy ? null : () => _join(share),
+        ),
+        TextButton(
+          onPressed: share.finding ? null : () => setState(() => _manual = !_manual),
+          child: Text(_manual ? 'Find it on this Wi-Fi instead' : 'Type an address instead', style: TextStyle(color: Clay.candle)),
+        ),
+      ]),
       if (share.finding)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: _note('Asking around the Wi-Fi for Starloom. This takes a few seconds.'),
+          child: _note(_manual
+              ? 'Connecting. Over Tailscale this can take a few seconds.'
+              : 'Asking around the Wi-Fi for Starloom. This takes a few seconds.'),
         ),
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: Clay.rose))),
     ], 1402);
@@ -220,7 +260,7 @@ class _ShareScreenState extends State<ShareScreen> {
     setState(() => _error = null);
     FocusScope.of(context).unfocus();
     try {
-      final found = await share.find(_code.text);
+      final found = await share.find(_code.text, address: _manual ? _addr.text : null);
       if (found.scope == ShareScope.mine) {
         final l = await share.link(found);
         _code.clear();
@@ -231,7 +271,13 @@ class _ShareScreenState extends State<ShareScreen> {
         Nav.push(FriendLibraryScreen(found: found));
       }
     } on SyncError catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) {
+        setState(() {
+          _error = e.message;
+          // No Wi-Fi: typing the other device's Tailscale address is the way in.
+          if (e.message.startsWith('This device isn\'t on Wi-Fi')) _manual = true;
+        });
+      }
     }
   }
 

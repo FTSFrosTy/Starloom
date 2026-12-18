@@ -30,6 +30,10 @@ class _SyncScreenState extends State<SyncScreen> {
   bool _manual = false;
   bool _comparing = false;
 
+  /// Paired phone: typing a new address for the PC.
+  bool _editAddr = false;
+  String? _addrError;
+
   @override
   void initState() {
     super.initState();
@@ -155,7 +159,8 @@ class _SyncScreenState extends State<SyncScreen> {
           contentPadding: EdgeInsets.zero,
           activeThumbColor: Clay.candle,
           title: Text('Let my phone sync with this PC', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
-          subtitle: Text('Works on your home Wi-Fi while Starloom is open here.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+          subtitle: Text('Works on your home Wi-Fi, or from anywhere with Tailscale, while Starloom is open here.',
+              style: TextStyle(color: Clay.ash, fontSize: 12.5)),
           value: sync.hostEnabled,
           onChanged: sync.setHostEnabled,
         ),
@@ -176,11 +181,24 @@ class _SyncScreenState extends State<SyncScreen> {
           _bigValue('Pairing code', sync.code),
           const SizedBox(height: 8),
           _smallValue(
-            'PC address (only if the phone can\'t find it)',
+            'PC address on this Wi-Fi (only if the phone can\'t find it)',
             sync.myAddresses.isEmpty
-                ? 'Not on a network'
+                ? 'Not on Wi-Fi'
                 : sync.myAddresses.first + (sync.myAddresses.length > 1 ? '   (also ${sync.myAddresses.skip(1).join(', ')})' : ''),
           ),
+          const SizedBox(height: 8),
+          if (sync.myTailscale.isNotEmpty) ...[
+            _smallValue('Tailscale address (works from anywhere)', sync.myTailscale.join(', ')),
+            const SizedBox(height: 2),
+            Text(
+              'Away from home? With Tailscale on for both, tap "Type an address instead" on the phone and type this address with the code.',
+              style: TextStyle(color: Clay.ash, fontSize: 12.5),
+            ),
+          ] else
+            Text(
+              'Away from home? Turn on Tailscale on this PC and your phone, and the address to type shows here.',
+              style: TextStyle(color: Clay.ash, fontSize: 12.5),
+            ),
           const SizedBox(height: 4),
           TextButton(
             onPressed: sync.newCode,
@@ -217,6 +235,85 @@ class _SyncScreenState extends State<SyncScreen> {
         SelectableText(value, style: TextStyle(color: Clay.bone, fontSize: 16, fontWeight: FontWeight.w700)),
       ]);
 
+  /// An IP address or a name, with an optional :port.
+  Widget _addressField(String hint) => TextField(
+        controller: _addr,
+        keyboardType: TextInputType.url,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: TextStyle(color: Clay.bone),
+        decoration: InputDecoration(hintText: hint),
+      );
+
+  /// Paired phone: set or change the address used to reach the PC.
+  List<Widget> _addressEditor(SyncService sync) {
+    final saving = sync.checkingPc;
+    if (!_editAddr) {
+      return [
+        if (sync.pcTyped != null)
+          Text('Typed address: ${sync.pcTyped}', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            onPressed: sync.busy
+                ? null
+                : () => setState(() {
+                      _addr.text = sync.pcTyped ?? '';
+                      _addrError = null;
+                      _editAddr = true;
+                    }),
+            child: Text(sync.pcTyped == null ? 'Type an address instead' : 'Change the address', style: TextStyle(color: Clay.candle)),
+          ),
+        ),
+      ];
+    }
+    return [
+      const SizedBox(height: 6),
+      Text('Type the address shown on the PC\'s Sync screen. Its Tailscale address works from anywhere, even on cellular.',
+          style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+      const SizedBox(height: 8),
+      _addressField('PC address, like 100.101.102.103'),
+      const SizedBox(height: 10),
+      Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ClayButton(
+          label: saving ? 'Connecting…' : 'Use this address',
+          icon: Icons.link_rounded,
+          color: Clay.pumpkin,
+          seed: 1304,
+          onTap: saving
+              ? null
+              : () async {
+                  setState(() => _addrError = null);
+                  FocusScope.of(context).unfocus();
+                  final err = await sync.setPcAddress(_addr.text);
+                  if (!mounted) return;
+                  setState(() {
+                    _addrError = err;
+                    if (err == null) _editAddr = false;
+                  });
+                },
+        ),
+        TextButton(
+          onPressed: saving ? null : () => setState(() => _editAddr = false),
+          child: Text('Cancel', style: TextStyle(color: Clay.ash)),
+        ),
+        if (sync.pcTyped != null)
+          TextButton(
+            onPressed: saving
+                ? null
+                : () async {
+                    await sync.forgetTypedAddress();
+                    if (mounted) setState(() => _editAddr = false);
+                  },
+            child: Text('Just use Wi-Fi', style: TextStyle(color: Clay.ash)),
+          ),
+      ]),
+      if (_addrError != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_addrError!, style: TextStyle(color: Clay.rose))),
+      const SizedBox(height: 6),
+    ];
+  }
+
   Widget _phone(SyncService sync) {
     if (!sync.paired) {
       final finding = sync.checkingPc;
@@ -224,8 +321,11 @@ class _SyncScreenState extends State<SyncScreen> {
         Text('Pair with your PC', style: Clay.title(24)),
         const SizedBox(height: 6),
         Text(
-          'On the PC: Starloom › Settings › Open sync › turn on "Let my phone sync". Type the code it shows. '
-          'Keep this iPhone on the same Wi-Fi as the PC.',
+          _manual
+              ? 'On the PC: Starloom › Settings › Open sync › turn on "Let my phone sync". Type the code and the address it shows. '
+                  'Its Tailscale address works from anywhere, even on cellular.'
+              : 'On the PC: Starloom › Settings › Open sync › turn on "Let my phone sync". Type the code it shows. '
+                  'Keep this iPhone on the same Wi-Fi as the PC.',
           style: Clay.book(15),
         ),
         const SizedBox(height: 12),
@@ -237,27 +337,26 @@ class _SyncScreenState extends State<SyncScreen> {
         ),
         if (_manual) ...[
           const SizedBox(height: 10),
-          TextField(
-            controller: _addr,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            style: TextStyle(color: Clay.bone),
-            decoration: const InputDecoration(hintText: 'PC address, like 192.168.1.23'),
-            onChanged: (_) => setState(() {}),
-          ),
+          _addressField('PC address, like 100.101.102.103'),
         ],
         const SizedBox(height: 12),
         Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           ClayButton(
-            label: finding ? 'Looking on this Wi-Fi…' : (_manual && _addr.text.trim().isNotEmpty ? 'Connect' : 'Find my PC'),
-            icon: Icons.wifi_find_rounded,
+            label: finding ? (_manual ? 'Connecting…' : 'Looking on this Wi-Fi…') : (_manual ? 'Connect' : 'Find my PC'),
+            icon: _manual ? Icons.link_rounded : Icons.wifi_find_rounded,
             color: Clay.pumpkin,
             onTap: finding
                 ? null
                 : () async {
                     setState(() => _error = null);
+                    FocusScope.of(context).unfocus();
                     final err = await sync.pair(_manual ? _addr.text : '', _code.text);
                     if (!mounted) return;
-                    setState(() => _error = err);
+                    setState(() {
+                      _error = err;
+                      // No Wi-Fi: typing the PC's Tailscale address is the way in.
+                      if (err == PcSearch.noWifiMessage) _manual = true;
+                    });
                     if (err == null) {
                       _check(sync);
                       unawaited(sync.syncNow());
@@ -266,14 +365,17 @@ class _SyncScreenState extends State<SyncScreen> {
           ),
           TextButton(
             onPressed: finding ? null : () => setState(() => _manual = !_manual),
-            child: Text(_manual ? 'Find it for me instead' : 'Type the PC\'s address instead', style: TextStyle(color: Clay.candle)),
+            child: Text(_manual ? 'Find it on this Wi-Fi instead' : 'Type an address instead', style: TextStyle(color: Clay.candle)),
           ),
         ]),
         if (finding)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('Asking around the Wi-Fi for Starloom. This takes a few seconds. '
-                'If iPhone asks to find devices on your local network, tap Allow.',
+            child: Text(
+                _manual
+                    ? 'Connecting to your PC. Over Tailscale this can take a few seconds.'
+                    : 'Asking around the Wi-Fi for Starloom. This takes a few seconds. '
+                        'If iPhone asks to find devices on your local network, tap Allow.',
                 style: TextStyle(color: Clay.ash, fontSize: 12.5)),
           ),
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: Clay.rose))),
@@ -309,6 +411,8 @@ class _SyncScreenState extends State<SyncScreen> {
                         _missingHere = null;
                         _missingThere = null;
                         _error = null;
+                        _editAddr = false;
+                        _addrError = null;
                       });
                     }
                   },
@@ -316,6 +420,7 @@ class _SyncScreenState extends State<SyncScreen> {
           ),
         ]),
         status,
+        ..._addressEditor(sync),
         Text(
           sync.lastSyncMs == null
               ? 'Playlists and likes sync by themselves each time you open Starloom.'

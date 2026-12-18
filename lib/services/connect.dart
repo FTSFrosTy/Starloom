@@ -429,7 +429,7 @@ class ConnectService extends ChangeNotifier {
     if (addr == null || code == null) throw const SyncError('network', 'Not paired yet. Pair your phone and PC in Settings › Sync.');
     final client = HttpClient()..connectionTimeout = Duration(milliseconds: (timeout * 1000).round());
     try {
-      final req = await client.openUrl(method, Uri(scheme: 'http', host: addr, port: kSyncPort, path: path));
+      final req = await client.openUrl(method, SyncService.addressUri(addr, path));
       req.headers.set('x-starloom-code', code);
       if (body != null) {
         req.headers.contentType = ContentType.json;
@@ -453,7 +453,7 @@ class ConnectService extends ChangeNotifier {
 
   String get _unreachable => _sync.isHostPlatform
       ? 'Can\'t reach your iPhone. Open Starloom on it (same Wi-Fi) and try again.'
-      : 'Can\'t reach your PC. Check that Starloom is open there with "Let my phone sync" on, and that this iPhone is on the same Wi-Fi.';
+      : 'Can\'t reach your PC. Check that Starloom is open there with "Let my phone sync" on, and that this iPhone is on the same Wi-Fi (or that Tailscale is on for both).';
 
   Future<PeerStatus?> checkPeer() async {
     if (!hasPeer) return null;
@@ -539,7 +539,7 @@ class ConnectService extends ChangeNotifier {
       if (code == null) continue;
       final s = Song(
         id: 'peer::${r.key}',
-        path: Uri(scheme: 'http', host: sender, port: kSyncPort, path: '/file', queryParameters: {'key': r.key, 'code': code}).toString(),
+        path: SyncService.addressUri(sender, '/file', {'key': r.key, 'code': code}).toString(),
         title: r.title,
         artist: r.artist,
         album: r.album,
