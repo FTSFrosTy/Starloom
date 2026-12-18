@@ -606,7 +606,8 @@ class ShareService extends ChangeNotifier {
       throw SyncError('network', 'Couldn\'t reach a device at $address. Check that Starloom is open there and sharing, '
           'that the address matches the one under its code, and that Tailscale is on for both (or both are on the same Wi-Fi).');
     }
-    final scope = hello is Map ? ShareScope.values.where((s) => s.name == hello['scope']).firstOrNull : null;
+    final wanted = hello is Map ? hello['scope'] : null;
+    final scope = ShareScope.values.where((s) => s.name == wanted).firstOrNull;
     if (hello is! Map || scope == null) throw const SyncError('http', 'That address isn\'t a Starloom that\'s sharing.');
     return FoundPhone(
       address: address,
