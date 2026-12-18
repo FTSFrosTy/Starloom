@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/models.dart' show Song;
 import 'lyrics_align.dart';
+import 'storage.dart' show AppendLog, decodeJsonFileOffThread, encodeJsonOffThread;
 
 /// Times plain lyrics (ones without LRCLIB timing) to the song, on this PC.
 ///
@@ -67,7 +68,7 @@ class AutoLyrics extends ChangeNotifier {
     _file = File(p.join(dir, 'lyrics_autotime.json'));
     try {
       if (await _file!.exists()) {
-        final raw = jsonDecode(await _file!.readAsString());
+        final raw = await decodeJsonFileOffThread(_file!.path);
         if (raw is Map) {
           enabled = raw['on'] == true;
           final d = raw['done'];
@@ -86,7 +87,7 @@ class AutoLyrics extends ChangeNotifier {
     _saveTimer = Timer(const Duration(seconds: 2), () async {
       try {
         final tmp = File('${_file!.path}.tmp');
-        await tmp.writeAsString(jsonEncode({'on': enabled, 'done': _done, 'plain': _plain.toList()}));
+        await tmp.writeAsString(await encodeJsonOffThread({'on': enabled, 'done': _done, 'plain': _plain.toList()}, big: _done.length > 50));
         await tmp.rename(_file!.path);
       } catch (_) {}
     });
@@ -95,12 +96,10 @@ class AutoLyrics extends ChangeNotifier {
   void _log(String line) {
     final dir = _dir;
     if (dir == null) return;
-    try {
-      final f = File(p.join(dir, 'lyrics_autotime.log'));
-      if (f.existsSync() && f.lengthSync() > 512 * 1024) f.writeAsStringSync('');
-      f.writeAsStringSync('${DateTime.now().toIso8601String()} $line\n', mode: FileMode.append);
-    } catch (_) {}
+    (_logFile ??= AppendLog(p.join(dir, 'lyrics_autotime.log'), maxBytes: 512 * 1024)).add('${DateTime.now().toIso8601String()} $line');
   }
+
+  AppendLog? _logFile;
 
   String get _exe => p.join(p.dirname(Platform.resolvedExecutable), 'whisper', 'whisper-cli.exe');
   File get _model => File(p.join(_dir!, 'models', _modelName));
@@ -350,8 +349,12 @@ class AutoLyrics extends ChangeNotifier {
     notifyListeners();
     final found = <({Song song, String plain})>[];
     final seen = <String>{};
+    var n = 0;
     for (final s in List<Song>.of(songs)) {
       if (!enabled) break;
+      // The lookups are mostly cached, so without a pause now and then the
+      // whole library would be gone through in one go, freezing a frame.
+      if (++n % 40 == 0) await Future<void>.delayed(Duration.zero);
       if (s.id.startsWith('yt:') || s.path.startsWith('http') || !seen.add(s.id)) continue;
       if (!_formats.contains(p.extension(s.path).toLowerCase())) continue;
       String? plain;
@@ -415,7 +418,10 @@ class AutoLyrics extends ChangeNotifier {
   Future<List<HeardWord>?> _listen(Song s, String plain) async {
     final file = File(s.path);
     if (!await file.exists()) return null;
-    final threads = max(2, min(8, Platform.numberOfProcessors ~/ 2));
+    // A quarter of the PC's threads (2 to 4): the timing is background
+    // work, and using half the CPU (up to 8 threads) made the app and
+    // everything else feel slow while a whole library was being timed.
+    final threads = max(2, min(4, Platform.numberOfProcessors ~/ 4));
     // The hint helps it spell names and slang like the lyrics do. Plain
     // ASCII only, since it goes on the command line.
     final hint = lyricsHint(plain).replaceAll(RegExp(r'[^\x20-\x7e]'), '').replaceAll('"', '');
@@ -476,7 +482,8 @@ class AutoLyrics extends ChangeNotifier {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        r'(Get-Process -Id $env:SL_PID).PriorityClass = "BelowNormal"',
+        // Idle: it only gets the CPU time nothing else wants.
+        r'(Get-Process -Id $env:SL_PID).PriorityClass = "Idle"',
       ], environment: {'SL_PID': '$pid'});
     } catch (_) {}
   }

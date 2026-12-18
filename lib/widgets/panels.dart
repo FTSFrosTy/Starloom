@@ -462,8 +462,45 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
   late final List<GlobalKey> _keys = List.generate(widget.lines.length, (_) => GlobalKey());
   int _shown = -1;
 
+  /// The lit line and whether this song is the one playing. The song's
+  /// position comes many times a second, but the lines only need building
+  /// again when the lit line changes.
+  int _at = -1;
+  bool _live = false;
+  PlayerService? _player;
+  StreamSubscription<Duration>? _pos;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final player = AppScope.of(context).player;
+    if (identical(player, _player)) return;
+    _player?.removeListener(_onPlayer);
+    _pos?.cancel();
+    _player = player;
+    player.addListener(_onPlayer);
+    _pos = player.positionStream.listen(_onPosition);
+    _onPosition(player.position);
+  }
+
+  void _onPlayer() => _onPosition(_player!.position);
+
+  void _onPosition(Duration d) {
+    final player = _player;
+    if (player == null || !mounted) return;
+    final live = player.current?.id == widget.song.id;
+    final at = live ? _lineAt(d.inMilliseconds) : -1;
+    if (at == _at && live == _live) return;
+    setState(() {
+      _at = at;
+      _live = live;
+    });
+  }
+
   @override
   void dispose() {
+    _player?.removeListener(_onPlayer);
+    _pos?.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -492,41 +529,36 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
 
   @override
   Widget build(BuildContext context) {
-    final player = AppScope.of(context).player;
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
-      builder: (context, snap) {
-        final live = player.current?.id == widget.song.id;
-        final at = live ? _lineAt((snap.data ?? player.position).inMilliseconds) : -1;
-        if (live) _follow(at);
-        return SingleChildScrollView(
-          controller: _scroll,
-          padding: const EdgeInsets.symmetric(vertical: 24),
-          child: Column(children: [
-            for (var i = 0; i < widget.lines.length; i++)
-              GestureDetector(
-                key: _keys[i],
-                behavior: HitTestBehavior.opaque,
-                onTap: live ? () => player.seek(Duration(milliseconds: widget.lines[i].ms)) : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 200),
-                    style: TextStyle(
-                      color: !live || i == at ? Clay.bone : Clay.bone.withValues(alpha: i < at ? 0.38 : 0.55),
-                      fontSize: i == at ? 19 : 17,
-                      height: 1.45,
-                      fontWeight: i == at ? FontWeight.w800 : FontWeight.w600,
-                    ),
-                    child: Text(widget.lines[i].text.isEmpty ? '♪' : widget.lines[i].text, textAlign: TextAlign.center),
-                  ),
+    final player = _player ?? AppScope.of(context).player;
+    final live = _live;
+    final at = _at;
+    if (live) _follow(at);
+    return SingleChildScrollView(
+      controller: _scroll,
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(children: [
+        for (var i = 0; i < widget.lines.length; i++)
+          GestureDetector(
+            key: _keys[i],
+            behavior: HitTestBehavior.opaque,
+            onTap: live ? () => player.seek(Duration(milliseconds: widget.lines[i].ms)) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 200),
+                style: TextStyle(
+                  color: !live || i == at ? Clay.bone : Clay.bone.withValues(alpha: i < at ? 0.38 : 0.55),
+                  fontSize: i == at ? 19 : 17,
+                  height: 1.45,
+                  fontWeight: i == at ? FontWeight.w800 : FontWeight.w600,
                 ),
+                child: Text(widget.lines[i].text.isEmpty ? '♪' : widget.lines[i].text, textAlign: TextAlign.center),
               ),
-            if (widget.source != null) _credit(widget.source!),
-            ?widget.footer,
-          ]),
-        );
-      },
+            ),
+          ),
+        if (widget.source != null) _credit(widget.source!),
+        ?widget.footer,
+      ]),
     );
   }
 }

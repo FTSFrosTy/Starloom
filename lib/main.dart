@@ -24,6 +24,7 @@ import 'services/watch_bridge.dart';
 import 'services/updater.dart';
 import 'services/user_data.dart';
 import 'services/online_lyrics.dart';
+import 'services/perf_log.dart';
 import 'services/auto_lyrics.dart';
 import 'services/youtube_search.dart';
 import 'services/youtube_tracks.dart';
@@ -152,6 +153,15 @@ Future<void> _start() async {
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
     unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
+    // Slow frames go in perf.log (PC), with what was going on.
+    PerfLog.instance.describe = () => [
+          'theme ${prefs.themeId}',
+          if (prefs.reduceMotion) 'reduce motion',
+          if (AutoLyrics.instance.workingOn != null) 'timing lyrics',
+          if (library.scanning) 'scanning',
+          if (player.playing) 'playing',
+        ].join(', ');
+    PerfLog.instance.start(File(library.artDir).parent.path);
     // Lyrics are looked up as a song starts (and the next one), so the
     // Lyrics tab shows them straight away.
     void prefetchLyrics() {
