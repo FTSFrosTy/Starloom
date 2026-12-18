@@ -17,6 +17,7 @@ import '../theme/palette.dart';
 import 'clay.dart';
 import 'context_menu.dart';
 import 'cover.dart';
+import 'music_video.dart';
 import 'nav.dart';
 import 'scenery.dart';
 import 'song_tile.dart';
@@ -33,6 +34,13 @@ class Panels {
   static final ValueNotifier<bool> leftCollapsed = ValueNotifier(false);
   static final ValueNotifier<bool> rightOpen = ValueNotifier(true);
   static final ValueNotifier<RightTab> rightTab = ValueNotifier(RightTab.nowPlaying);
+
+  /// Full player on PC: the Up next / Lyrics column beside it.
+  static final ValueNotifier<bool> playerSide = ValueNotifier(true);
+
+  /// A couple of slim lyric lines over the visuals (full player, Focus
+  /// and the full-screen visualizer) instead of a lyrics panel.
+  static final ValueNotifier<bool> lyricLines = ValueNotifier(false);
 
   /// Player-bar buttons: open the panel on [tab], or close it if it's
   /// already showing that tab (Spotify does the same).
@@ -243,10 +251,29 @@ class LyricsView extends StatefulWidget {
   State<LyricsView> createState() => _LyricsViewState();
 }
 
-typedef _Lyrics = ({String text, List<LrcLine> lines, String? source});
+/// A song's lyrics: the plain text, its timed lines (empty when untimed)
+/// and where they came from (null = the file itself).
+typedef SongLyrics = ({String text, List<LrcLine> lines, String? source});
+
+/// Looks up [s]'s lyrics like the Lyrics view does: the file's own (a
+/// matching .lrc or its tags), else online (LRCLIB, then Genius).
+Future<SongLyrics?> loadSongLyrics(Song s) async {
+  if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
+    final own = await loadLyrics(s.path).timeout(const Duration(seconds: 6), onTimeout: () => null);
+    if (own != null) {
+      final text = plainLyrics(own);
+      if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
+    }
+  }
+  // No timeout here: the lookup itself gives up in time, and giving up
+  // early showed "No lyrics" for songs that were found a moment later.
+  final found = await OnlineLyrics.instance.find(s);
+  if (found == null) return null;
+  return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
+}
 
 class _LyricsViewState extends State<LyricsView> {
-  late Future<_Lyrics?> _text = _load(widget.song);
+  late Future<SongLyrics?> _text = _load(widget.song);
   Timer? _retry;
 
   @override
@@ -255,20 +282,7 @@ class _LyricsViewState extends State<LyricsView> {
     super.dispose();
   }
 
-  static Future<_Lyrics?> _load(Song s) async {
-    if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
-      final own = await loadLyrics(s.path).timeout(const Duration(seconds: 6), onTimeout: () => null);
-      if (own != null) {
-        final text = plainLyrics(own);
-        if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
-      }
-    }
-    // No timeout here: the lookup itself gives up in time, and giving up
-    // early showed "No lyrics" for songs that were found a moment later.
-    final found = await OnlineLyrics.instance.find(s);
-    if (found == null) return null;
-    return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
-  }
+  static Future<SongLyrics?> _load(Song s) => loadSongLyrics(s);
 
   @override
   void didUpdateWidget(LyricsView old) {
@@ -282,7 +296,7 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_Lyrics?>(
+    return FutureBuilder<SongLyrics?>(
       future: _text,
       builder: (context, snap) {
         final waiting = snap.connectionState != ConnectionState.done;
@@ -1247,13 +1261,17 @@ class _NowPlayingTab extends StatelessWidget {
               onMenu: song == null ? (_) {} : (at) => songMenu(context, at, song),
               child: SizedBox(
                 height: 236,
-                child: Center(
-                  child: StageCover(
-                    player: player,
-                    child: ClayRecord(
-                      spinning: player.playing,
-                      seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
-                      cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                // The song's music video in place of the record, when it has one.
+                child: MusicVideoStage(
+                  compact: true,
+                  child: Center(
+                    child: StageCover(
+                      player: player,
+                      child: ClayRecord(
+                        spinning: player.playing,
+                        seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
+                        cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                      ),
                     ),
                   ),
                 ),

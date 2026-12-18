@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
 
 import '../models/models.dart' show Song;
@@ -13,6 +13,9 @@ import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/devices.dart';
+import '../widgets/focus_mode.dart';
+import '../widgets/lyric_lines.dart';
+import '../widgets/music_video.dart';
 import '../widgets/panels.dart';
 import '../widgets/ui_fx.dart';
 import '../widgets/nav.dart';
@@ -35,6 +38,37 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   double _dragY = 0;
 
   void _close() => Navigator.of(context).pop();
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  /// F: Focus mode. L: lyric lines. Only while this screen is on top and
+  /// nobody is typing.
+  bool _onKey(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || ModalRoute.of(context)?.isCurrent != true) return false;
+    final kb = HardwareKeyboard.instance;
+    if (kb.isControlPressed || kb.isMetaPressed || kb.isAltPressed) return false;
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx != null && focusCtx.findAncestorWidgetOfExactType<EditableText>() != null) return false;
+    if (e.logicalKey == LogicalKeyboardKey.keyF) {
+      openFocusMode(context);
+      return true;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.keyL) {
+      Panels.lyricLines.value = !Panels.lyricLines.value;
+      return true;
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +122,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                   ]),
                                 ),
                               ),
+                              if (side) _LyricLinesButton(),
+                              IconButton(
+                                tooltip: 'Focus mode (F)',
+                                icon: Icon(Icons.center_focus_strong_rounded, color: Clay.bone),
+                                onPressed: () => openFocusMode(context),
+                              ),
                               if (song != null) _MoreMenu(song: song, onNavigate: _close) else const SizedBox(width: 48),
                             ],
                           ),
@@ -104,6 +144,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                     ? LyricsView(key: ValueKey('ly-${song.id}'), song: song)
                                     : RightClick(
                                         onMenu: (at) => song == null ? null : songMenu(context, at, song),
+                                        // The song's music video in place of the record, when it has one.
+                                        child: MusicVideoStage(
                                         child: Center(
                                         child: StageCover(
                                           player: player,
@@ -115,10 +157,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                         ),
                                       ),
                                       ),
+                                      ),
                               ),
                               ),
                             ),
                           ),
+                          if (side && song != null)
+                            ValueListenableBuilder<bool>(
+                              valueListenable: Panels.lyricLines,
+                              builder: (context, on, _) => !on || (_lyrics && Panels.playerSide.value)
+                                  ? const SizedBox.shrink()
+                                  : Padding(
+                                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                                      child: LyricLines(key: ValueKey('lines-${song.id}'), song: song, size: 22),
+                                    ),
+                            ),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             child: Row(
@@ -209,14 +262,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   ),
                 );
                 if (!side) return Center(child: main);
-                return Row(children: [
-                  Expanded(flex: 5, child: Center(child: main)),
-                  Expanded(
-                    flex: 4,
+                // The Up next / Lyrics column is a slim fixed width (it used
+                // to take almost half the window and hide the visuals), see-
+                // through over visualizer backgrounds, and can be hidden.
+                final visualBg = backgroundIsVisualizer(Clay.current);
+                return ValueListenableBuilder<bool>(
+                  valueListenable: Panels.playerSide,
+                  builder: (context, open, _) => Row(children: [
+                  Expanded(child: Center(child: main)),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.centerRight,
+                    child: !open
+                        ? const SizedBox(height: double.infinity)
+                        : SizedBox(
+                    width: (box.maxWidth * 0.3).clamp(340.0, 430.0),
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 16, 24, 16),
+                      padding: const EdgeInsets.fromLTRB(0, 16, 20, 16),
                       child: ClayBox(
-                        color: Clay.panel.withValues(alpha: 0.92),
+                        color: Clay.panel.withValues(alpha: visualBg ? 0.62 : 0.92),
                         seed: 4242,
                         squareness: 6,
                         wobble: 0.5,
@@ -225,7 +290,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       ),
                     ),
                   ),
-                ]);
+                  ),
+                ]),
+                );
               }),
             ),
           ),
@@ -377,6 +444,33 @@ class _Controls extends StatelessWidget {
 }
 
 
+/// PC header buttons: slim lyric lines over the visuals, and the side
+/// panel (Up next / Lyrics) back when it's hidden.
+class _LyricLinesButton extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([Panels.lyricLines, Panels.playerSide]),
+      builder: (context, _) {
+        final lines = Panels.lyricLines.value;
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            tooltip: lines ? 'Hide lyric lines (L)' : 'Lyric lines over the visuals (L)',
+            icon: Icon(Icons.subtitles_rounded, color: lines ? Clay.candle : Clay.bone),
+            onPressed: () => Panels.lyricLines.value = !lines,
+          ),
+          if (!Panels.playerSide.value)
+            IconButton(
+              tooltip: 'Show Up next and Lyrics',
+              icon: Icon(Icons.view_sidebar_rounded, color: Clay.bone),
+              onPressed: () => Panels.playerSide.value = true,
+            ),
+        ]);
+      },
+    );
+  }
+}
+
 /// Wide windows: the full player gets a column for the queue or lyrics
 /// beside it instead of empty space.
 class _SideColumn extends StatelessWidget {
@@ -400,7 +494,17 @@ class _SideColumn extends StatelessWidget {
           ),
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [tab('Up next', !lyrics, () => onLyrics(false)), tab('Lyrics', lyrics, () => onLyrics(true))]),
+      Row(children: [
+        tab('Up next', !lyrics, () => onLyrics(false)),
+        tab('Lyrics', lyrics, () => onLyrics(true)),
+        const Spacer(),
+        IconButton(
+          tooltip: 'Hide this panel',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.close_rounded, color: Clay.ash, size: 20),
+          onPressed: () => Panels.playerSide.value = false,
+        ),
+      ]),
       const SizedBox(height: 10),
       Expanded(
         child: lyrics

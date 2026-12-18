@@ -9,6 +9,7 @@ import '../widgets/cover.dart';
 import '../widgets/nav.dart';
 import '../widgets/youtube_panel.dart';
 import 'collection_screens.dart';
+import 'guess_screen.dart';
 import 'home_shell.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -123,13 +124,23 @@ class HomeScreen extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: ClayButton(
-                  label: 'Play a YouTube link',
-                  icon: Icons.smart_display_rounded,
-                  color: Clay.plum,
-                  seed: 37,
-                  onTap: () => showPlayYouTubeLink(context),
-                ),
+                child: Wrap(spacing: 10, runSpacing: 10, children: [
+                  ClayButton(
+                    label: 'Play a YouTube link',
+                    icon: Icons.smart_display_rounded,
+                    color: Clay.plum,
+                    seed: 37,
+                    onTap: () => showPlayYouTubeLink(context),
+                  ),
+                  // Earworm, the guessing game, with your own songs.
+                  ClayButton(
+                    label: 'Guess the song',
+                    icon: Icons.hearing_rounded,
+                    color: Clay.plum,
+                    seed: 43,
+                    onTap: () => openGuessGame(),
+                  ),
+                ]),
               ),
             ),
             Padding(

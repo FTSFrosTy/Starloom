@@ -13,6 +13,7 @@ import 'services/beat.dart';
 import 'services/cover_finder.dart';
 import 'services/eq.dart';
 import 'services/library.dart';
+import 'services/music_videos.dart';
 import 'services/player_service.dart';
 import 'services/party.dart';
 import 'services/playlists.dart';
@@ -155,6 +156,7 @@ Future<void> _start() async {
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
     await SpotifyTracks.instance.init(storage, library, player, playlists);
+    await MusicVideos.instance.init(storage, player);
     unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
     // Slow frames go in perf.log (PC), with what was going on.
     PerfLog.instance.describe = () => [

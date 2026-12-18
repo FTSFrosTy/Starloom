@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../screens/collection_screens.dart';
+import '../screens/guess_screen.dart';
 import '../services/app_scope.dart';
 import '../theme/clay_shapes.dart';
 import '../theme/palette.dart';
@@ -66,6 +67,7 @@ Future<void> songsMenu(BuildContext context, Offset at, List<Song> songs,
       }
     }, false),
     (Icons.playlist_add_rounded, 'Add to playlist…', () => showAddToPlaylist(context, songs), false),
+    if (songs.length >= 3) (Icons.hearing_rounded, 'Guess the song with these', () => openGuessGame(songs: songs, from: title), false),
     if (albumArtist != null && albumArtist.isNotEmpty) (Icons.person_rounded, 'Go to artist', () => Nav.push(ArtistScreen(name: albumArtist)), false),
     if (onPin != null) (pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded, pinned ? 'Unpin' : 'Pin to top', onPin, false),
     if (onExport != null) (Icons.ios_share_rounded, 'Export for iTunes (.m3u8)', onExport, false),

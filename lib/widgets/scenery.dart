@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Player;
 
 import '../theme/palette.dart';
 import 'clay.dart';
@@ -16,10 +17,14 @@ import 'trippy.dart';
 /// The moonlit model set behind every screen: crooked moon, twinkling
 /// stars, lumpy hills, a bare tree and a few moths, all stepping at 12 fps.
 class Backdrop extends StatelessWidget {
-  const Backdrop({super.key, required this.child, this.animate = true, this.scrim = true});
+  const Backdrop({super.key, required this.child, this.animate = true, this.scrim = true, this.player});
 
   final Widget child;
   final bool animate;
+
+  /// The player the Light Show follows (the app's own when null; the
+  /// guessing game passes its clip player).
+  final Player? player;
 
   /// Shade the scenery so text on top stays readable.
   final bool scrim;
@@ -34,7 +39,7 @@ class Backdrop extends StatelessWidget {
         if (t.backdrop == BackdropKind.lightShow) ...[
           ColoredBox(color: t.bg),
           // The light show stops with the app's animations (Reduce motion).
-          if (moving) LightShowBackground(player: context.getInheritedWidgetOfExactType<AppScope>()?.player.player),
+          if (moving) LightShowBackground(player: player ?? context.getInheritedWidgetOfExactType<AppScope>()?.player.player),
           if (scrim)
             IgnorePointer(
               child: DecoratedBox(

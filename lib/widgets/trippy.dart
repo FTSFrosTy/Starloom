@@ -5,6 +5,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+
+import '../services/app_scope.dart';
+import 'lyric_lines.dart';
+import 'panels.dart';
 import 'package:mpv_audio_kit/mpv_audio_kit.dart';
 
 import '../theme/palette.dart';
@@ -708,6 +712,9 @@ class _TrippyScreenState extends State<_TrippyScreen> {
           _step(-1);
         } else if (e.logicalKey == LogicalKeyboardKey.keyR) {
           _pick(null);
+        } else if (e.logicalKey == LogicalKeyboardKey.keyL) {
+          Panels.lyricLines.value = !Panels.lyricLines.value;
+          _poke();
         } else {
           return KeyEventResult.ignored;
         }
@@ -739,12 +746,28 @@ class _TrippyScreenState extends State<_TrippyScreen> {
                   if (mounted && t != _showing) setState(() => _showing = t);
                 },
               ),
+              const _Lines(),
               AnimatedOpacity(
                 opacity: _controls ? 1 : 0,
                 duration: const Duration(milliseconds: 250),
                 child: IgnorePointer(
                   ignoring: !_controls,
                   child: Stack(children: [
+                    Positioned(
+                      top: pad.top + 8,
+                      right: 56,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: Panels.lyricLines,
+                        builder: (context, on, _) => IconButton(
+                          tooltip: on ? 'Hide lyric lines (L)' : 'Show lyric lines (L)',
+                          onPressed: () {
+                            Panels.lyricLines.value = !on;
+                            _poke();
+                          },
+                          icon: Icon(Icons.subtitles_rounded, color: on ? Clay.candle : Colors.white, size: 28),
+                        ),
+                      ),
+                    ),
                     Positioned(
                       top: pad.top + 8,
                       right: 8,
@@ -776,6 +799,37 @@ class _TrippyScreenState extends State<_TrippyScreen> {
             ]),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Slim lyric lines over the full-screen visualizer, when turned on.
+class _Lines extends StatelessWidget {
+  const _Lines();
+
+  @override
+  Widget build(BuildContext context) {
+    // Not inside the app (e.g. a test of just this screen): no lyrics.
+    final player = context.getInheritedWidgetOfExactType<AppScope>()?.player;
+    if (player == null) return const SizedBox.shrink();
+    final wide = MediaQuery.sizeOf(context).width >= 860;
+    return ValueListenableBuilder<bool>(
+      valueListenable: Panels.lyricLines,
+      builder: (context, on, _) => ValueListenableBuilder<String?>(
+        valueListenable: player.currentId,
+        builder: (context, _, _) {
+          final song = player.current;
+          if (!on || song == null) return const SizedBox.shrink();
+          // Above the preset chips, so the two never overlap.
+          return Align(
+            alignment: const Alignment(0, 0.35),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: LyricLines(key: ValueKey(song.id), song: song, size: wide ? 34 : 24),
+            ),
+          );
+        },
       ),
     );
   }
