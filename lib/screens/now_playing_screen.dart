@@ -1,9 +1,6 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
-import 'package:mpv_audio_kit/mpv_audio_kit.dart' show Loop;
+import 'package:mpv_audio_kit/mpv_audio_kit.dart' show CoverArt, Loop;
 
 import '../models/models.dart' show Song;
 import '../scenes/stage_fx.dart';
@@ -17,11 +14,14 @@ import '../widgets/panels.dart';
 import '../widgets/ui_fx.dart';
 import '../widgets/nav.dart';
 import '../widgets/scenery.dart';
+import '../widgets/song_swipe.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/visualizer.dart';
 import 'collection_screens.dart';
 import 'eq_screen.dart';
 import 'home_shell.dart';
+
+export '../widgets/song_swipe.dart' show SwipeToSkip, swipeDirection;
 
 class NowPlayingScreen extends StatefulWidget {
   const NowPlayingScreen({super.key});
@@ -93,29 +93,42 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           ),
                           Expanded(
                             flex: 5,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
-                              child: SwipeToSkip(
-                                onNext: player.next,
-                                onPrevious: player.previousSong,
-                                child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 180),
-                                child: _lyrics && song != null && !side
-                                    ? LyricsView(key: ValueKey('ly-${song.id}'), song: song)
-                                    : RightClick(
-                                        onMenu: (at) => song == null ? null : songMenu(context, at, song),
-                                        child: Center(
-                                        child: StageCover(
-                                          player: player,
-                                          child: ClayRecord(
-                                            spinning: player.playing,
-                                            seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
-                                            cover: _coverFor(context, song, player),
+                            // Swipe the record sideways: the next song's disc
+                            // rolls in from the side you drag toward (clipped
+                            // to this column, so it never slides over the
+                            // queue beside it on a PC).
+                            child: ClipSides(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+                                child: SwipeToSkip(
+                                  player: player,
+                                  onNext: player.next,
+                                  onPrevious: player.previousSong,
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 180),
+                                    child: _lyrics && song != null && !side
+                                        ? SwipeFollow(key: ValueKey('ly-${song.id}'), child: LyricsView(song: song))
+                                        : RightClick(
+                                            key: const ValueKey('record'),
+                                            onMenu: (at) => song == null ? null : songMenu(context, at, song),
+                                            child: Center(
+                                              child: song == null
+                                                  ? StageCover(player: player, child: _record(context, null, false, null))
+                                                  : StageCover(
+                                                      player: player,
+                                                      child: AspectRatio(
+                                                        aspectRatio: 1,
+                                                        child: SongCarousel(
+                                                          roll: 0.9,
+                                                          builder: (context, s, current, embedded) =>
+                                                              _record(context, s, current && player.playing, embedded),
+                                                        ),
+                                                      ),
+                                                    ),
+                                            ),
                                           ),
-                                        ),
-                                      ),
-                                      ),
-                              ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -234,9 +247,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
-  /// Big cover from mpv if it has one, otherwise our thumbnail.
-  ImageProvider? _coverFor(BuildContext context, Song? song, PlayerService player) {
-    if (player.cover != null) return ResizeImage(player.cover!.image, width: 640);
+  /// One song's clay record (the playing one, or a neighbour sliding in).
+  Widget _record(BuildContext context, Song? song, bool spinning, CoverArt? embedded) => ClayRecord(
+        spinning: spinning,
+        seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
+        cover: _coverFor(context, song, embedded),
+      );
+
+  /// Big cover from mpv if it has one (playing song only), otherwise our
+  /// thumbnail.
+  ImageProvider? _coverFor(BuildContext context, Song? song, CoverArt? embedded) {
+    if (embedded != null) return ResizeImage(embedded.image, width: 640);
     final path = AppScope.of(context).library.artPath(song?.artKey);
     return path == null ? null : FileImage(File(path));
   }
@@ -418,72 +439,3 @@ class _SideColumn extends StatelessWidget {
   }
 }
 
-/// Which way a sideways swipe on the cover or lyrics goes: 1 = next song,
-/// -1 = the song before, 0 = not far or fast enough (springs back).
-int swipeDirection(double dx, double velocity) {
-  if (dx < -70 || velocity < -650) return 1;
-  if (dx > 70 || velocity > 650) return -1;
-  return 0;
-}
-
-/// Swipe left on the spinning record or the lyrics for the next song,
-/// right for the one before. The content follows your finger a little and
-/// springs back. Only sideways drags count, so scrolling the lyrics and
-/// swiping down to close still work.
-class SwipeToSkip extends StatefulWidget {
-  const SwipeToSkip({super.key, required this.child, required this.onNext, required this.onPrevious});
-
-  final Widget child;
-  final Future<void> Function() onNext;
-  final Future<void> Function() onPrevious;
-
-  @override
-  State<SwipeToSkip> createState() => _SwipeToSkipState();
-}
-
-class _SwipeToSkipState extends State<SwipeToSkip> {
-  double _dx = 0;
-  bool _dragging = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    // VoiceOver can't swipe the record: offer Next / Previous song in its
-    // actions rotor instead.
-    return Semantics(
-      customSemanticsActions: {
-        _nextAction: () => unawaited(widget.onNext()),
-        _previousAction: () => unawaited(widget.onPrevious()),
-      },
-      child: GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      excludeFromSemantics: true,
-      onHorizontalDragStart: (_) => setState(() => _dragging = true),
-      onHorizontalDragUpdate: (d) => setState(() => _dx = (_dx + d.delta.dx).clamp(-width / 2, width / 2)),
-      onHorizontalDragCancel: () => setState(() {
-        _dragging = false;
-        _dx = 0;
-      }),
-      onHorizontalDragEnd: (d) {
-        final go = swipeDirection(_dx, d.primaryVelocity ?? 0);
-        setState(() {
-          _dragging = false;
-          _dx = 0;
-        });
-        if (go == 0) return;
-        if (Squish.haptics) HapticFeedback.selectionClick();
-        unawaited(go > 0 ? widget.onNext() : widget.onPrevious());
-      },
-      child: AnimatedContainer(
-        duration: _dragging ? Duration.zero : const Duration(milliseconds: 220),
-        curve: Curves.easeOutBack,
-        transform: Matrix4.translationValues(_dx * 0.5, 0, 0),
-        child: Opacity(opacity: (1 - _dx.abs() / width).clamp(0.4, 1.0), child: widget.child),
-      ),
-    ),
-    );
-  }
-}
-
-const _nextAction = CustomSemanticsAction(label: 'Next song');
-const _previousAction = CustomSemanticsAction(label: 'Previous song');

@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart' show readMetadata;
 import 'package:flutter/material.dart';
+import 'package:mpv_audio_kit/mpv_audio_kit.dart' show CoverArt;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
@@ -19,6 +20,7 @@ import 'context_menu.dart';
 import 'cover.dart';
 import 'nav.dart';
 import 'scenery.dart';
+import 'song_swipe.dart';
 import 'song_tile.dart';
 import 'visualizer.dart';
 
@@ -1187,6 +1189,14 @@ class _LyricsTab extends StatelessWidget {
 class _NowPlayingTab extends StatelessWidget {
   const _NowPlayingTab({super.key});
 
+  static Widget _record(AppScope scope, Song? song, bool spinning, CoverArt? embedded) {
+    final art = scope.library.artPath(song?.artKey);
+    return ClayRecord(
+      spinning: spinning,
+      seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
+      cover: embedded != null ? ResizeImage(embedded.image, width: 480) : (art == null ? null : FileImage(File(art))),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     final scope = AppScope.of(context);
@@ -1202,7 +1212,6 @@ class _NowPlayingTab extends StatelessWidget {
         final first = player.index + 1;
         final upcoming = player.index >= 0 && first < q.length ? q.length - first : 0;
         final queued = player.queuedAhead.clamp(0, upcoming);
-        final art = scope.library.artPath(song?.artKey);
         final artist = song == null || song.artist.isEmpty ? null : scope.library.artistByName(song.artist);
         final top = <Widget>[
             if (player.playingFrom != null)
@@ -1213,15 +1222,27 @@ class _NowPlayingTab extends StatelessWidget {
               ),
             RightClick(
               onMenu: song == null ? (_) {} : (at) => songMenu(context, at, song),
+              // Drag the record sideways to skip; the next disc rolls in.
               child: SizedBox(
                 height: 236,
-                child: Center(
-                  child: StageCover(
+                child: ClipSides(
+                  child: SwipeToSkip(
                     player: player,
-                    child: ClayRecord(
-                      spinning: player.playing,
-                      seedText: song?.album.isNotEmpty == true ? song!.album : (song?.title ?? 'starloom'),
-                      cover: player.cover != null ? ResizeImage(player.cover!.image, width: 480) : (art == null ? null : FileImage(File(art))),
+                    onNext: player.next,
+                    onPrevious: player.previousSong,
+                    child: Center(
+                      child: song == null
+                          ? StageCover(player: player, child: _record(scope, null, false, null))
+                          : StageCover(
+                              player: player,
+                              child: AspectRatio(
+                                aspectRatio: 1,
+                                child: SongCarousel(
+                                  roll: 0.9,
+                                  builder: (context, s, current, embedded) => _record(scope, s, current && player.playing, embedded),
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                 ),

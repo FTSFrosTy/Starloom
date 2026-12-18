@@ -110,6 +110,17 @@ int queuedAfterMove({required int length, required int index, required int queue
   return q;
 }
 
+/// Where skipping would land from the song at [index]: the row after it
+/// and the row before it, or null when there is none. With repeat-all
+/// ([wrap]) the ends join up, like the player's next/previous do.
+({int? prev, int? next}) neighborIndexes({required int length, required int index, required bool wrap}) {
+  if (index < 0 || index >= length) return (prev: null, next: null);
+  final loops = wrap && length > 1;
+  final next = index + 1 < length ? index + 1 : (loops ? 0 : null);
+  final prev = index > 0 ? index - 1 : (loops ? length - 1 : null);
+  return (prev: prev, next: next);
+}
+
 /// The song went from its last seconds back to its start on its own
 /// (repeat-one looping), as opposed to a seek.
 bool songStartedOver(Duration before, Duration now, Duration length) {

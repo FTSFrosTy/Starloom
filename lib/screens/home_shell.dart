@@ -17,6 +17,7 @@ import '../widgets/nav.dart';
 import '../widgets/panels.dart';
 import '../widgets/ui_fx.dart';
 import '../widgets/scenery.dart';
+import '../widgets/song_swipe.dart';
 import '../widgets/visualizer.dart';
 import 'eq_screen.dart';
 import 'home_screen.dart';
@@ -274,7 +275,14 @@ class MiniPlayer extends StatelessWidget {
         final liked = scope.user.isLiked(song.id);
         return Padding(
           padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
-          child: Squish(
+          // Swipe sideways to skip (the next song slides in under your
+          // finger), flick up to open the full player, tap to open it too.
+          child: SwipeToSkip(
+            player: player,
+            onNext: player.next,
+            onPrevious: player.previousSong,
+            onSwipeUp: () => openNowPlaying(context),
+            child: Squish(
             onTap: () => openNowPlaying(context),
             // It holds its own buttons (cast, like, play).
             mergeSemantics: false,
@@ -291,17 +299,26 @@ class MiniPlayer extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Cover(artKey: song.artKey, seedText: song.album.isNotEmpty ? song.album : song.title, size: 42),
-                      const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Clay.bone)),
-                            Text(song.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Clay.ash)),
-                            const CastBanner(compact: true),
-                          ],
+                        child: SongCarousel(
+                          clip: true,
+                          gap: 24,
+                          shrink: 0.08,
+                          builder: (context, s, current, _) => Row(children: [
+                            Cover(artKey: s.artKey, seedText: s.album.isNotEmpty ? s.album : s.title, size: 42),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Clay.bone)),
+                                  Text(s.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Clay.ash)),
+                                  if (current) const CastBanner(compact: true),
+                                ],
+                              ),
+                            ),
+                          ]),
                         ),
                       ),
                       const DevicesButton(size: 22),
@@ -323,6 +340,7 @@ class MiniPlayer extends StatelessWidget {
               ),
             ),
             ),
+          ),
           ),
         );
       },
