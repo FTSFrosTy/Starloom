@@ -405,6 +405,7 @@ class Library extends ChangeNotifier {
     final before = {for (final s in _songs) s.id: s};
     final bySource = <String, List<Song>>{};
     var failed = 0;
+    var moved = false; // a kept song's absolute path changed
     try {
       for (final src in List.of(sources)) {
         final old = [for (final s in _songs) if (s.id.startsWith('${src.id}::')) s];
@@ -429,6 +430,7 @@ class Library extends ChangeNotifier {
           for (final f in found) {
             final c = cache['${src.id}::${f.rel}'];
             if (c != null && c.size == f.size && c.modifiedMs == f.modifiedMs && c.schema == kSongSchema) {
+              if (c.path != f.path) moved = true;
               c.path = f.path;
               kept.add(c);
             } else {
@@ -463,8 +465,14 @@ class Library extends ChangeNotifier {
         }
       }
       final result = [for (final src in sources) ...?bySource[src.id]];
-      _publish(bySource, result: result);
-      await _storage.write('library.json', result.map((s) => s.toJson()).toList());
+      // Nothing new (the usual case: a folder was only touched, or the
+      // app just started): keep the song list as it is, so every screen
+      // and background job that follows the library isn't redone.
+      final same = !moved && result.length == _songs.length && _sameSongs(result, _songs);
+      if (!same) {
+        _publish(bySource, result: result);
+        await _storage.write('library.json', result.map((s) => s.toJson()).toList());
+      }
       await _saveSources();
       _followMoves(before);
       status = failed > 0 ? 'Some folders couldn\'t be read. See Settings › Music folders.' : null;
@@ -474,6 +482,13 @@ class Library extends ChangeNotifier {
       scanning = false;
       notifyListeners();
     }
+  }
+
+  static bool _sameSongs(List<Song> a, List<Song> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
   }
 
   void _publish(Map<String, List<Song>> bySource, {List<Song>? result}) {
@@ -558,6 +573,11 @@ class Library extends ChangeNotifier {
   }
 
   void _onFsEvent(FileSystemEvent e) {
+    // Only attributes changed (OneDrive and other cloud folders flip a
+    // file's sync state all the time), or a folder's own times: nothing
+    // to rescan for. Adding, removing, renaming and rewriting files still
+    // count.
+    if (e is FileSystemModifyEvent && (!e.contentChanged || e.isDirectory)) return;
     final ext = p.extension(e.path).toLowerCase();
     // Audio files, or folders (no extension) being moved/deleted.
     final relevant = kAudioExtensions.contains(ext) || (ext.isEmpty && !p.basename(e.path).startsWith('.')) || e is FileSystemMoveEvent;
