@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/palette.dart';
+import 'drift_snow.dart';
 
 /// The stop-motion clock. Real claymation is shot "on twos" (12 frames a
 /// second), so every animated clay thing steps on this shared 12 fps beat
@@ -452,13 +453,13 @@ class ClayBox extends StatelessWidget {
     final trim = Clay.current.trim;
     Widget slab(int frame) => DecoratedBox(
           decoration: _SculptDecoration(kind, kind.asset(frame + seed.abs() % 3), tint, depth),
-          child: trim == Trim.none
+          child: trim == Trim.none || trim == Trim.drift
               ? Padding(padding: padding, child: child)
               : CustomPaint(foregroundPainter: TrimPainter(trim, kind.index, seed), child: Padding(padding: padding, child: child)),
         );
-    if (!boil) return RepaintBoundary(child: slab(0));
+    final piece = boil ? ListenableBuilder(listenable: StopMotion.instance, builder: (context, _) => slab(StopMotion.instance.frame ~/ 2)) : slab(0);
     return RepaintBoundary(
-      child: ListenableBuilder(listenable: StopMotion.instance, builder: (context, _) => slab(StopMotion.instance.frame ~/ 2)),
+      child: trim == Trim.drift ? DriftSlab(shape: kind.index, scaleFor: kind.scaleFor, seed: seed, depth: depth, child: piece) : piece,
     );
   }
 
@@ -534,7 +535,7 @@ class TrimPainter extends CustomPainter {
     }
 
     switch (trim) {
-      case Trim.none:
+      case Trim.none || Trim.drift:
         return;
       case Trim.brass:
         canvas.drawRRect(

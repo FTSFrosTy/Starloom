@@ -10,7 +10,7 @@ const StarTheme kSnowGlobe = StarTheme(
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
-  trim: Trim.snow,
+  trim: Trim.drift,
   bg: Color(0xFF060A14),
   bg2: Color(0xFF0C1424),
   surface: Color(0xFF1C2840),

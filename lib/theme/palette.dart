@@ -44,6 +44,10 @@ enum Trim {
 
   /// A lumpy cap of snow along the top.
   snow,
+
+  /// Deep, living snow: it builds up, and can be brushed and shaken off
+  /// (see widgets/drift_snow.dart).
+  drift,
 }
 
 /// What the app's panels, buttons and borders are made of.
