@@ -24,7 +24,9 @@ uniform vec4 uRain;    // rain amount, rain clock, lightning, sign level
 uniform vec4 uFx;      // bokeh bloom, warm 808 glow, sign glitch, lightning x
 uniform vec4 uDrive;   // travel, beats (mod 64), drop, seconds since the surge kick
 uniform vec4 uAct;     // tunnel span a, b (screen x), train progress (<0 none), wipe time
-uniform vec4 uAct2;    // surge block (0..7), car speed, 0, 0
+uniform vec4 uAct2;    // surge block (0..7), car speed, heart split, 0
+uniform vec4 uEcgX;    // the heartbeat's last four spikes: where on the line
+uniform vec4 uEcgA;    // ... and how tall (0: gone)
 
 out vec4 fragColor;
 
@@ -101,6 +103,27 @@ float sdHeart(vec2 p) {
   vec2 a = p - vec2(0.0, 1.0);
   vec2 b = p - 0.5 * max(p.x + p.y, 0.0);
   return sqrt(min(dot(a, a), dot(b, b))) * sign(p.x - p.y);
+}
+
+// The heart's crack: a zigzag from the notch (0, 1) down to the tip.
+float crackD(vec2 p) {
+  float d = sdSeg(p, vec2(0.0, 1.0), vec2(-0.10, 0.74));
+  d = min(d, sdSeg(p, vec2(-0.10, 0.74), vec2(0.08, 0.50)));
+  d = min(d, sdSeg(p, vec2(0.08, 0.50), vec2(-0.06, 0.27)));
+  return min(d, sdSeg(p, vec2(-0.06, 0.27), vec2(0.0, 0.0)));
+}
+
+// Where the crack crosses height y (for cutting the heart in two).
+float crackX(float y) {
+  if (y > 0.74) return mix(-0.10, 0.0, min((y - 0.74) / 0.26, 1.0));
+  if (y > 0.50) return mix(0.08, -0.10, (y - 0.50) / 0.24);
+  if (y > 0.27) return mix(-0.06, 0.08, (y - 0.27) / 0.23);
+  return mix(0.0, -0.06, max(y, 0.0) / 0.27);
+}
+
+vec2 rot(vec2 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
 // A neon tube at distance d (out of focus by blur): white-hot core,
@@ -205,7 +228,7 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
       float pane = mix(smoothstep(0.5, 0.0, wm) * 0.8, smoothstep(0.36, 0.30, wm), sharp);
       vec3 wc = mix(vec3(1.0, 0.60, 0.28), vec3(0.55, 0.80, 1.0), step(0.5, fract(wh * 13.7)));
       wc = mix(wc, vec3(1.0, 0.35, 0.75), sg * 0.5 * step(0.5, hb.y));
-      body += wc * lit * pane * (0.14 - fl * 0.03) * mix(0.55, 1.0, sharp) * (0.8 + 0.5 * lift + 1.6 * sg) * smoothstep(top + 0.008, top + 0.03, y) * mx;
+      body += wc * lit * pane * (0.14 - fl * 0.03) * mix(0.55, 1.0, sharp) * (0.8 + 0.5 * lift + 1.2 * sg) * smoothstep(top + 0.008, top + 0.03, y) * mx;
       // A neon trim along the roof that flares with the surge.
       if (sg > 0.01) {
         vec3 tc = hb.y > 0.5 ? vec3(1.0, 0.2, 0.62) : vec3(0.2, 0.82, 1.0);
@@ -264,80 +287,108 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
 
   float sblur = mix(0.014, 0.0015, sharp) + fog * 0.003 + px * 0.7;
   float lvl = uRain.w;
-  // The giant sign: a neon heart with a heartbeat line through it. The
-  // trace sweeps across once per beat and its spike lands on the kick;
-  // the snare makes the heart stutter; on a drop the heart breaks in two.
+  // The giant sign: a neon heart with a heartbeat monitor line through it.
+  // The trace sweeps the line once a bar and every kick writes a
+  // spike right under the trace head, so the spikes land on the kicks; the
+  // heart itself beats with the kick (it dims between them, so through a
+  // loud song it breathes rather than glares). The snare makes it stutter;
+  // a drop breaks it in two for a few seconds, then it mends.
   {
-    vec2 c = vec2(asp * mix(0.5, 0.64, wide) + 0.012 * asp * sin(travel * 0.05), mix(0.19, 0.2, wide));
-    float s = mix(0.15, 0.125, wide);
+    vec2 c = vec2(asp * mix(0.5, 0.64, wide) + 0.012 * asp * sin(travel * 0.05), mix(0.17, 0.19, wide));
+    float s = mix(0.128, 0.112, wide);
     vec2 dq = q - c;
     vec2 box = vec2(s * 1.6 + 0.07, s * 0.78 + 0.08);
     if (abs(dq.x) < box.x && abs(dq.y) < box.y) {
       float win = smoothstep(box.x, box.x - 0.05, abs(dq.x)) * smoothstep(box.y, box.y - 0.05, abs(dq.y));
       vec2 p = dq / s;
       vec2 hp = vec2(p.x, 0.56 - p.y);
-      // The two halves drift apart (and the right one sags) on a drop.
-      float split = dropA * (0.11 + 0.04 * bloom);
-      vec2 hl = hp + vec2(split, 0.0);
-      vec2 hr = hp - vec2(split, -split * 0.5);
+      float splitA = uAct2.z;
+      // The heart swells a little on each kick (about its middle).
+      float pump = bloom * play;
+      vec2 hq = (hp - vec2(0.0, 0.55)) / (1.0 + 0.05 * pump) + vec2(0.0, 0.55);
+      // Broken, the two halves fall apart: each slides out and tips away
+      // about the heart's point, the right one sagging a little lower.
+      float split = splitA * 0.115;
+      vec2 hl = rot(hq + vec2(split, 0.0), -1.6 * split);
+      vec2 hr = rot(hq - vec2(split, -split * 0.6), 1.9 * split);
       vec3 sign = vec3(0.0);
       // The heart (its own box: the halo fades out well inside it).
       float hm = 0.16 / s;
-      if (abs(hp.x) < 0.62 + split + hm && hp.y > -hm && hp.y < 1.12 + hm) {
-        float beat = 0.88 + 0.1 * bloom;
-        vec3 hcol = mix(vec3(1.0, 0.13, 0.50), vec3(1.0, 0.18, 0.32), dropA * 0.6);
+      if (abs(hq.x) < 0.62 + split + hm && hq.y > -hm && hq.y < 1.12 + hm) {
+        float beat = 0.9;
+        vec3 hcol = mix(vec3(1.0, 0.13, 0.50), vec3(1.0, 0.18, 0.32), splitA * 0.6);
         vec3 heart;
+        float hh = 0.032 * (1.0 + 0.8 * fog);
         if (split < 1e-4) {
           // Whole: one heart (the glitch drops its right half).
-          float dh = abs(sdHeart(hp)) - 0.012;
-          heart = tube(dh * s, hcol, sblur, 0.032 * (1.0 + 0.8 * fog)) * (1.0 - uFx.z * smoothstep(-0.05, 0.05, hp.x));
+          float dh = abs(sdHeart(hq)) - 0.012;
+          heart = tube(dh * s, hcol, sblur, hh) * (1.0 - uFx.z * smoothstep(-0.05, 0.05, hq.x));
         } else {
-          float dl = max(abs(sdHeart(hl)) - 0.012, hl.x);
-          float dr = max(abs(sdHeart(hr)) - 0.012, -hr.x);
-          heart = tube(dl * s, hcol, sblur, 0.032 * (1.0 + 0.8 * fog))
-              + tube(dr * s, hcol, sblur, 0.032 * (1.0 + 0.8 * fog)) * (1.0 - uFx.z);
+          // Each half: its outline up to the crack, and the jagged edge.
+          float hdl = sdHeart(hl), hdr = sdHeart(hr);
+          float sl = abs(hdl) - 0.012, sr = abs(hdr) - 0.012;
+          float jl = max(crackD(hl) - 0.012, hdl);
+          float jr = max(crackD(hr) - 0.012, hdr);
+          float dl = max(sl, hl.x - crackX(hl.y));
+          float dr = max(sr, crackX(hr.y) - hr.x);
+          // The jagged edges are dimmer than the outline (bent glass).
+          vec3 jc = hcol * vec3(1.0, 0.85, 0.95);
+          heart = tube(dl * s, hcol, sblur, hh) + tube(jl * s, jc, sblur, hh) * 0.55 * splitA
+              + (tube(dr * s, hcol, sblur, hh) + tube(jr * s, jc, sblur, hh) * 0.55 * splitA) * (1.0 - uFx.z);
         }
-        float hw = smoothstep(0.62 + split + hm, 0.62 + split + hm * 0.35, abs(hp.x))
-            * smoothstep(-hm, -hm * 0.35, hp.y) * smoothstep(1.12 + hm, 1.12 + hm * 0.35, hp.y);
-        sign += heart * beat * lvl * 0.72 * hw;
-        // The crack: a zigzag from the notch to the tip (fades as it breaks).
-        float crackOn = 1.0 - smoothstep(0.0, 0.35, dropA);
-        if (crackOn > 0.0 && abs(hp.x) < 0.1 + hm) {
-          float dz = sdSeg(hp, vec2(0.0, 1.0), vec2(-0.10, 0.74));
-          dz = min(dz, sdSeg(hp, vec2(-0.10, 0.74), vec2(0.08, 0.50)));
-          dz = min(dz, sdSeg(hp, vec2(0.08, 0.50), vec2(-0.06, 0.27)));
-          dz = min(dz, sdSeg(hp, vec2(-0.06, 0.27), vec2(0.0, 0.06)));
-          dz -= 0.008;
-          sign += tube(dz * s, vec3(1.0, 0.62, 0.86), sblur, 0.02) * crackOn * 0.6 * (1.0 - 0.7 * uFx.z) * lvl * 0.72;
+        float hw = smoothstep(0.62 + split + hm, 0.62 + split + hm * 0.35, abs(hq.x))
+            * smoothstep(-hm, -hm * 0.35, hq.y) * smoothstep(1.12 + hm, 1.12 + hm * 0.35, hq.y);
+        sign += heart * beat * lvl * 0.7 * hw;
+        // The crack: a zigzag from the notch to the tip (gone while broken;
+        // back as a scar once it mends).
+        float crackOn = 1.0 - smoothstep(0.0, 0.3, splitA);
+        if (crackOn > 0.0 && abs(hq.x) < 0.1 + hm) {
+          float dz = crackD(hq) - 0.008;
+          sign += tube(dz * s, vec3(1.0, 0.62, 0.86), sblur, 0.02) * crackOn * 0.5 * (1.0 - 0.7 * uFx.z) * lvl * beat * 0.7;
         }
       }
-      // The heartbeat line, one bent tube.
-      // The flat runs are just a distance to a line; the bends only near the middle.
-      float de = length(vec2(max(abs(hp.x) - 1.55, 0.0) + max(0.36 - abs(hp.x), 0.0), hp.y - 0.5));
-      if (abs(hp.x) < 0.36 + hm) {
-      de = min(de, sdSeg(hp, vec2(-0.34, 0.5), vec2(-0.25, 0.62)));
-      de = min(de, sdSeg(hp, vec2(-0.25, 0.62), vec2(-0.16, 0.5)));
-      de = min(de, sdSeg(hp, vec2(-0.16, 0.5), vec2(-0.09, 0.5)));
-      de = min(de, sdSeg(hp, vec2(-0.09, 0.5), vec2(-0.04, 0.32)));
-      de = min(de, sdSeg(hp, vec2(-0.04, 0.32), vec2(0.03, 1.02)));
-      de = min(de, sdSeg(hp, vec2(0.03, 1.02), vec2(0.10, 0.10)));
-      de = min(de, sdSeg(hp, vec2(0.10, 0.10), vec2(0.16, 0.5)));
-      de = min(de, sdSeg(hp, vec2(0.16, 0.5), vec2(0.27, 0.60)));
-      de = min(de, sdSeg(hp, vec2(0.27, 0.60), vec2(0.36, 0.5)));
+      // The heartbeat line: flat, with the spike nearest this pixel drawn
+      // on it (a spike is one QRS shape, its height the kick's).
+      float de = length(vec2(max(abs(hp.x) - 1.55, 0.0), hp.y - 0.5));
+      vec4 sd = abs(vec4(hp.x) - uEcgX);
+      float m01 = min(sd.x, sd.y), m23 = min(sd.z, sd.w);
+      float nx = sd.x <= sd.y ? uEcgX.x : uEcgX.y;
+      float na = sd.x <= sd.y ? uEcgA.x : uEcgA.y;
+      float nx2 = sd.z <= sd.w ? uEcgX.z : uEcgX.w;
+      float na2 = sd.z <= sd.w ? uEcgA.z : uEcgA.w;
+      if (m23 < m01) {
+        nx = nx2;
+        na = na2;
+      }
+      float sx = hp.x - nx;
+      if (abs(sx) < 0.36 + hm && na > 0.01) {
+        vec2 v = vec2(sx, hp.y - 0.5);
+        float a = na;
+        float ds = sdSeg(v, vec2(-0.36, 0.0), vec2(-0.25, 0.10 * a));
+        ds = min(ds, sdSeg(v, vec2(-0.25, 0.10 * a), vec2(-0.16, 0.0)));
+        ds = min(ds, sdSeg(v, vec2(-0.16, 0.0), vec2(-0.09, 0.0)));
+        ds = min(ds, sdSeg(v, vec2(-0.09, 0.0), vec2(-0.04, -0.18 * a)));
+        ds = min(ds, sdSeg(v, vec2(-0.04, -0.18 * a), vec2(0.03, 0.52 * a)));
+        ds = min(ds, sdSeg(v, vec2(0.03, 0.52 * a), vec2(0.10, -0.40 * a)));
+        ds = min(ds, sdSeg(v, vec2(0.10, -0.40 * a), vec2(0.16, 0.0)));
+        ds = min(ds, sdSeg(v, vec2(0.16, 0.0), vec2(0.27, 0.10 * a)));
+        ds = min(ds, sdSeg(v, vec2(0.27, 0.10 * a), vec2(0.36, 0.0)));
+        // Outside the spike's span the flat line carries on as usual.
+        de = abs(sx) < 0.36 ? ds : min(de, ds);
       }
       de -= 0.009;
-      // The trace: lit behind its head, fading; the head is white hot.
-      float sx = -1.75 + 3.5 * fract(beats + 0.5);
-      float e = sx - hp.x;
-      // Wrapped, so the lit length (and the sign's brightness) stays even.
+      // The trace: lit behind its head, fading (wrapped, so the lit length
+      // and the sign's brightness stay even); the head is white hot.
+      float hx = -1.75 + 3.5 * fract(beats * 0.25);
+      float e = hx - hp.x;
       float ew = mod(e + 0.45, 3.5) - 0.45;
-      float trail = smoothstep(-0.45, 0.05, ew) * exp(-max(ew, 0.0) * 0.9);
-      // The spike is a lot of tube in a little width: keep its swell gentle.
-      trail *= 1.0 - 0.5 * exp(-hp.x * hp.x * 30.0);
+      float trail = smoothstep(-0.45, 0.05, ew) * exp(-max(ew, 0.0) * 0.75);
+      // A spike is a lot of tube in a little width: keep its swell gentle.
+      trail *= 1.0 - 0.85 * na * exp(-sx * sx * 24.0);
       float headGlow = exp(-e * e * 120.0);
       float ends = smoothstep(1.58, 1.3, abs(hp.x));
       vec3 ecol = mix(vec3(0.16, 0.86, 1.0), vec3(0.8, 0.95, 1.0), headGlow * 0.5);
-      sign += tube(de * s, ecol, sblur, 0.014 * (1.0 + 0.6 * fog)) * (0.28 + 0.75 * trail) * ends * 0.75;
+      sign += tube(de * s, ecol, sblur, 0.014 * (1.0 + 0.6 * fog)) * (0.24 + 0.62 * trail) * ends * 0.72;
       col += sign * win;
     }
   }
@@ -371,7 +422,7 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
   vec3 bok = vec3(0.0);
   vec3 halo = vec3(0.0);
   // Narrow (phone) screens see a wider slice of the city: smaller, more lights.
-  float zoom = mix(1.35, 1.0, wide);
+  float zoom = mix(1.2, 1.0, wide);
   vec2 qb = vec2(q.x * zoom, 0.55 + (q.y - 0.55) * zoom);
   vec2 mid = vec2(asp * 0.5, 0.5);
   float halfDiag = length(vec2(asp * 0.5, 0.5));
@@ -401,11 +452,11 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
     } else if (L == 1) {
       dens = 0.5 * smoothstep(0.42, 0.7, cy) + 0.04;
     } else if (L == 2) {
-      dens = 0.6 * exp(-(cy - 0.68) * (cy - 0.68) * 30.0) + 0.07 * step(0.45, cy);
+      dens = 0.5 * exp(-(cy - 0.68) * (cy - 0.68) * 30.0) + 0.04 * step(0.45, cy);
     } else if (L == 3) {
-      dens = 0.7 * exp(-(cy - 0.63) * (cy - 0.63) * 60.0) + 0.05 * step(0.4, cy);
+      dens = 0.55 * exp(-(cy - 0.63) * (cy - 0.63) * 60.0) + 0.03 * step(0.4, cy);
     } else {
-      dens = 0.8 * exp(-(cy - 0.6) * (cy - 0.6) * 140.0) + 0.04 * step(0.5, cy);
+      dens = 0.65 * exp(-(cy - 0.6) * (cy - 0.6) * 140.0) + 0.02 * step(0.5, cy);
     }
     // Cells that can't light even in the densest cluster skip the noise.
     float liftD = 0.12 * lift * step(0.36, cy);
@@ -443,24 +494,27 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
       float tw = 0.84 + 0.16 * sin(uTime * (0.5 + s3.y) + s3.z * TAU);
       float sg = 0.0;
       if (dropA > 0.01) sg = surgeAt(cs.x / asp);
-      float react = mix(1.0, 0.65 + 0.7 * bv, play) * (1.0 + bloom * (0.06 + 0.3 * near * near)) * (1.0 + 0.35 * lift + 0.5 * sg);
+      float react = mix(1.0, 0.65 + 0.7 * bv, play) * (1.0 + bloom * (0.05 + 0.22 * near * near)) * (1.0 + 0.35 * lift + 0.3 * sg);
       // Big near discs are dimmer (their light is spread out); a few are bright.
       float hb = fract((r3.x + s3.z) * 23.17 + r3.y * 5.3);
       float br = mix(0.2, 0.62, fl / 4.0) * (0.3 + 2.6 * hb * hb * hb) * tw * react * on * smoothstep(0.15, 0.3, hb);
       br *= mix(1.0, 1.6, sharp);
       // Neighbouring lights share a hue family, so colour comes in pools.
       float pool = snoise(cw * vec2(1.4, 2.4) + 4.0);
-      vec3 lc = lightColor(fract(mix(s3.y, pool * 1.25 - 0.1, 0.62)));
+      vec3 lc = lightColor(fract(mix(s3.y, pool * 1.25 - 0.1, 0.8)));
+      // Far lights lose some colour in the haze (warm white streetlights).
+      lc = mix(lc, vec3(1.0, 0.82, 0.62) * dot(lc, vec3(0.3, 0.5, 0.2)) * 1.3, 0.35 * fl / 4.0);
       bok += lc * disc * cat * tex * br;
       // A soft halo, kept inside the cell so no edges show.
       float hd = max(0.0, 1.0 - d / 0.48);
       halo += lc * hd * hd * br * 0.16;
     }
   }
-  // Street level traffic: two lanes of drifting tail and head lights.
+  // Street level traffic: two lanes of cars, each a pair of tail (or
+  // head) lights smeared a little along the road by the speed.
   for (int k = 0; k < 2; k++) {
     float fk = float(k);
-    float sc = 11.0;
+    float sc = 9.0;
     float lane = 0.87 + fk * 0.05;
     float dir = fk * 2.0 - 1.0;
     vec2 g = vec2(q.x * sc + dir * uTime * 0.5 * (1.0 + 0.5 * uLevels.y * play) + travel * 0.22 * sc + fk * 3.3, (q.y - lane) * sc);
@@ -468,14 +522,16 @@ vec3 city(vec2 q, float sharp, float fog, float px) {
     vec2 f = fract(g) - 0.5;
     if (id.y == 0.0) {
       vec3 r3 = h32(vec2(id.x, 91.0 + fk));
-      if (r3.x < 0.5) {
+      if (r3.x < 0.42) {
         vec3 lc = fk < 0.5 ? vec3(1.0, 0.16, 0.10) : vec3(1.0, 0.86, 0.68);
-        float rad = (0.15 + 0.06 * r3.y) * mix(1.0, 0.6, sharp);
-        float d = length(f - vec2((r3.z - 0.5) * 0.3, 0.0));
-        float disc = smoothstep(rad, rad - max(rad * mix(0.12, 0.3, sharp), px * sc * 1.3), d);
-        bok += lc * disc * 0.2;
-        float hd = max(0.0, 1.0 - d / 0.4);
-        halo += lc * hd * hd * 0.05;
+        float rad = (0.06 + 0.02 * r3.y) * mix(1.0, 0.6, sharp);
+        vec2 cp = f - vec2((r3.z - 0.5) * 0.2, 0.0);
+        cp.x = abs(cp.x) - 0.21;
+        float d = length(cp * vec2(0.6, 1.0));
+        float disc = smoothstep(rad, rad - max(rad * mix(0.15, 0.3, sharp), px * sc * 1.3), d);
+        bok += lc * disc * (0.22 + 0.08 * r3.y);
+        float hd = max(0.0, 1.0 - length(cp) / 0.4);
+        halo += lc * hd * hd * 0.045;
       }
     }
   }
@@ -503,7 +559,10 @@ const float TN_YC = 0.80;  // ceiling
 const float TN_S = 2.4;    // lamp spacing: one lamp passes per beat
 
 vec2 tunnelVP() {
-  return vec2(uMisc.z * 0.5 + 0.3 * min(uMisc.z, 1.0), 0.42);
+  // Ahead-right of the window on a wide screen; nearer the middle on a
+  // phone, so the tube (not just the near wall) fills the frame.
+  float wide = smoothstep(0.5, 1.4, uMisc.z);
+  return vec2(uMisc.z * 0.5 + mix(0.06, 0.3, wide) * min(uMisc.z, 1.0), mix(0.45, 0.42, wide));
 }
 
 // A row of sodium lamps along z at L (x, y), seen at screen offset s from
