@@ -25,6 +25,9 @@ class LavaBlob {
   /// Seconds before it may merge again (after a split).
   double calm = 0;
 
+  /// Seconds it has hung almost still mid-lamp (see [LavaSim.step]).
+  double stall = 0;
+
   /// While merging: the blob this one is flowing into.
   int into = -1;
 
@@ -34,8 +37,17 @@ class LavaBlob {
   /// While budding from the pool: the area (r²) it grows to.
   double grow = 0;
 
-  /// The drop's giant: a huge blob surging up from the pool to burst.
-  bool giant = false;
+  /// Seconds left of a drop heave: the blob surges up out of the pool,
+  /// hot and swollen, pumping with every kick (see [LavaSim.boil]).
+  double heave = 0;
+
+  /// The area (r²) a heaving blob swells to.
+  double heaveArea = 0;
+
+  /// Extra radius (a fraction) while it heaves: the kick and 808 pump it.
+  double pump = 0;
+
+  bool get heaving => heave > 0;
 
   /// Seconds left of a burst fling (looser speed limits, less drag).
   double burst = 0;
@@ -53,7 +65,7 @@ class LavaBlob {
     into = from = -1;
     grow = 0;
     calm = 0;
-    giant = false;
+    heave = heaveArea = pump = stall = 0;
     burst = 0;
   }
 }
@@ -104,23 +116,21 @@ class LavaSim {
 
   int get liveCount => blobs.where((b) => b.live).length;
 
-  /// The giant's slot while one is surging up, else -1.
-  int giantIdx = -1;
-  double _giantAge = 0;
-
-  /// 1 while the giant surges, easing to 0 after it bursts.
+  /// 1 while the lamp heaves (a drop), easing to 0 after.
   double surge = 0;
 
-  /// Biggest radius the giant reaches.
-  double get rGiant => rMax * 1.8;
+  /// Drop heave: lane positions (x) still to surge up, released one per
+  /// kick, and the fallback timer if the kicks stop.
+  final List<double> _heaveQueue = [];
+  double _heaveIn = 0;
 
-  /// Biggest radius a blob may have right now.
-  double rLimit(LavaBlob b) => b.giant ? rGiant * 1.08 : rMax * 1.2;
+  /// Biggest radius a blob may have.
+  double rLimit(LavaBlob b) => rMax * 1.2;
 
   /// How many blobs the lamp wants right now.
   int target(double play, double lift, double sub) {
     if (scale > 1.3) return (3 + lift * play * 1.5).round().clamp(3, 5);
-    final n = 2.8 + 2.6 * math.min(aspect, 2.2) + lift * play * (1.2 + 1.2 * math.min(aspect, 1.0)) + sub * play * 0.6;
+    final n = 2.6 + 2.6 * math.min(aspect, 2.2) + lift * play * (0.4 + 1.2 * math.min(aspect, 1.0)) + sub * play * 0.5;
     return n.round().clamp(3, maxBlobs);
   }
 
@@ -210,8 +220,10 @@ class LavaSim {
     swell = ease(swell, 1 + 0.10 * sub + 0.04 * lift, 5);
     heatShift = ease(heatShift, 0.17 * lift + 0.07 * sub, 1.5);
     warmth = ease(warmth, lift, 1.2);
-    surge = giantIdx >= 0 ? 1.0 : ease(surge, 0, 1.2);
-    poolSwell = ease(poolSwell, 0.010 * sub + 0.008 * lift + 0.03 * surge, 3);
+    final heaving = _heaveQueue.isNotEmpty || blobs.any((b) => b.live && b.heaving);
+    surge = heaving ? ease(surge, 1, 6) : ease(surge, 0, 1.5);
+    // The pool heaves on the drop, pumping with the kicks.
+    poolSwell = ease(poolSwell, 0.010 * sub + 0.008 * lift + surge * (0.010 + 0.022 * kick), 6);
     poolWobble = ease(poolWobble, math.max(kick, 0.8 * surge), 20);
 
     if (dt <= 0) return;
@@ -224,22 +236,37 @@ class LavaSim {
     for (var i = 0; i < blobs.length; i++) {
       final b = blobs[i];
       if (!b.live) continue;
-      if (b.giant) {
-        _stepGiant(b, dt, rawDt);
-        continue;
-      }
       b.burst = math.max(0.0, b.burst - dt);
       final small = (0.065 / math.max(b.r, 0.02)).clamp(0.6, 2.2);
       final bottom = _smooth(-0.2, -0.46, b.y);
       final top = _smooth(0.0, 0.38, b.y + b.r * 0.5);
       b.heat += dt * small * (bottom * heatIn - top * (0.30 + 0.1 * sub) - 0.012 * b.heat);
       b.calm = math.max(0.0, b.calm - dt);
+      // A blob that hangs still mid-lamp for a while (heat in balance, or
+      // wedged between others) tips over: low ones warm and rise, high
+      // ones cool and sink, so nothing parks.
+      final still = b.vx * b.vx + b.vy * b.vy < 0.02 * 0.02 && b.y > -0.38 && b.y < 0.36;
+      b.stall = still ? b.stall + dt : math.max(0.0, b.stall - 2 * dt);
+      if (b.stall > 1.5) b.heat += dt * 0.35 * (b.y < 0.05 ? 1 : -1);
       b.heat = b.heat.clamp(0.0, 1.0);
 
       // Buoyancy, viscous drag, a slow wander and the walls.
       final buoy = (b.heat - 0.5) * (0.42 + 0.35 * sub);
       final wander = 0.010 * math.sin(time * (0.19 + 0.13 * b.seed) + b.seed * 40) + 0.006 * math.sin(time * 0.41 + b.seed * 17);
       var ax = wander, ay = buoy;
+      var hk = 0.0;
+      // Heaving (a drop): it swells and surges up, the push fading out
+      // over its last moments; the kick and 808 pump it.
+      if (b.heave > 0) {
+        b.heave = math.max(0.0, b.heave - dt);
+        final k = hk = _smooth(0.0, 0.5, b.heave);
+        if (b.area < b.heaveArea) b.area = b.area + (b.heaveArea - b.area) * math.min(1.0, 3.2 * dt);
+        ay += 0.6 * k;
+        b.heat = math.max(b.heat, 0.9);
+        b.pump = k * (0.05 * sub + 0.13 * kick);
+      } else {
+        b.pump = 0;
+      }
       // The vortex sweeps blobs round the middle (anticlockwise, like the
       // shader's swirl) and draws them in a little.
       if (swirl > 0) {
@@ -264,14 +291,14 @@ class LavaSim {
       b.vy *= drag;
       final vMax = 0.12 + 0.33 * flung + 0.10 * swirl;
       b.vx = b.vx.clamp(-vMax, vMax);
-      b.vy = b.vy.clamp(-0.16 - 0.3 * flung - 0.1 * swirl, 0.2 + 0.25 * flung + 0.1 * swirl);
+      b.vy = b.vy.clamp(-0.16 - 0.3 * flung - 0.1 * swirl, 0.2 + 0.25 * flung + 0.1 * swirl + 0.1 * hk);
       b.x += b.vx * dt;
       b.y += b.vy * dt;
 
       // Kick: a squash that springs back; bigger blobs wobble slower.
       if (m.kickHit) {
         final nearBulb = 0.6 + 0.4 * _smooth(0.4, -0.45, b.y);
-        b.wobV += (2.6 + 1.2 * b.seed) * (0.4 + 0.6 * _c01(m.kick)) * play * nearBulb;
+        b.wobV += (2.6 + 1.2 * b.seed) * (0.4 + 0.6 * _c01(m.kick)) * play * nearBulb * (b.heaving ? 1.6 : 1.0);
       }
       // Between kicks the wax draws itself up tall and thin with the beat,
       // the kick squashes it back.
@@ -307,12 +334,11 @@ class LavaSim {
           b.into = -1;
           continue;
         }
-        // Swallowed by the giant: fast.
-        final rate = a.giant ? 6.0 : 1.6;
+        const rate = 1.6;
         final moved = math.min(b.area, 0.006 * dt + b.area * rate * dt);
         b.area = b.area - moved;
         a.area = a.area + moved;
-        final pull = math.min(1.0, (a.giant ? 4.5 : 3.0) * dt);
+        final pull = math.min(1.0, 3.0 * dt);
         b.x += (a.x - b.x) * pull;
         b.y += (a.y - b.y) * pull;
         final avg = (a.heat * a.area + b.heat * b.area) / math.max(1e-6, a.area + b.area);
@@ -379,12 +405,12 @@ class LavaSim {
           b.vy -= ny * pull;
           continue;
         }
-        // (The giant shoulders others aside without being slowed.)
-        final push = (reach + gap - dist).clamp(0.0, 1.0) * 9.0 * dt;
-        final pa = b.giant ? 2.0 : (a.giant ? 0.0 : 1.0), pb = a.giant ? 2.0 : (b.giant ? 0.0 : 1.0);
-        // Shoved by the giant: free to get out of its way.
-        if (a.giant) b.burst = math.max(b.burst, 0.6);
-        if (b.giant) a.burst = math.max(a.burst, 0.6);
+        // (A heaving blob shoulders others aside, freeing them to get out
+        // of its way.)
+        final push = (reach + gap - dist).clamp(0.0, 1.0) * 13.0 * dt;
+        final pa = b.heaving && !a.heaving ? 1.6 : 1.0, pb = a.heaving && !b.heaving ? 1.6 : 1.0;
+        if (a.heaving) b.burst = math.max(b.burst, 0.5);
+        if (b.heaving) a.burst = math.max(a.burst, 0.5);
         a.vx -= nx * push * pa;
         a.vy -= ny * push * pa;
         b.vx += nx * push * pb;
@@ -395,10 +421,10 @@ class LavaSim {
     // Big hot blobs split (drops make it happen more).
     for (var i = 0; i < blobs.length; i++) {
       final a = blobs[i];
-      if (!a.live || a.into >= 0 || a.from >= 0 || a.grow > 0 || a.giant) continue;
+      if (!a.live || a.into >= 0 || a.from >= 0 || a.grow > 0 || a.heaving) continue;
       final big = a.r > rBase * (1.32 - 0.18 * lift);
       final chance = (big ? 0.45 : 0.0) + (a.heat > 0.6 && a.r > rBase ? 0.25 * lift + 0.15 * sub : 0.0);
-      if (chance <= 0 || giantIdx >= 0 || _rnd.nextDouble() > chance * dt) continue;
+      if (chance <= 0 || _rnd.nextDouble() > chance * dt) continue;
       if (liveCount >= target(play, lift, sub) + 1) break;
       final k = _free();
       if (k < 0) break;
@@ -420,7 +446,7 @@ class LavaSim {
     // Bud new blobs from the pool when the lamp wants more.
     _spawnIn -= dt * (1 + 1.5 * lift + sub);
     final want = target(play, lift, sub);
-    if (_spawnIn <= 0 && liveCount < want && giantIdx < 0) {
+    if (_spawnIn <= 0 && liveCount < want && _heaveQueue.isEmpty) {
       final k = _free();
       if (k >= 0) {
         final c = blobs[k];
@@ -436,10 +462,16 @@ class LavaSim {
       _spawnIn = 1.4 + 1.8 * _rnd.nextDouble();
     }
 
+    // The drop's heave: the next lane surges up on the kick (or soon
+    // after, if the kicks stop).
+    if (_heaveQueue.isNotEmpty) {
+      _heaveIn -= rawDt;
+      if ((m.kickHit && _heaveIn < 0.35) || _heaveIn <= 0) _heaveNext();
+    }
+
     // Stay inside the lamp and finite.
     for (final b in blobs) {
       if (!b.live) continue;
-      if (b.giant && !(b.x.isFinite && b.y.isFinite && b.r.isFinite)) giantIdx = -1;
       if (!(b.x.isFinite && b.y.isFinite && b.vx.isFinite && b.vy.isFinite && b.r.isFinite && b.heat.isFinite && b.wob.isFinite && b.wobV.isFinite)) {
         b.kill();
         continue;
@@ -450,170 +482,91 @@ class LavaSim {
     }
   }
 
-  /// The drop: the lamp boils. A giant blob surges up out of the pool
-  /// over the bulb (swallowing the blobs it passes low down) and bursts
-  /// into many in the middle of the lamp (see [_shedOne]).
+  /// The drop: the lamp boils. Several hot blobs heave up out of the
+  /// pool in lanes across the lamp, one on each kick, swollen and pumping
+  /// with the 808, then carry on as ordinary (big) blobs that cool, split
+  /// and sink. Nothing big parks in the middle: the lanes avoid it, and
+  /// each heave lasts under two seconds.
   void boil() {
     if (!_seeded) seed();
-    if (giantIdx >= 0) return;
-    // A blob sitting low near the middle becomes the giant, else one
-    // buds straight out of the pool.
+    if (_heaveQueue.isNotEmpty) return;
+    final n = scale > 1.3 ? 2 : (aspect < 0.8 ? 3 : 5);
+    // Lanes spread over the lamp, jittered, the middle one nudged aside;
+    // released outside-in from a random side.
+    final lanes = <double>[];
+    for (var i = 0; i < n; i++) {
+      var u = (i + 0.5) / n + (_rnd.nextDouble() - 0.5) * 0.35 / n;
+      if ((u - 0.5).abs() < 0.1) u = 0.5 + (u < 0.5 ? -0.1 : 0.1);
+      lanes.add(xMin + aspect * (0.12 + 0.76 * u.clamp(0.0, 1.0)));
+    }
+    final left = _rnd.nextBool();
+    for (var i = 0; i < n; i++) {
+      final k = i.isEven ? i ~/ 2 : n - 1 - i ~/ 2;
+      _heaveQueue.add(lanes[left ? k : n - 1 - k]);
+    }
+    _heaveNext();
+  }
+
+  void _heaveNext() {
+    if (_heaveQueue.isEmpty) return;
+    final x = _heaveQueue.removeAt(0);
+    _heaveIn = 0.55;
+    // A blob sitting low near the lane heaves, else one buds from the
+    // pool there, else (the lamp is full) the lowest blob goes.
     var k = -1;
     var best = 1e9;
     for (var i = 0; i < blobs.length; i++) {
       final b = blobs[i];
-      if (!b.live || b.into >= 0 || b.y > -0.15) continue;
-      final score = b.x.abs() / aspect + (b.y + 0.5);
+      if (!b.live || b.heaving || b.into >= 0 || b.y > -0.2) continue;
+      final dx = (b.x - x).abs();
+      if (dx > aspect * 0.18) continue;
+      final score = dx + (b.y + 0.5) * 0.5;
       if (score < best) {
         best = score;
         k = i;
       }
     }
-    if (k < 0) k = _free();
     if (k < 0) {
-      // Full: the lowest blob it is.
+      k = _free();
+      if (k >= 0) {
+        blobs[k]
+          ..kill()
+          ..live = true
+          ..x = x
+          ..y = -0.52
+          ..r = rBase * 0.55;
+      }
+    }
+    if (k < 0) {
       for (var i = 0; i < blobs.length; i++) {
         final b = blobs[i];
-        if (b.live && b.into < 0 && (k < 0 || b.y < blobs[k].y)) k = i;
+        if (b.live && !b.heaving && b.into < 0 && (k < 0 || b.y < blobs[k].y)) k = i;
       }
     }
     if (k < 0) return;
-    final g = blobs[k];
-    if (!g.live) {
-      g.kill();
-      g.live = true;
-      g.x = aspect * 0.16 * (_rnd.nextDouble() - 0.5);
-      g.y = -0.5;
-      g.r = rBase * 0.8;
-      g.vx = 0;
-    }
-    // Anything feeding or being fed from it lets go.
+    // Anything feeding it, flowing into it or being fed from it lets go.
     for (final b in blobs) {
-      if (b.from == k) b.from = -1;
+      if (b.from == k || b.into == k) {
+        b
+          ..from = -1
+          ..into = -1;
+      }
     }
+    final g = blobs[k];
+    if (g.from >= 0) blobs[g.from].calm = 0;
+    final size = rBase * (1.15 + 0.2 * _rnd.nextDouble());
     g
-      ..giant = true
       ..into = -1
       ..from = -1
       ..grow = 0
       ..heat = 1
-      ..calm = 99
+      ..calm = 3.5
       ..burst = 0
-      ..vy = math.max(g.vy, 0.06);
-    giantIdx = k;
-    _giantAge = 0;
-    _shed = -1;
-    // It swallows blobs low down until there are slots for the burst.
-    final want = _burstCount() - 1;
-    var free = blobs.where((b) => !b.live).length;
-    final low = [
-      for (var i = 0; i < blobs.length; i++)
-        if (i != k && blobs[i].live && blobs[i].into < 0 && blobs[i].grow == 0) i,
-    ]..sort((a, b) => _gDist(blobs[a], g).compareTo(_gDist(blobs[b], g)));
-    for (final i in low) {
-      if (free >= want) break;
-      final b = blobs[i];
-      if (b.from >= 0) blobs[b.from].calm = 0;
-      b
-        ..from = -1
-        ..into = k;
-      free++;
-    }
-  }
-
-  static double _gDist(LavaBlob b, LavaBlob g) => (b.x - g.x).abs() + (b.y - g.y).abs() * 0.6;
-
-  int _burstCount() => scale > 1.3 ? 4 : (aspect < 0.8 ? 6 : 7);
-
-  void _stepGiant(LavaBlob g, double dt, double rawDt) {
-    _giantAge += dt;
-    g.heat = 1;
-    final full = rGiant * rGiant;
-    if (_shed < 0) {
-      // Swells to its full size as it leaves the pool, then surges up.
-      if (g.area < full) g.area = g.area + (full - g.area) * math.min(1.0, 2.6 * dt);
-      final ay = 0.9 * _smooth(0.0, 0.35, _giantAge);
-      g.vy = (g.vy + ay * dt) * math.exp(-0.5 * dt);
-      if (g.y > -0.1 || _giantAge > 2.2) _startShedding(g);
-    } else {
-      // Bursting: it sheds blob after blob off its rim, slowing and
-      // shrinking (eased, so it never visibly pops), then is a blob again.
-      g.area = g.area + (_gArea - g.area) * math.min(1.0, 9.0 * dt);
-      g.vy = g.vy * math.exp(-1.8 * dt);
-      _shedIn -= dt;
-      if (_shedIn <= 0) _shedOne(g);
-    }
-    g.vx = (g.vx - g.x * 1.5 * dt) * math.exp(-2.0 * dt);
-    g.vy = g.vy.clamp(-0.1, 0.62);
-    g.x += g.vx * dt;
-    g.y += g.vy * dt;
-    g.wobV += (-90 * g.wob - 5.0 * g.wobV) * rawDt;
-    g.wob = (g.wob + g.wobV * rawDt).clamp(-0.28, 0.28);
-  }
-
-  // Bursting: pieces still to shed (-1 before), the area each one takes,
-  // the giant's eased-to area, seconds to the next and the first angle.
-  int _shed = -1;
-  double _piece = 0, _gArea = 0, _shedIn = 0, _shedAng = 0;
-
-  void _startShedding(LavaBlob g) {
-    // Whatever it was still swallowing goes in now.
-    for (final b in blobs) {
-      if (b.live && b.into == giantIdx) {
-        g.area = g.area + b.area;
-        b.kill();
-      }
-    }
-    final n = _burstCount();
-    _shed = n - 1;
-    _piece = g.area / n;
-    _gArea = g.area;
-    _shedIn = 0;
-    _shedAng = _rnd.nextDouble() * math.pi * 2;
-  }
-
-  /// Sheds one blob off the giant's rim, flung outward (and round with
-  /// the vortex); after the last the giant is a blob like the others.
-  void _shedOne(LavaBlob g) {
-    final k = _free();
-    if (_shed <= 0 || k < 0) {
-      _endGiant(g);
-      return;
-    }
-    _shed--;
-    _shedIn = 0.07 + 0.05 * _rnd.nextDouble();
-    // Round the rim in big steps, so pieces leave on all sides.
-    _shedAng += math.pi * 2 * 0.382 + (_rnd.nextDouble() - 0.5) * 0.4;
-    final dx = math.cos(_shedAng), dy = math.sin(_shedAng);
-    final area = _piece * (0.75 + 0.5 * _rnd.nextDouble());
-    final r = math.min(math.sqrt(area), rMax * 1.15);
-    _gArea = math.max(_gArea - r * r, _piece * 0.6);
-    final sp = 0.24 + 0.12 * _rnd.nextDouble();
-    final c = blobs[k]
-      ..kill()
-      ..live = true
-      ..r = r
-      ..x = g.x + dx * math.max(0.0, g.r - r * 0.55)
-      ..y = g.y + dy * math.max(0.0, g.r - r * 0.55)
-      ..vx = g.vx * 0.3 + dx * sp - dy * 0.10
-      ..vy = g.vy * 0.4 + dy * sp + dx * 0.10
-      ..heat = 0.72 + 0.22 * _rnd.nextDouble()
-      ..calm = 3.0
-      ..burst = 1.6
-      ..wob = -0.15;
-    c.wobV = 1.5;
-    if (_shed <= 0) _endGiant(g);
-  }
-
-  void _endGiant(LavaBlob g) {
-    giantIdx = -1;
-    _shed = -1;
-    g
-      ..giant = false
-      ..area = math.min(_gArea, math.pow(rMax * 1.15, 2).toDouble())
-      ..heat = 0.85
-      ..calm = 3.0
-      ..burst = 1.0;
+      ..heave = 1.5 + 0.3 * _rnd.nextDouble()
+      ..heaveArea = math.max(g.area, size * size)
+      ..vy = math.max(g.vy, 0.10)
+      ..wob = 0.18
+      ..wobV = 0;
   }
 
   /// A spot on the pool away from blobs already sitting low.
@@ -648,7 +601,7 @@ class LavaSim {
     for (final b in blobs) {
       if (!b.live) continue;
       final dx = x - b.x, dy = y - b.y;
-      d = math.min(d, math.sqrt(dx * dx + dy * dy) - b.r * swell);
+      d = math.min(d, math.sqrt(dx * dx + dy * dy) - b.r * swell * (1 + b.pump));
     }
     return d;
   }

@@ -162,7 +162,7 @@ class LavaScene extends Scene {
       if (i < 0) break;
       final ang = math.pi / 2 + (_rnd.nextDouble() - 0.5) * 2.0;
       if (b != null) {
-        final r = b.r * sim.swell;
+        final r = b.r * sim.swell * (1 + b.pump);
         _bx[i] = b.x + math.cos(ang) * r * 0.95;
         _by[i] = b.y + math.sin(ang) * r * 0.95;
       } else {
@@ -219,7 +219,7 @@ class LavaScene extends Scene {
       if (b.live) {
         put(b.x);
         put(b.y);
-        put(b.r * sim.swell);
+        put(b.r * sim.swell * (1 + b.pump));
         put(b.heat);
       } else {
         put(0);

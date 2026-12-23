@@ -172,40 +172,46 @@ void main() {
     expect(drop.heatShift, greaterThan(calm.heatShift));
   });
 
-  test('the drop: a giant surges up out of the pool and bursts into many blobs', () {
+  test('the drop: several hot blobs heave up in lanes, one per kick, briefly, never a giant in the middle', () {
     for (final size in const [(390.0, 844.0), (1400.0, 900.0), (132.0, 132.0)]) {
       final sim = LavaSim()..setSize(size.$1, size.$2);
       run(sim, 6, trap);
-      final before = sim.liveCount;
       sim.boil();
-      expect(sim.giantIdx, greaterThanOrEqualTo(0));
-      final g = sim.blobs[sim.giantIdx];
-      final y0 = g.y;
-      var maxR = 0.0, maxY = y0;
-      final m = LavaInput();
-      for (var k = 0; k < 60 * 4 && sim.giantIdx >= 0; k++) {
-        m
-          ..dt = 1 / 60
-          ..play = 1
-          ..lift = 0.9
-          ..sub = 0.6
-          ..swirl = 0.8;
-        sim.step(m);
-        expectSane(sim);
-        if (sim.giantIdx >= 0) {
-          maxR = math.max(maxR, sim.blobs[sim.giantIdx].r);
-          maxY = math.max(maxY, sim.blobs[sim.giantIdx].y);
+      final heaved = <LavaBlob>{};
+      final startY = <LavaBlob, double>{}, startX = <LavaBlob, double>{};
+      final maxY = <LavaBlob, double>{};
+      var maxR = 0.0, pumped = 0.0, firstAll = -1.0;
+      var t = 0.0;
+      run(sim, 6, (m, tt) {
+        trap(m, tt + 6);
+        m.swirl = 0.8;
+        t = tt;
+        for (final b in sim.blobs) {
+          if (!b.live || !b.heaving) continue;
+          if (heaved.add(b)) {
+            startY[b] = b.y;
+            startX[b] = b.x;
+          }
+          maxY[b] = math.max(maxY[b] ?? b.y, b.y);
+          maxR = math.max(maxR, b.r);
+          pumped = math.max(pumped, b.pump);
         }
+        if (firstAll < 0 && heaved.length >= (size.$1 < 200 ? 2 : 3)) firstAll = t;
+        expectSane(sim);
+      });
+      expect(heaved.length, greaterThanOrEqualTo(size.$1 < 200 ? 2 : 3), reason: 'several blobs heave ($size)');
+      expect(firstAll, inInclusiveRange(0.0, 2.5), reason: 'one per kick, quickly');
+      expect(maxR, lessThanOrEqualTo(sim.rMax * 1.2 + 1e-9), reason: 'no giant');
+      expect(pumped, greaterThan(0.03), reason: 'the kicks pump them');
+      for (final b in heaved) {
+        expect(maxY[b]! - startY[b]!, greaterThan(0.12), reason: 'it surges up');
       }
-      expect(sim.giantIdx, -1, reason: 'the giant bursts within a few seconds');
-      expect(maxR, greaterThan(sim.rMax * 1.3), reason: 'it is giant');
-      expect(maxY, greaterThan(y0 + 0.2), reason: 'it surges up');
-      expect(sim.liveCount, greaterThanOrEqualTo(math.min(before, 4)), reason: 'into many blobs');
-      expect(sim.blobs.where((b) => b.live && b.burst > 0).length, greaterThanOrEqualTo(3));
-      // And the lamp settles back to normal.
+      expect(sim.blobs.where((b) => b.live && b.heaving), isEmpty, reason: 'the heave is brief');
+      // Spread out: not all in the middle.
+      final xs = startX.values.toList()..sort();
+      expect(xs.last - xs.first, greaterThan(sim.aspect * 0.2));
       run(sim, 20, trap);
       expectSane(sim);
-      expect(sim.blobs.where((b) => b.giant), isEmpty);
     }
   });
 
@@ -241,7 +247,7 @@ void main() {
         ..drive = 1
         ..phase = 0.95;
     });
-    final tall = sim.blobs.where((b) => b.live && !b.giant).map((b) => b.wob).reduce((a, b) => a + b);
+    final tall = sim.blobs.where((b) => b.live && !b.heaving).map((b) => b.wob).reduce((a, b) => a + b);
     expect(tall, lessThan(-0.05 * sim.liveCount * 0.5));
   });
 
