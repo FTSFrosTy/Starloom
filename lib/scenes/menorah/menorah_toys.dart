@@ -66,7 +66,7 @@ class MenorahToys {
 
   /// The drop: gelt rains and every dreidel spins up.
   void drop(MenorahLayout l) {
-    gelt.rain(l, 34);
+    gelt.rain(l, (22 + 12 * l.wide).round());
     for (var i = 0; i < out; i++) {
       dreidels[i].flick(1.0 + 0.2 * _rnd.nextDouble(), dir: i.isEven ? 1 : -1);
     }
@@ -308,7 +308,9 @@ class MenorahToys {
   static ui.Image? _coins; // the same at every size, shared
   ui.Image? _sheet, _still, _cut;
   ui.Size _bakedFor = ui.Size.zero;
-  double _bakedAt = 0, _cell = 0;
+  double _bakedAt = 0, _cell = 0, _scale = 0;
+  final List<bool> _fresh = List<bool>.filled(4, true);
+  static final ui.Paint _copy = ui.Paint()..blendMode = ui.BlendMode.src;
   int _beat = 0;
   // Where each dreidel was when the sheet was drawn: its square's middle on
   // the picture, upright and mirrored, and half its width.
@@ -358,27 +360,63 @@ class MenorahToys {
       _bakeStill(shader, i, u, pass, l, dpr);
     }
 
+    // One scale for the whole sheet, in steps, so that what lies still can
+    // be kept from the last one.
     var biggest = 0.4;
-    var busy = false;
     for (var k = 0; k < out; k++) {
       biggest = math.max(biggest, dreidels[k].scale);
-      busy |= dreidels[k].moving;
     }
-    // Lying still, only the flicker of the candles changes them.
-    if (_sheet == null || busy || _beat++ % 3 == 0) {
-      final c = ((_span * biggest * l.s * dpr * 1.12).clamp(72.0, 300.0) / 2).round() * 2;
-      for (var k = 0; k < 4; k++) {
+    biggest = (biggest * 10).ceil() / 10;
+    final c = ((_span * biggest * l.s * dpr * 1.12).clamp(72.0, 300.0) / 2).round() * 2;
+    final old = _sheet, same = old != null && c == _cell && biggest == _scale;
+    final unit = c / (_span * biggest);
+    _beat++;
+    var any = false;
+    for (var k = 0; k < 4; k++) {
+      // Lying still, only the flicker of the candles changes one.
+      _fresh[k] = !same || (k < out && (dreidels[k].moving || (_beat + k) % 4 == 0));
+      any |= _fresh[k];
+    }
+    if (any) {
+      shader
+        ..setFloat(0, c * 4)
+        ..setFloat(1, c * 1.5)
+        ..setFloat(i + 8, 4)
+        ..setFloat(i + 112, c.toDouble())
+        ..setFloat(i + 113, unit);
+      final paint = ui.Paint()..shader = shader;
+      final rec = ui.PictureRecorder();
+      final canvas = ui.Canvas(rec);
+      for (var k = 0; k < out; k++) {
+        final up = ui.Rect.fromLTWH(k * c * 1.0, 0, c * 1.0, c * 1.0), down = ui.Rect.fromLTWH(k * c / 2, c * 1.0, c / 2, c / 2);
+        if (!_fresh[k]) {
+          canvas
+            ..drawImageRect(old!, up, up, _copy)
+            ..drawImageRect(old, down, down, _copy);
+          continue;
+        }
         final o = 64 + k * 12;
         final s = u[o + 3], mx = u[o + 8] * 1.02 * s, my = u[o + 9] * 1.02 * s + u[o + 2], mz = u[o + 10] * 1.02 * s;
         _at[k * 4] = u[o] + mx;
         _at[k * 4 + 1] = u[o + 1] + _cd * my - _sd * mz;
         _at[k * 4 + 2] = u[o + 1] - _cd * my - _sd * mz;
         _at[k * 4 + 3] = _span * biggest / 2;
+        canvas
+          ..save()
+          ..clipRect(up)
+          ..drawPath(_outline(u, o, up.center, unit, 1), paint)
+          ..restore()
+          ..save()
+          ..clipRect(down)
+          ..drawPath(_outline(u, o, down.center, unit / 2, -1), paint)
+          ..restore();
       }
+      final pic = rec.endRecording();
+      _sheet = pic.toImageSync(c * 4, c * 3 ~/ 2);
+      pic.dispose();
+      old?.dispose();
       _cell = c.toDouble();
-      final next = pass(4, c * 4, c * 3 ~/ 2, cell: _cell, unit: _cell / (_span * biggest));
-      _sheet?.dispose();
-      _sheet = next;
+      _scale = biggest;
     }
     shader
       ..setFloat(0, target.width)
@@ -386,6 +424,42 @@ class MenorahToys {
       ..setFloat(i + 8, u[8])
       ..setFloat(i + 112, 0)
       ..setFloat(i + 113, 0);
+  }
+
+  /// A close outline round one dreidel on its square of the sheet, so that
+  /// the shader is asked about hardly any empty pixel.
+  static ui.Path _outline(List<double> u, int o, ui.Offset middle, double unit, double up) {
+    final s = u[o + 3] * unit;
+    final ax = u[o + 4], ay = u[o + 5], az = u[o + 6], bx = u[o + 8], by = u[o + 9], bz = u[o + 10];
+    final cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+    final pts = <ui.Offset>[];
+    void ring(double y, double r, int n) {
+      for (var i = 0; i < n; i++) {
+        final a = (i + 0.5) / n * math.pi * 2, p = r * math.cos(a), q = r * math.sin(a), h = y - 1.02;
+        final x = ax * p + bx * h + cx * q, yy = ay * p + by * h + cy * q, z = az * p + bz * h + cz * q;
+        pts.add(ui.Offset(middle.dx + x * s, middle.dy - (up * _cd * yy - _sd * z) * s));
+      }
+    }
+
+    ring(-0.03, 0.05, 4);
+    ring(0.52, 0.78, 8);
+    ring(1.46, 0.78, 8);
+    ring(2.10, 0.20, 6);
+    // The hull of those (Andrew's monotone chain).
+    pts.sort((a, b) => a.dx != b.dx ? a.dx.compareTo(b.dx) : a.dy.compareTo(b.dy));
+    double turn(ui.Offset a, ui.Offset b, ui.Offset c) => (b.dx - a.dx) * (c.dy - a.dy) - (b.dy - a.dy) * (c.dx - a.dx);
+    final hull = <ui.Offset>[];
+    for (final way in [pts, pts.reversed]) {
+      final from = hull.length;
+      for (final p in way) {
+        while (hull.length >= from + 2 && turn(hull[hull.length - 2], hull.last, p) <= 0) {
+          hull.removeLast();
+        }
+        hull.add(p);
+      }
+      hull.removeLast();
+    }
+    return ui.Path()..addPolygon(hull, true);
   }
 
   /// The jug and the plate, drawn once with every candle burning evenly,
@@ -636,10 +710,10 @@ class MenorahToys {
 
   // The letters' colours: won, half, paid, nothing.
   static ui.Color _tone(DreidelLetter l) => switch (l) {
-        DreidelLetter.gimel => const ui.Color(0xFFFFB648),
-        DreidelLetter.hei => const ui.Color(0xFFFFC98A),
+        DreidelLetter.gimel => const ui.Color(0xFFFFA833),
+        DreidelLetter.hei => const ui.Color(0xFFFFB46A),
         DreidelLetter.shin => const ui.Color(0xFFD8DCEB),
-        DreidelLetter.nun => const ui.Color(0xFF86A8FF),
+        DreidelLetter.nun => const ui.Color(0xFF6E96FF),
       };
 
   static const double _lasts = 3.2;
@@ -661,11 +735,11 @@ class MenorahToys {
       final to = ui.Rect.fromCircle(center: at, radius: r);
       _add
         ..colorFilter = ui.ColorFilter.mode(tone, ui.BlendMode.modulate)
-        ..color = ui.Color.fromRGBO(255, 255, 255, 0.85 * a);
+        ..color = ui.Color.fromRGBO(255, 255, 255, 0.70 * a);
       canvas.drawImageRect(DreidelGlyphs.lights, ui.Rect.fromLTWH(k * c, 0, c, c), to, _add);
       _add
-        ..colorFilter = ui.ColorFilter.mode(ui.Color.lerp(tone, const ui.Color(0xFFFFFFFF), 0.55)!, ui.BlendMode.modulate)
-        ..color = ui.Color.fromRGBO(255, 255, 255, a);
+        ..colorFilter = ui.ColorFilter.mode(ui.Color.lerp(tone, const ui.Color(0xFFFFFFFF), 0.12)!, ui.BlendMode.modulate)
+        ..color = ui.Color.fromRGBO(255, 255, 255, 0.86 * a);
       canvas.drawImageRect(DreidelGlyphs.lights, ui.Rect.fromLTWH(k * c, c, c, c), to, _add);
       _add
         ..colorFilter = null

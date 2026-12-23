@@ -607,8 +607,8 @@ class Dreidel {
         // Its point rubs on the table and walks it sideways to its lean;
         // the table dips a little towards home.
         final walk = 5.0 * (lean + 0.05) * (0.35 + 0.65 * spin.abs() / fast) * spin.sign;
-        vx += (math.sin(yaw) * walk - 0.55 * (x - homeX) - 0.75 * vx) * dt;
-        vz += (math.cos(yaw) * walk * 1.6 - 0.55 * (z - homeZ) - 0.75 * vz) * dt;
+        vx += (math.sin(yaw) * walk - (x - homeX) - 0.75 * vx) * dt;
+        vz += (math.cos(yaw) * walk * 1.6 - 0.9 * (z - homeZ) - 0.75 * vz) * dt;
         x += vx * dt;
         z += vz * dt;
         if (_target == 0 && spin.abs() < topple) _startFall();
@@ -635,7 +635,7 @@ class Dreidel {
           _vLean = -_vLean * 0.32;
           _bounces++;
         }
-        if (u >= 1 && _bounces > 0 && (_bounces >= 4 || (_vLean.abs() < 0.35 && lean > 1.54))) {
+        if (u >= 0.86 && _bounces > 0 && (_bounces >= 4 || (_vLean.abs() < 0.35 && lean > 1.54))) {
           state = DreidelState.rest;
           lean = math.pi / 2;
           phi = _rollTo % (math.pi * 2);

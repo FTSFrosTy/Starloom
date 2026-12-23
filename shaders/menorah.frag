@@ -919,8 +919,8 @@ vec3 paintTop(vec3 q, vec4 D, vec4 A, vec4 B, float kind, float sg, float px) {
     vec2 star = abs(fract(cu * 0.5) - 0.5);
     c += glass * vec3(0.7, 0.95, 0.85) * smoothstep(0.10, 0.0, min(star.x, star.y)) * 0.06 * uMode.y;
   }
-  // The letter lights up when it lands.
-  c += vec3(1.0, 0.72, 0.30) * ink * B.w * 1.5;
+  // The letter it lands on lights up.
+  c += vec3(1.0, 0.70, 0.28) * ink * B.w * 1.7 * smoothstep(0.55, 0.85, n.y);
   return c;
 }
 

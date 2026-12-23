@@ -74,11 +74,22 @@ class MenorahGelt {
   // Limits of the table for coins.
   double _left = -8, _right = 8, _back = -5, _front = 11;
 
+  /// What stands in their way: the hanukkiah's foot, the jug, its lamp, the
+  /// plate. Middle and radius.
+  List<(double, double, double)> _posts = const [(0, 0, 1.5)];
+
   void bounds(MenorahLayout l) {
     _left = math.min(-3.0, l.left + 0.3);
     _right = math.max(3.0, l.right - 0.3);
     _back = -(l.edge - 0.22) / kTilt;
     _front = math.max(3.0, -(l.floor + 0.2) / kTilt);
+    final j = l.jug, p = l.plate;
+    _posts = [
+      (0, 0, 1.50),
+      (j.x - 0.62 * j.size, -j.y / kTilt, 0.45 * j.size),
+      (j.x + 0.62 * j.size, -j.y / kTilt + 0.42 * j.size, 0.50 * j.size),
+      (p.x, -p.y / kTilt, 1.10 * p.size),
+    ];
   }
 
   /// Lays the coins out afresh.
@@ -544,13 +555,13 @@ class MenorahGelt {
       z[i] = _front;
       vz[i] = -vz[i].abs() * 0.4;
     }
-    // The hanukkiah's foot stands in the middle.
-    const r = 1.50 + radius * 0.8;
-    final d2 = x[i] * x[i] + z[i] * z[i];
-    if (d2 < r * r && h[i] < 1.4) {
-      final d = math.sqrt(d2) + 1e-6, nx = d2 < 1e-6 ? 1.0 : x[i] / d, nz = d2 < 1e-6 ? 0.0 : z[i] / d;
-      x[i] = nx * r;
-      z[i] = nz * r;
+    if (h[i] > 1.4 || state[i] == CoinState.none) return;
+    for (final (cx, cz, cr) in _posts) {
+      final r = cr + radius * 0.8, dx = x[i] - cx, dz = z[i] - cz, d2 = dx * dx + dz * dz;
+      if (d2 >= r * r) continue;
+      final d = math.sqrt(d2) + 1e-6, nx = d2 < 1e-6 ? 1.0 : dx / d, nz = d2 < 1e-6 ? 0.0 : dz / d;
+      x[i] = cx + nx * r;
+      z[i] = cz + nz * r;
       final into = vx[i] * nx + vz[i] * nz;
       if (into < 0) {
         vx[i] -= 1.5 * into * nx;
