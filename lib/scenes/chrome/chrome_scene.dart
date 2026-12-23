@@ -11,22 +11,26 @@ import 'chrome_strip.dart';
 /// Liquid Chrome: a pool of mirror-finish liquid metal in a dark studio
 /// (shaders/chrome.frag), shot like a music video.
 ///
-/// * 808 / sub: a ferrofluid crown of spikes rises from the pool, taller
-///   and sharper the harder the bass rings, and sinks back slowly.
-/// * Kick: a ring ripple runs out from the crown (four can overlap).
+/// * Kick: the ferrofluid crown of spikes punches up on every kick and
+///   falls back between them (the ringing 808 alone holds it at about
+///   half height, so it never sits at the top through a loud song); a
+///   ring ripple runs out from it (four can overlap).
 /// * Snare / clap: a quick shimmer sweeps across the surface.
 /// * Hats: fine glints sparkle on the spike tips.
 /// * Bands: each ring of spikes listens to its own band (bass centre,
 ///   air at the rim) and the ring ripples' frequency follows the low mids.
-/// * The drop (lift rising past ~0.6): the crown erupts into a tall,
-///   twisting ferrofluid sculpture, chrome droplets are flung out of it
-///   and hang in the air around it, and the camera swoops down and swings
-///   round it. The studio lights turn into a concert rig: beams fanning
-///   up from the horizon, sweeping in time, mirrored in the pool.
-/// * Acts: every ~40 s of play (between drops) the scene changes act: the
-///   pool freezes into a still mirror while the camera glides to a new
-///   angle and the lights change colour, then shatters back into ripples
-///   on the next kick. A breakdown with no kicks freezes it too.
+/// * The drop (lift rising past ~0.6) is a few-second event: the crown
+///   spreads wider, its first kick slams it to full height with every tip
+///   flashing, chrome droplets are flung up to hang round it, the camera
+///   swoops down and swings, and a concert rig of beams fans up from the
+///   horizon. Then it all settles back, even if the song stays loud: the
+///   rig dims to a glow the kicks light up. Never any tall single shape
+///   in the middle.
+/// * Acts: every ~40 s of play the scene changes act: the pool freezes
+///   into a still mirror (about a bar in a loud section) while the camera
+///   glides to a new angle and the lights change colour, then shatters
+///   back into ripples on the next kick. A breakdown with no kicks
+///   freezes it too.
 /// * Silence: a calm mirror with a slow glassy swell, the studio as it was.
 class ChromeScene extends Scene {
   @override
@@ -65,7 +69,11 @@ class ChromeScene extends Scene {
   // for a few seconds and melts back, even if the song stays loud.
   bool _armed = true;
   double _dropAge = 99, _dropCool = 0;
-  static const double _dropHold = 6.5;
+  static const double _dropHold = 5.0;
+  // The crown's punch: 1 on each kick, gone in about half a beat, so the
+  // spikes jump on the hit and fall between, however loud the song stays.
+  double _punch = 0;
+  bool _dropHit = true;
   double _cam = 0; // the camera's swoop (follows _erupt, slower)
   double _orbPhase = 0; // the swing round the sculpture during a drop
   double _actOrbit = 0, _actHue = 0; // eased towards the act's own
@@ -151,12 +159,28 @@ class ChromeScene extends Scene {
       _armed = false;
       _dropAge = 0;
       _dropCool = 20;
+      _dropHit = false;
     }
     final eruptT = _dropAge < _dropHold ? play * _smooth(0.45, 0.62, lift) : 0.0;
-    // While the spire melts away the crown holds round it, so it settles
-    // back into a ring of spikes rather than sinking alone.
-    final spikeT = math.max(play * (0.2 + 0.8 * bass).clamp(0.0, 1.0) * (0.85 + 0.15 * f.energy) * (1 - 0.85 * _freeze),
-        play * 0.5 * _smooth(0.04, 0.45, _erupt));
+    // A new kick punches the crown up; the ringing 808 alone only holds it
+    // at about half height, so it pumps with every hit and falls between
+    // them, never parked at the top through a loud song.
+    // (A still, e.g. the Settings card, shows the crown just after a hit.)
+    if (first) {
+      _punch = 0.7;
+    } else if (f.kicks > _lastKicks) {
+      _punch = 1;
+      // The drop's first kick is the big one: the crown slams up to its
+      // full height and every tip flashes.
+      if (!_dropHit && _dropAge < 2.5) {
+        _dropHit = true;
+        _punch = 1.4;
+        _sprinkle(_maxGlints, play);
+      }
+    }
+    _punch *= math.exp(-dt * 3.0);
+    final punch = _punch * (0.45 + 0.55 * math.max(bass, f.kick));
+    final spikeT = play * (0.12 + 0.36 * bass + 0.6 * punch).clamp(0.0, 1.0) * (0.85 + 0.15 * f.energy) * (1 - 0.85 * _freeze);
     final wildT = play * lift;
     if (first) {
       _spike = spikeT;
@@ -187,12 +211,12 @@ class ChromeScene extends Scene {
       }
     } else {
       // Liquid metal: quick to rise, slow and heavy to sink.
-      _spike = _ease(_spike, spikeT, 9, 1.6, dt);
+      _spike = _ease(_spike, spikeT, 34, 4.0, dt);
       _wild = _ease(_wild, wildT, 1.2, 0.6, dt);
       _sparkle = _ease(_sparkle, f.hat * play, 30, 7, dt);
       final was = _erupt;
       // Erupts in a rush, melts back slowly.
-      _erupt = _ease(_erupt, eruptT, 2.2, 0.32 + 0.9 * (1 - play), dt);
+      _erupt = _ease(_erupt, eruptT, 2.2, 0.55 + 0.9 * (1 - play), dt);
       if (was < 0.22 && _erupt >= 0.22) _burst(f);
       _cam = _ease(_cam, _erupt, 0.9, 0.35, dt);
       _rig = _ease(_rig, _rigTarget(f, play), 2.5, 0.8, dt);
@@ -252,7 +276,7 @@ class ChromeScene extends Scene {
     _spin += dt * (0.25 + 0.9 * f.drive * play) * (0.3 + 0.7 * _erupt);
     // The rig sweeps in time, slowing to a glide while the pool is still.
     _rigPhase += dt * (0.12 + 0.35 * f.drive * play + 0.3 * _erupt) * (1 - 0.6 * _freeze);
-    _rigKick = math.max(f.kick * play * (0.4 + 0.6 * _rig), _rigKick - dt * 5);
+    _rigKick = math.max(f.kick * play, _rigKick - dt * 5);
     _orbPhase += dt * (0.16 + 0.08 * f.energy * play) * _cam;
 
     _stepDrops(f, dt, play);
@@ -268,8 +292,10 @@ class ChromeScene extends Scene {
 
   /// How bright the concert rig is: off in a verse (the studio as it
   /// always was), coming up through a build, full on a drop.
+  /// After the drop it settles to a low glow that the kicks light up
+  /// (see _rigKick), so it never stays blazing through a long loud song.
   double _rigTarget(SceneFrame f, double play) =>
-      play * math.max(0.6 * _smooth(0.25, 0.6, f.lift), math.max(_erupt, 0.7 * _freeze));
+      play * math.max(0.28 * _smooth(0.25, 0.6, f.lift), math.max(_erupt, 0.45 * _freeze));
 
   /// Acts, the freeze between them and the shatter on the next kick.
   void _stepActs(SceneFrame f, double dt, double play, bool kicked, bool first) {
@@ -286,7 +312,10 @@ class ChromeScene extends Scene {
     if (_hold) _holdAge += dt;
     // A breakdown (the drums drop out) stills the pool on its own.
     final breakdown = _kicksSeen >= 4 && _sinceKick > 2.2;
-    if (kicked && _freeze > 0.3 && (!_hold || _holdAge > 2.4)) {
+    // In a loud section the stop lasts about a bar, then the next kick
+    // breaks it; in a quieter one it can hang a little longer.
+    final wait = 1.2 + 1.2 * (1 - _smooth(0.4, 0.7, f.lift));
+    if (kicked && _freeze > 0.3 && (!_hold || _holdAge > wait)) {
       // The mirror shatters: back to ripples at once.
       _shatter = 1;
       _hold = false;
@@ -298,7 +327,7 @@ class ChromeScene extends Scene {
     if (_shatter > 0.95) {
       _freeze = 0;
     } else if (!first) {
-      _freeze = _ease(_freeze, freezeT, 1.2, 0.7, dt);
+      _freeze = _ease(_freeze, freezeT, 2.6, 0.7, dt);
     }
     _shatter = math.max(0.0, _shatter - dt * 0.75);
     final a = _act % _actOrbits.length;
@@ -312,8 +341,8 @@ class ChromeScene extends Scene {
   /// own height and distance, drifting round, bobbing on the 808.
   (double, double, double) _home(int d, SceneFrame f) {
     final a = d * 2.399 + _spin * 0.35 + 0.4;
-    final r = 0.95 + 0.42 * ((d * 0.618) % 1.0);
-    final y = 0.48 + 0.58 * ((d * 0.382 + 0.2) % 1.0) + 0.05 * f.sub * f.play + 0.03 * math.sin(f.time * 1.3 + d * 1.7);
+    final r = 0.8 + 0.38 * ((d * 0.618) % 1.0);
+    final y = 0.42 + 0.42 * ((d * 0.382 + 0.2) % 1.0) + 0.05 * f.sub * f.play + 0.03 * math.sin(f.time * 1.3 + d * 1.7);
     return (math.cos(a) * r, y, math.sin(a) * r);
   }
 
@@ -353,7 +382,8 @@ class ChromeScene extends Scene {
     for (var d = 0; d < maxDrops; d++) {
       if (_mode[d] == 0) continue;
       _dAge[d] += dt;
-      if (_mode[d] == 1 && (_erupt < 0.15 || play < 0.3)) _mode[d] = 2;
+      // They hang for the drop, then fall back (at most ~8 s in the air).
+      if (_mode[d] == 1 && (_dropAge > _dropHold + 1.5 || play < 0.3 || _dAge[d] > 8)) _mode[d] = 2;
       if (_mode[d] == 1) {
         // Caught by the field: a damped spring towards its home.
         final (hx, hy, hz) = _home(d, f);
@@ -431,7 +461,9 @@ class ChromeScene extends Scene {
     _studioColour(56, const [0.16, 0.82, 1.0], 0.1 + drift, 0.5 * lift);
     _studioColour(60, const [0.55, 0.28, 1.0], 0.6 + drift, 0.5 * lift);
     _u[59] = 0.5 * math.sin(drift * 5.0);
-    _u[63] = 0;
+    // The drop spreads the crown wider for a moment (time-limited, like
+    // the drop itself).
+    _u[63] = _erupt;
     _u[25] = _rigKick;
     _u[26] = f.sub * f.play;
     _u[27] = _poolT;
@@ -464,7 +496,7 @@ class ChromeScene extends Scene {
 
   static const double _cell = 0.25;
 
-  double get _crownR => 0.62 + 0.5 * _spike + 0.12 * _wild;
+  double get _crownR => 0.62 + 0.5 * _spike + 0.12 * _wild + 0.2 * _erupt;
 
   /// The shader's hash21, in 32-bit floats so it picks the same spikes.
   static final Float32List _f = Float32List(4);
@@ -495,7 +527,7 @@ class ChromeScene extends Scene {
     final rc2 = cx * cx + cy * cy;
     final rc = math.sqrt(rc2);
     final mound = (0.05 + 0.3 * _spike) * math.exp(-rc2 / (r * r));
-    final envc = math.exp(-rc2 / (0.62 * r * r)) * _smooth(1.8 * r, 0.8 * r, rc);
+    final envc = math.exp(-rc2 / (0.62 * r * r)) * _smooth(1.8 * r, 0.8 * r, rc) * (0.78 + 0.22 * _smooth(0, 0.45 * r, rc));
     final b = _bandAt(_bands, (rc / r * 3.2).clamp(0.0, 7.0));
     final rnd = _hash(qx + 7, qy + 7);
     final tall = _spike * envc * (0.5 + 0.75 * b) * (0.8 + 0.4 * rnd);
