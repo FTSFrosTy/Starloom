@@ -50,13 +50,37 @@ void main() {
   test('the 808 swells the smoke, slowly letting go', () {
     final scene = HazeScene();
     final f = SceneFrame()..play = 1;
-    play(scene, f, 2, (_) {
+    play(scene, f, 0.6, (_) {
       quiet(f);
       f.sub = 0.9;
     });
-    expect(scene.swell, greaterThan(0.8));
+    expect(scene.swell, greaterThan(0.8), reason: 'the 808 arriving heaves the smoke');
     play(scene, f, 0.3, (_) => quiet(f));
     expect(scene.swell, greaterThan(0.4), reason: 'should not snap back');
+    // An 808 that rings on and on settles to a lower swell instead of
+    // sitting railed; kicks pump it again.
+    play(scene, f, 12, (_) {
+      quiet(f);
+      f.sub = 0.9;
+    });
+    expect(scene.swell, inInclusiveRange(0.3, 0.6));
+    var k = 0;
+    var lo = 1.0, hi = 0.0;
+    play(scene, f, 4, (t) {
+      quiet(f);
+      f.sub = 0.9;
+      final n = (t / 0.43).floor();
+      if (n > k) {
+        k = n;
+        f.kick = 1;
+        f.kicks++;
+      }
+      if (t > 1) {
+        lo = scene.swell < lo ? scene.swell : lo;
+        hi = scene.swell > hi ? scene.swell : hi;
+      }
+    });
+    expect(hi - lo, greaterThan(0.1), reason: 'kicks make the smoke breathe');
     play(scene, f, 5, (_) => quiet(f));
     expect(scene.swell, lessThan(0.05));
   });
