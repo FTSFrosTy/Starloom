@@ -64,20 +64,23 @@ class EvergreenScene extends Scene {
 
   @override
   bool prepare(ui.Size size, ui.Size target) {
-    if (!EvergreenProps.next(all: scenesAtOnce)) return false;
-    if (_propsIn.value == 0) _propsIn.begin();
     final w = math.max(1, target.width.round()), h = math.max(1, target.height.round());
     final had = _tree;
-    if (had != null && had.width == w && had.height == h) return _treeIn.done && _propsIn.done;
-    if (had != null && _sinceSize.elapsedMilliseconds < 300 && !scenesAtOnce) return false;
-    var making = _making;
-    if (making == null || making.width != w || making.height != h) {
-      making?.drop();
-      making = _making = TreeMaker(w, h);
+    final fits = had != null && had.width == w && had.height == h;
+    // The needles start growing (elsewhere) right away; meanwhile the things
+    // at the edges are drawn.
+    final wait = had != null && _sinceSize.elapsedMilliseconds < 300 && !scenesAtOnce;
+    if (!fits && !wait && (_making?.width != w || _making?.height != h)) {
+      _making?.drop();
+      _making = TreeMaker(w, h);
     }
-    var tree = making.next();
+    if (!EvergreenProps.next(all: scenesAtOnce)) return false;
+    if (_propsIn.value == 0) _propsIn.begin();
+    if (fits) return _treeIn.done && _propsIn.done;
+    if (wait) return false;
+    var tree = _making!.next();
     while (tree == null && scenesAtOnce) {
-      tree = making.next();
+      tree = _making!.next();
     }
     if (tree == null) return false;
     _making = null;

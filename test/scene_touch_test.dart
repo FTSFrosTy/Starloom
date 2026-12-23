@@ -6,10 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/scene.dart';
 import 'package:starloom/scenes/touch.dart';
 import 'package:starloom/theme/palette.dart';
+import 'package:starloom/widgets/clay.dart' show StopMotion;
 
 class _Probe extends Scene {
   final taps = <(Offset, bool)>[];
-  int steps = 0;
+  int steps = 0, fronts = 0, released = 0;
 
   @override
   String get id => 'touch-probe';
@@ -26,8 +27,29 @@ class _Probe extends Scene {
   }
 
   @override
+  void paintFront(ui.Canvas canvas, Size size, SceneFrame f, StarTheme theme) {
+    fronts++;
+    canvas.drawCircle(size.center(Offset.zero), 20 + f.time * 10, Paint()..color = const Color(0xFFFFFFFF));
+  }
+
+  @override
+  void release() => released++;
+
+  @override
   void paintStrip(ui.Canvas canvas, Size size, SceneFrame f, StarTheme theme) {}
 }
+
+/// Needs five frames to make its pictures.
+class _Slow extends _Probe {
+  int pieces = 0;
+  @override
+  bool prepare(Size size, Size target) => ++pieces >= 5;
+}
+
+StarTheme _theme(String id) => StarTheme(
+      id: id, name: '', dark: true, backdrop: BackdropKind.scene, bg: kAurora.bg, bg2: kAurora.bg2, surface: kAurora.surface,
+      surfaceHi: kAurora.surfaceHi, panel: kAurora.panel, text: kAurora.text, subtext: kAurora.subtext, accent: kAurora.accent,
+      accent2: kAurora.accent2, cool: kAurora.cool, good: kAurora.good, danger: kAurora.danger, pebbles: kAurora.pebbles);
 
 void main() {
   test('coverFit covers the box, centred, without stretching', () {
@@ -65,10 +87,7 @@ void main() {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final theme = StarTheme(
-      id: 'touch-probe', name: '', dark: true, backdrop: BackdropKind.scene, bg: kAurora.bg, bg2: kAurora.bg2, surface: kAurora.surface,
-      surfaceHi: kAurora.surfaceHi, panel: kAurora.panel, text: kAurora.text, subtext: kAurora.subtext, accent: kAurora.accent,
-      accent2: kAurora.accent2, cool: kAurora.cool, good: kAurora.good, danger: kAurora.danger, pebbles: kAurora.pebbles);
+    final theme = _theme('touch-probe');
     final probe = _Probe();
     var pressed = 0;
     Widget page(bool on) => MaterialApp(
@@ -112,5 +131,79 @@ void main() {
     final n = probe.steps;
     await tester.pump(const Duration(seconds: 1));
     expect(probe.steps, n, reason: 'gone: no more frames');
+    expect(probe.released, 0, reason: 'keeps its pictures for a while');
+    await tester.pump(SceneEngine.keepFor);
+    expect(probe.released, 1);
+    await tester.pumpWidget(page(true));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(probe.steps, greaterThan(n), reason: 'and carries on when it comes back');
+    await tester.pumpWidget(page(false));
+    await tester.pump(SceneEngine.keepFor);
+  });
+
+  testWidgets('pages and tabs over the backdrop: painted once a frame', (tester) async {
+    tester.view.physicalSize = const Size(1000, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final theme = _theme('page-probe');
+    final probe = _Probe();
+    Widget scene(Widget child) => Stack(fit: StackFit.expand, children: [SceneBackdrop(theme: theme, make: () => probe), child]);
+    final tabs = [for (var i = 0; i < 3; i++) GlobalKey<NavigatorState>()];
+    Route<void> route(Widget w) => PageRouteBuilder<void>(transitionDuration: const Duration(milliseconds: 260), pageBuilder: (_, _, _) => w, transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child));
+    Widget app(int tab) => MaterialApp(
+          home: scene(Padding(
+            padding: const EdgeInsets.fromLTRB(200, 0, 200, 80),
+            child: IndexedStack(index: tab, children: [for (final k in tabs) Navigator(key: k, onGenerateRoute: (_) => route(const SizedBox.expand()))]),
+          )),
+        );
+    Future<double> perFrame() async {
+      final e = SceneEngine.of(() => probe, theme.id), n = probe.fronts, r = e.repaint.value;
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 17));
+      }
+      return (probe.fronts - n) / (e.repaint.value - r);
+    }
+
+    await tester.pumpWidget(app(0));
+    await tester.pump(const Duration(milliseconds: 100));
+    // (Two backdrops are on screen once a page is open: twice a frame if each
+    // painted the scene for itself.)
+    final counts = <String, double>{'window': await perFrame()};
+    tabs[0].currentState!.push(route(scene(const SizedBox())));
+    await tester.pump();
+    counts['page coming in'] = await perFrame();
+    await tester.pump(const Duration(milliseconds: 400));
+    counts['page'] = await perFrame();
+    tabs[0].currentState!.push(route(scene(const SizedBox())));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    counts['two pages'] = await perFrame();
+    await tester.pumpWidget(app(1));
+    await tester.pump(const Duration(milliseconds: 100));
+    tabs[1].currentState!.push(route(scene(const SizedBox())));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    counts['pages in two tabs'] = await perFrame();
+    debugPrint('paintFront a frame: $counts');
+    for (final e in counts.entries) {
+      // One more when a place comes or goes.
+      expect(e.value, inInclusiveRange(1, 1.2), reason: e.key);
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(SceneEngine.keepFor);
+  });
+
+  testWidgets('with animations off the pictures are still made, one piece a frame', (tester) async {
+    StopMotion.instance.enabled = false;
+    addTearDown(() => StopMotion.instance.enabled = true);
+    final probe = _Slow();
+    await tester.pumpWidget(MaterialApp(home: SceneBackdrop(theme: _theme('slow-probe'), make: () => probe)));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 17));
+    }
+    expect(probe.pieces, 5);
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'and then it rests');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(SceneEngine.keepFor);
   });
 }

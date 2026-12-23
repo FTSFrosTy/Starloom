@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart' show WidgetsBinding, visibleForTesting;
 
 import '../../theme/palette.dart';
 import '../scene.dart';
@@ -580,7 +580,7 @@ class SleighScene extends Scene {
   // ----------------------------------------------------------------- bakes
   static double get _dpr {
     if (scenesAtOnce) return debugPixelRatio;
-    final v = PlatformDispatcher.instance.views;
+    final v = WidgetsBinding.instance.platformDispatcher.views;
     return v.isEmpty ? 1 : v.first.devicePixelRatio.clamp(0.75, 3.0);
   }
 

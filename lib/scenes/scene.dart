@@ -880,11 +880,17 @@ abstract final class _Cards {
           final scene = card.widget.scene;
           try {
             final asset = scene.shader, program = asset == null ? null : await SceneShaders.load(asset);
-            final f = SceneFrame.preview();
+            final f = SceneFrame.preview(), dt = f.dt, clock = Stopwatch()..start();
+            // Time stands still until everything is made. Should a scene
+            // never finish, the others still get their turn.
+            f.dt = 0;
             scene.step(f, size);
-            while (card.mounted && !scene.prepare(size, size * dpr)) {
+            while (card.mounted && !scene.prepare(size, size * dpr) && clock.elapsed.inSeconds < 20) {
               await SchedulerBinding.instance.endOfFrame;
+              scene.step(f, size);
             }
+            f.dt = dt;
+            scene.step(f, size);
             if (card.mounted) {
               final rec = ui.PictureRecorder();
               paintSceneStill(Canvas(rec)..scale(dpr), size, scene, f, theme, program: program);
