@@ -120,7 +120,7 @@ class AuroraLand {
     for (var i = 0; i < nn; i++) {
       final x = w * (-0.04 + 1.08 * (i + 0.5) / nn) + (rnd.nextDouble() - 0.5) * w / nn * 0.6;
       final edge = ((x / w - 0.5).abs() * 2).clamp(0.0, 1.0);
-      final ht = h * (0.028 + 0.055 * math.pow(edge, 1.3) + 0.022 * rnd.nextDouble());
+      final ht = h * (0.04 + 0.085 * math.pow(edge, 1.3) + 0.026 * rnd.nextDouble());
       final hw = math.max(ht * 2.0, w / nn * 0.62);
       peaks.add(_cone(x, horizon + 3, ht, hw * (0.7 + 0.5 * rnd.nextDouble()), hw * (0.7 + 0.5 * rnd.nextDouble()), rnd, 3)..depth = 0);
     }

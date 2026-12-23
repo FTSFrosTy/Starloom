@@ -94,10 +94,10 @@ class AuroraProps {
     final w = size.width, h = size.height;
     final r = _rnd;
     if (shower) {
-      // Radiating from a point high in the sky.
-      final rx = w * 0.62, ry = h * 0.06;
-      final ang = math.pi * (0.12 + 0.76 * r.nextDouble());
-      final d = math.max(w, h) * (0.04 + 0.22 * r.nextDouble());
+      // Radiating from the corona's crown, just above the screen.
+      final rx = w * 0.5, ry = -h * 0.06;
+      final ang = math.pi * (0.14 + 0.72 * r.nextDouble());
+      final d = math.max(w, h) * (0.12 + 0.24 * r.nextDouble());
       _mdx[slot] = math.cos(ang);
       _mdy[slot] = math.sin(ang);
       _mx[slot] = rx + _mdx[slot] * d;
@@ -205,10 +205,13 @@ class AuroraProps {
 
   /// Moon centre and radius for [size] at rise [up] (0..1), before tilt.
   static (Offset, double) moonAt(Size size, double horizon, double up) {
-    final r = math.min(size.width, size.height) * 0.068;
+    // A modest moon off to the side, so the middle stays the aurora's (and
+    // the drop's corona's): it climbs on a slight slant.
+    final r = math.max(math.min(size.width, size.height) * 0.046, size.height * 0.027);
     final e = up * up * (3 - 2 * up);
-    final x = size.width * 0.6;
-    final y0 = horizon + r * 1.3, y1 = horizon * 0.46;
+    final a = size.width / math.max(1.0, size.height);
+    final x = size.width * (0.7 + 0.06 * (a - 0.5).clamp(0.0, 1.0) + 0.04 * e);
+    final y0 = horizon + r * 1.3, y1 = horizon * 0.4;
     return (Offset(x, y0 + (y1 - y0) * e), r);
   }
 

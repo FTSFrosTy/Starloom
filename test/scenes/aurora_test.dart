@@ -150,6 +150,40 @@ void main() {
     expect(st.crown, lessThan(0.1));
   });
 
+  test('aurora: a loud song does not keep the corona railed; it breathes and re-arms', () {
+    final scene = AuroraScene();
+    final st = scene.story;
+    const size = Size(1920, 1080);
+    final f = SceneFrame();
+    for (var i = 0; i < 60 * 3; i++) {
+      scene.step(song(f, i, lift: 0.2), size);
+    }
+    // Two minutes of a loud hook, start to finish.
+    var peak = 0.0, beatLo = 9.0, beatHi = 0.0;
+    for (var i = 0; i < 60 * 120; i++) {
+      scene.step(song(f, i, lift: 0.92), size);
+      peak = peak > st.crown ? peak : st.crown;
+      if (i > 60 * 2 && i < 60 * 6) {
+        beatLo = beatLo < scene.beat ? beatLo : scene.beat;
+        beatHi = beatHi > scene.beat ? beatHi : scene.beat;
+      }
+      expect(st.trail, inInclusiveRange(0.0, 0.41));
+      if (i == 60 * 25) expect(st.crown, lessThan(0.05), reason: 'the drop is an event: it fades out');
+    }
+    expect(peak, greaterThan(0.9), reason: 'the drop happened');
+    expect(st.crown, lessThan(0.05), reason: 'no re-trigger while the song stays loud');
+    expect(beatHi - beatLo, greaterThan(0.2), reason: 'the corona breathes with the kicks / 808');
+    expect(scene.hue, lessThan(0.75), reason: 'between drops the colour settles back');
+    // The song eases off, then the next hook fires a new corona.
+    for (var i = 0; i < 60 * 4; i++) {
+      scene.step(song(f, i, lift: 0.2), size);
+    }
+    for (var i = 0; i < 60 * 3; i++) {
+      scene.step(song(f, i, lift: 0.9), size);
+    }
+    expect(st.crown, greaterThan(0.9));
+  });
+
   test('aurora: the fox crosses, sits for the corona, and leaves', () {
     final scene = AuroraScene();
     final st = scene.story;
