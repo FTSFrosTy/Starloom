@@ -26,6 +26,8 @@ import 'sleigh_town.dart';
 /// anywhere else drops a present on the nearest roof.
 class SleighScene extends Scene {
   SleighScene() {
+    // The small ones first: whoever waits for the main one has them all.
+    SleighBakes.shaders.forEach(SceneShaders.load);
     SceneShaders.load(shader);
     for (var i = 0; i < _flakes; i++) {
       _snowX[i] = _r.nextDouble();
@@ -628,15 +630,11 @@ class SleighScene extends Scene {
       if (_bakes.hasRange && _rangeIn.value == 0) _rangeIn.begin();
       if (!now || (_todo == 3 && !done)) return false;
     }
-    return _rowsIn.done && (_bakes.sky == null || (_skyIn.done && _rangeIn.done));
+    return _rowsIn.done && (_bakes.sky == null || _skyIn.done) && (!_bakes.hasRange || _rangeIn.done);
   }
 
-  bool _bakeSky(bool whole) {
-    final prog = SceneShaders.ready(shader);
-    // Without the shader the plain night stays (see paintBack).
-    if (prog == null) return SceneShaders.failed(shader);
-    return _bakes.ensure(prog, _baked, look, _pixelRatio, whole: whole);
-  }
+  // Without its shader the plain night stays (see paintBack).
+  bool _bakeSky(bool whole) => _bakes.ensure(_baked, look, _pixelRatio, whole: whole);
 
   void _ensure() {
     if (scenesAtOnce && !_size.isEmpty) prepare(_size, _size);

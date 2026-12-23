@@ -4,10 +4,15 @@ import 'dart:ui';
 
 import '../scene.dart';
 
-/// The parts of the picture that never change, rendered once by
-/// `shaders/sleigh.frag` and kept as images: sky with moon and stars, two
-/// mountain ranges, a bank of fog and a ribbon of stardust.
+/// The parts of the picture that never change, rendered once by shaders of
+/// their own and kept as images: sky with moon and stars, two mountain ranges,
+/// a bank of fog and a ribbon of stardust.
 class SleighBakes {
+  /// Small shaders, first drawn in different frames: Windows compiles each at
+  /// that moment, and the app waits for it.
+  static const String skyShader = 'shaders/sleigh_sky.frag', rangeShader = 'shaders/sleigh_range.frag', mistShader = 'shaders/sleigh_mist.frag';
+  static const List<String> shaders = [mistShader, skyShader, rangeShader];
+
   Image? sky, fog, dust;
 
   /// The mountain range in [pieces] square tiles that repeat sideways.
@@ -19,15 +24,12 @@ class SleighBakes {
   // The picture being drawn, in strips: far too dear for one frame.
   final List<Image> _strips = [];
 
-  /// Everything drawn for this size?
-  bool get done => fog != null && dust != null && sky != null && _rangeDone == pieces;
-
   /// All the mountains there are to be: they come up together.
   bool get hasRange => !range.contains(null);
 
   /// Draws a piece of what is missing for [size], or the [whole] of it. True
-  /// when nothing is.
-  bool ensure(FragmentProgram program, Size size, SleighLook look, double dpr, {bool whole = false}) {
+  /// when nothing is. A picture whose shader can't be had is left out.
+  bool ensure(Size size, SleighLook look, double dpr, {bool whole = false}) {
     if (size.isEmpty) return true;
     final longest = math.max(size.width, size.height);
     final scale = math.min(dpr, math.max(1.0, 2560 / longest)).clamp(0.05, 3.0);
@@ -42,32 +44,39 @@ class SleighBakes {
         _rangeDone = 0;
       }
     }
-    if (_skyDone && done) return true;
-    final shader = program.fragmentShader();
-    try {
-      do {
-        if (fog == null || dust == null) {
-          fog = _strip(shader, look, const Size(640, 160), 0, 160, 3, 0, 0, 0);
-          dust = _strip(shader, look, const Size(768, 96), 0, 96, 4, 0, 0, 0);
-        } else if (!_skyDone) {
+    do {
+      final mist = (fog == null || dust == null) && !SceneShaders.failed(mistShader);
+      final night = !_skyDone && !SceneShaders.failed(skyShader);
+      final land = _rangeDone < pieces && !SceneShaders.failed(rangeShader);
+      if (!mist && !night && !land) return true;
+      final program = SceneShaders.ready(mist ? mistShader : (night ? skyShader : rangeShader));
+      if (program == null) return false; // still loading
+      final shader = program.fragmentShader();
+      try {
+        if (mist) {
+          fog?.dispose();
+          dust?.dispose();
+          fog = _strip(shader, look, const Size(640, 160), 0, 160, 0, 0, 0, 0);
+          dust = _strip(shader, look, const Size(768, 96), 0, 96, 1, 0, 0, 0);
+        } else if (night) {
           final s = Size(math.max(1, (size.width * scale).round()).toDouble(), math.max(1, (size.height * scale).round()).toDouble());
-          final img = _grow(shader, look, s, whole ? 1 << 20 : 700000, 1, 0, 0, 0);
+          final img = _grow(shader, look, s, whole ? 1 << 20 : 700000, 0, 0, 0, 0);
           if (img == null) continue;
           sky?.dispose();
           sky = img;
           _skyDone = true;
         } else {
           final s = Size.square(_rangePx.toDouble());
-          final img = _grow(shader, look, s, whole ? 1 << 20 : 50000, 2, 3, pieces.toDouble(), _rangeDone.toDouble());
+          final img = _grow(shader, look, s, whole ? 1 << 20 : 50000, 0, 3, pieces.toDouble(), _rangeDone.toDouble());
           if (img == null) continue;
           range[_rangeDone]?.dispose();
           range[_rangeDone++] = img;
         }
-      } while (whole && !(_skyDone && done));
-    } finally {
-      shader.dispose();
-    }
-    return _skyDone && done;
+      } finally {
+        shader.dispose();
+      }
+    } while (whole);
+    return false;
   }
 
   bool _skyDone = false;

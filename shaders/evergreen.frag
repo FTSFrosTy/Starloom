@@ -12,6 +12,12 @@
 // Cost: five image reads a pixel, plus the glass where there is some (at
 // most two ornaments deep; everything else leaves after a distance check).
 //
+// Windows compiles this with Microsoft's HLSL compiler while the app waits,
+// and that pastes a function in wherever it is called. So the big ones, room()
+// and ornament(), are called from one place each, in a loop that first picks
+// whose turn it is; images are read outside loops (inside, the compiler
+// unrolls them again).
+//
 // p is in tree units: 1 = sqrt(width * height), y down.
 
 uniform vec2 uSize;
@@ -123,19 +129,26 @@ vec2 spiral(vec2 p, vec2 e) {
 // ---- the room, as the glass sees it -------------------------------------
 
 // A string of lights hung round the room: loops, dots along them.
-vec3 lightString(float az, float el, float tilt, float n, float seed, float size) {
+vec3 lightString(float az, float el, float cosEl, float tilt, float n, float seed, float size) {
   float c = tilt + 0.16 * sin(az * 3.0 + seed) + 0.07 * sin(az * 5.0 + seed * 2.3);
   float u = az / (2.0 * PI) * n;
   float id = floor(u);
-  float du = (fract(u) - 0.5) * 2.0 * PI / n * cos(el);
+  float du = (fract(u) - 0.5) * 2.0 * PI / n * cosEl;
   float d2 = (du * du + sq(el - c)) / (size * size);
   float k = mod(id * 3.0 + seed, 8.0);
   return family(floor(k)) * (exp(-d2 * 1.6) * 2.6 + 0.16 / (1.0 + d2));
 }
 
+// How much a reflection that looks along z sees of the tree it hangs in.
+float backwards(float z) {
+  float back = 1.0 - smoothstep(-0.75, 0.25, z);
+  return back > 0.001 ? back : 0.0;
+}
+
 // r: the way the reflection looks (y up, z towards us, out of the tree).
 // p: where on the tree the glass hangs. b: blur (0 polished ... 1 satin).
-vec3 room(vec3 r, vec2 p, vec2 e, float b) {
+// The tree itself is still missing: treeBehind() adds it.
+vec3 room(vec3 r, vec2 p, float b) {
   // Dark, warm walls; a little firelight on the floor side.
   vec3 c = mix(vec3(0.050, 0.022, 0.012), vec3(0.016, 0.013, 0.022), smoothstep(-0.7, 0.6, r.y));
   float front = smoothstep(-0.55, 0.35, r.z);
@@ -165,18 +178,14 @@ vec3 room(vec3 r, vec2 p, vec2 e, float b) {
   // Snares: a band of light sliding over the glass.
   c += vec3(1.0, 0.94, 0.85) * uFx.w * exp(-sq((s.x + 0.6 * s.y - uFx.z) * (13.0 - 7.0 * b))) * front;
   // Turned away from us it sees the tree it hangs in.
-  float back = 1.0 - smoothstep(-0.75, 0.25, r.z);
-  if (back > 0.001) {
-    vec2 at = clamp((p + vec2(r.x, -r.y) * (0.05 + 0.11 * (1.0 + r.z))) / e, 0.0, 1.0);
-    vec3 g = texture(uGlow, at).rgb;
-    c = mix(c, vec3(0.006, 0.022, 0.010) + g * g * (0.5 + 0.9 * uLevels.y) * 0.9, back);
-  }
+  c *= 1.0 - backwards(r.z);
   // Strings of lights all round.
   if (b < 0.6) {
     float el = asin(clamp(r.y, -1.0, 1.0));
+    float ce = sqrt(max(1.0 - r.y * r.y, 0.0));
     float az = atan(r.x, -r.z);
     float size = 0.028 + 0.10 * b;
-    c += (lightString(az, el, 0.10, 30.0, 1.0, size) + lightString(az, el, -0.42, 26.0, 4.0, size) + lightString(az, el, 0.62, 22.0, 2.0, size)) * (1.0 - b);
+    c += (lightString(az, el, ce, 0.10, 30.0, 1.0, size) + lightString(az, el, ce, -0.42, 26.0, 4.0, size) + lightString(az, el, ce, 0.62, 22.0, 2.0, size)) * (1.0 - b);
   }
   // The finger's lantern.
   vec2 td = vec2(uTouch.x - p.x, p.y - uTouch.y);
@@ -190,6 +199,16 @@ vec3 room(vec3 r, vec2 p, vec2 e, float b) {
   float sk = max(dot(normalize(vec3(sd, 0.05)), r), 0.0);
   c += GOLD * uStar2.x * (pow(sk, 24.0) * 1.6 + 0.10 * sk);
   return c;
+}
+
+// The tree in a reflection, for room(). m: which way it looks, and its blur;
+// below 0 there is none.
+vec3 treeBehind(vec4 m, vec2 p, vec2 e) {
+  float back = backwards(m.z);
+  if (m.w < 0.0 || back <= 0.0) return vec3(0.0);
+  vec2 at = clamp((p + vec2(m.x, -m.y) * (0.05 + 0.11 * (1.0 + m.z))) / e, 0.0, 1.0);
+  vec3 g = texture(uGlow, at).rgb;
+  return (vec3(0.006, 0.022, 0.010) + g * g * (0.5 + 0.9 * uLevels.y) * 0.9) * back;
 }
 
 // ---- the ornaments --------------------------------------------------------
@@ -268,25 +287,100 @@ vec3 through(vec2 p, vec2 e) {
   return l * 2.6 + g * g * 0.30 + vec3(0.003, 0.010, 0.006);
 }
 
-// One ornament at p: colour and coverage. d: from its centre.
-vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
+// Where p is on an ornament, in its own frame: x across, y up the thread,
+// 1 = its radius.
+vec2 onOrnament(vec4 P, vec2 p) {
   vec2 d = p - P.xy;
+  float ct = sqrt(1.0 - P.w * P.w);
+  return vec2(d.x * ct - d.y * P.w, -d.x * P.w - d.y * ct) / P.z;
+}
+
+// The glass's normal there (y up).
+vec3 glassNormal(vec4 P, vec2 p, float rho) {
+  vec2 d = p - P.xy;
+  return vec3(vec2(d.x, -d.y) / (P.z * max(rho, 1.0)), sqrt(max(1.0 - min(rho * rho, 0.9985), 0.0)));
+}
+
+// The ring on the cap: how far from its wire (x), where on it (yz).
+vec3 capRing(vec2 q, float turn) {
+  vec2 lp = q - vec2(0.0, 1.27);
+  lp.x *= 1.0 + 0.55 * abs(sin(turn));
+  return vec3(abs(length(lp) - 0.095) - 0.024, lp);
+}
+
+float capWidth(float y) { return 0.215 - 0.02 * smoothstep(0.95, 1.16, y); }
+
+// What of an ornament covers p: glass, cap, ring, thread (-1: no thread at
+// this height).
+// m0, m1, m2: the reflections its colour needs, see treeBehind().
+vec4 outline(vec4 P, vec4 K, vec2 p, float px, out vec4 m0, out vec4 m1, out vec4 m2) {
+  m0 = m1 = m2 = vec4(0.0, 0.0, 1.0, -1.0);
   float r = P.z;
-  float st = P.w;
-  float ct = sqrt(1.0 - st * st);
-  // Its own frame: x across, y up the thread.
-  vec2 q = vec2(d.x * ct - d.y * st, -d.x * st - d.y * ct) / r;
+  vec2 q = onOrnament(P, p);
   float w = px / r;
+  float rho = length(q);
+  float cov = clamp((1.0 - rho) / w + 0.5, 0.0, 1.0);
+  if (cov > 0.0) {
+    vec3 n = glassNormal(P, p, rho);
+    vec3 rf = vec3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
+    float kind = K.x;
+    m0 = vec4(rf, kind > 1.5 && kind < 3.5 ? 1.0 : 0.0);
+    // Paint is satin on polished glass.
+    if (kind > 3.5) m1 = vec4(rf, 1.0);
+    // The far wall of a clear ball mirrors the room once more, upside down.
+    if (kind > 0.5 && kind < 1.5) m1 = vec4(normalize(vec3(-rf.x * 0.8, -rf.y * 0.8, rf.z)), 0.15);
+  }
+  // The brass cap: a crimped cup, a ring and the thread.
+  float cc = 0.0, lc = 0.0, tc = -1.0;
+  float ax = abs(q.x);
+  if (q.y > 0.86 && ax < 0.30) {
+    float hw = capWidth(q.y);
+    float crimp = 0.012 * sin(q.x / hw * 26.0);
+    float cup = max(ax - hw, max(q.y - 1.155, 0.925 + crimp + 0.09 * sq(q.x / 0.215) * -1.0 - q.y + 0.02));
+    cc = clamp(0.5 - cup / w, 0.0, 1.0);
+    if (cc > 0.0) {
+      float nx = sin(clamp(q.x / hw, -1.0, 1.0) * 1.45);
+      m2 = vec4(normalize(vec3(2.0 * nx * sqrt(1.0 - nx * nx * 0.98), 0.25, 1.0 - 2.0 * nx * nx)), 0.35);
+    }
+    lc = clamp(0.5 - capRing(q, K.y).x / w, 0.0, 1.0) * step(1.14, q.y);
+  }
+  float up = q.y * r;
+  if (up > r * 1.34 && up < K.z + 0.004) {
+    float hw = max(0.00105, 0.6 * px);
+    tc = clamp(0.5 + (hw - abs(q.x * r)) / px, 0.0, 1.0) * 0.85;
+    // Looped over its twig.
+    vec2 kn = vec2(q.x * r, up - K.z + 0.0045);
+    float lk = abs(length(kn * vec2(1.0, 0.8)) - 0.0040) - 0.0006;
+    tc = max(tc * step(up, K.z - 0.008), clamp(0.5 - lk / px, 0.0, 1.0));
+  }
+  return vec4(cov, cc, lc, tc);
+}
+
+// The images an ornament's colour needs: the light of the bulbs round it, and
+// what a clear one shows through.
+void readAround(vec4 P, vec4 K, vec4 cover, vec2 p, vec2 e, out vec3 around, out vec3 inside) {
+  around = inside = vec3(0.0);
+  if (cover.x <= 0.0) return;
+  float rho = length(onOrnament(P, p));
+  vec3 n = glassNormal(P, p, rho);
+  around = texture(uGlow, clamp((p + vec2(n.x, -n.y) * 0.05) / e, 0.0, 1.0)).rgb;
+  // The tree upside down inside it.
+  if (K.x > 0.5 && K.x < 1.5) inside = through(P.xy - (p - P.xy) * (0.55 + 0.9 * rho * rho) * 1.25, e);
+}
+
+// The colour of an ornament at p. cover: from outline(). r0, r1, r2: its
+// reflections. around, inside: from readAround(). here: the lights at p.
+vec3 ornament(vec4 P, vec4 C, vec4 K, vec4 cover, vec3 r0, vec3 r1, vec3 r2, vec3 around, vec3 inside, vec3 here, vec2 p, float px) {
+  float w = px / P.z;
+  vec2 q = onOrnament(P, p);
   float rho = length(q);
   vec3 tint = C.rgb;
   float glow = C.a;
-  float cov = clamp((1.0 - rho) / w + 0.5, 0.0, 1.0);
+  float cov = cover.x;
   vec3 col = vec3(0.0);
   if (cov > 0.0) {
-    float nz = sqrt(max(1.0 - min(rho * rho, 0.9985), 0.0));
-    vec3 n = vec3(d.x, -d.y, 0.0) / (r * max(rho, 1.0));
-    n.z = nz;
-    vec3 v = vec3(0.0, 0.0, 1.0);
+    vec3 n = glassNormal(P, p, rho);
+    float nz = n.z;
     vec3 rf = vec3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
     // The skin, turning with the thread.
     float cw = cos(K.y);
@@ -294,7 +388,6 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
     vec3 o = vec3(q.x * cw - nz * sw, q.y, q.x * sw + nz * cw);
     float fres = 0.05 + 0.95 * pow(1.0 - nz, 4.0);
     // Soft light from the bulbs round it.
-    vec3 around = texture(uGlow, clamp((p + vec2(n.x, -n.y) * 0.05) / e, 0.0, 1.0)).rgb;
     around = around * around * (0.5 + 0.8 * uLevels.y);
     vec3 soft = around * (1.1 - 0.7 * nz) + vec3(0.10, 0.045, 0.02) * (0.5 - 0.5 * n.y) + vec3(0.03, 0.045, 0.09) * max(0.0, 0.4 * n.y - 0.6 * n.x + 0.2);
     // The finger's lantern on it.
@@ -303,51 +396,45 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
     float touch = uTouch.z * max(dot(tl, n) * inversesqrt(tl2), 0.0) / (1.0 + 26.0 * tl2);
     vec3 lamp = vec3(1.0, 0.74, 0.44) * touch;
     float kind = K.x;
+    bool clear = kind > 0.5 && kind < 1.5;
+    bool glitter = kind > 2.5 && kind < 3.5;
+    // A little drift of snow and gold inside a clear one.
+    float sn = 0.0;
+    if (clear) {
+      float drift = -0.46 + 0.05 * sin(o.x * 5.0 + 1.0) + 0.03 * sin(o.x * 11.0) + 0.16 * P.w * q.x;
+      sn = (1.0 - smoothstep(-0.03, 0.03, q.y - drift)) * (1.0 - smoothstep(0.86, 0.93, rho));
+    }
+    float fl = 0.0;
+    if (sn > 0.0 || kind > 2.5) fl = flakes(clear ? o * 0.9 : o, rf, clear ? 34.0 : (glitter ? 40.0 : 46.0), uTime);
     if (kind < 0.5 || kind > 3.5) {
       // Blown glass, silvered inside: the room in the colour of the glass,
       // and once more, faint and white, on its outer skin.
-      vec3 m = room(rf, P.xy, e, 0.0);
-      col = m * tint * 1.25 + m * fres * 0.8 + tint * (soft * 0.40 + lamp * 0.35 + 0.006);
+      col = r0 * tint * 1.25 + r0 * fres * 0.8 + tint * (soft * 0.40 + lamp * 0.35 + 0.006);
       // Highlights burn out to white.
-      col += sq(max(max(m.r, m.g), m.b)) * 0.05;
+      col += sq(max(max(r0.r, r0.g), r0.b)) * 0.05;
       if (kind > 3.5) {
         vec2 pt = pattern(o, K.w, w / max(nz, 0.15));
-        float fl = flakes(o, rf, 46.0, uTime);
-        vec3 lit = soft * 1.5 + lamp * 1.3 + vec3(0.05, 0.04, 0.035) + room(rf, P.xy, e, 1.0) * 0.55;
+        vec3 lit = soft * 1.5 + lamp * 1.3 + vec3(0.05, 0.04, 0.035) + r1 * 0.55;
         vec3 gd = vec3(1.0, 0.66, 0.25) * lit * (0.55 + 2.2 * fl);
         vec3 wh = vec3(0.98, 0.95, 0.92) * lit * (0.75 + 0.8 * fl);
         col = mix(col, wh, pt.y * 0.93);
         col = mix(col, gd, pt.x * 0.95);
       }
-    } else if (kind < 1.5) {
-      // Clear glass: the tree upside down inside it.
-      float lens = 0.55 + 0.9 * rho * rho;
-      vec3 in0 = through(P.xy - d * lens * 1.25, e);
-      vec3 m = room(rf, P.xy, e, 0.0);
+    } else if (clear) {
+      // Clear glass.
       float edge = smoothstep(0.62, 1.0, rho);
-      col = in0 * mix(vec3(1.0), tint, 0.35) * (1.0 - 0.72 * edge) + m * (fres * 0.9 + 0.16);
+      col = inside * mix(vec3(1.0), tint, 0.35) * (1.0 - 0.72 * edge) + r0 * (fres * 0.9 + 0.16);
       col += tint * edge * (soft * 0.5 + 0.018);
-      // The far wall of the ball mirrors the room once more, upside down.
-      vec3 bk = vec3(-rf.x * 0.8, -rf.y * 0.8, rf.z);
-      col += room(normalize(bk), P.xy, e, 0.15) * 0.05 * (1.0 - edge);
-      // A little drift of snow and gold inside.
-      float drift = -0.46 + 0.05 * sin(o.x * 5.0 + 1.0) + 0.03 * sin(o.x * 11.0) + 0.16 * st * q.x;
-      float sn = (1.0 - smoothstep(-0.03, 0.03, q.y - drift)) * (1.0 - smoothstep(0.86, 0.93, rho));
-      if (sn > 0.0) {
-        float fl = flakes(o * 0.9, rf, 34.0, uTime);
-        vec3 sc = vec3(0.86, 0.90, 1.0) * (soft * 1.5 + lamp + vec3(0.10, 0.105, 0.13) * (0.45 + 0.9 * smoothstep(-0.9, -0.4, q.y))) * (0.75 + 0.9 * fl);
-        col = mix(col, sc + m * fres * 0.6, sn * 0.94);
-      }
-    } else if (kind < 2.5) {
+      col += r1 * 0.05 * (1.0 - edge);
+      vec3 sc = vec3(0.86, 0.90, 1.0) * (soft * 1.5 + lamp + vec3(0.10, 0.105, 0.13) * (0.45 + 0.9 * smoothstep(-0.9, -0.4, q.y))) * (0.75 + 0.9 * fl);
+      col = mix(col, sc + r0 * fres * 0.6, sn * 0.94);
+    } else if (!glitter) {
       // Satin: the same room, breathed on.
-      vec3 m = room(rf, P.xy, e, 1.0);
-      col = tint * (m * 0.85 + soft * 1.5 + lamp * 1.2 + 0.015) + m * fres * 0.35;
+      col = tint * (r0 * 0.85 + soft * 1.5 + lamp * 1.2 + 0.015) + r0 * fres * 0.35;
     } else {
       // Glitter all over.
-      float fl = flakes(o, rf, 40.0, uTime);
       float fl2 = flakes(o * 1.7 + 3.0, rf, 40.0, uTime * 1.3);
-      vec3 m = room(rf, P.xy, e, 1.0);
-      vec3 lit = soft * 1.6 + lamp * 1.6 + m * 0.75 + 0.02;
+      vec3 lit = soft * 1.6 + lamp * 1.6 + r0 * 0.75 + 0.02;
       col = tint * lit * (0.35 + 1.9 * fl + 1.0 * fl2) + lit * vec3(1.0, 0.92, 0.8) * sq(fl) * 0.5;
     }
     // Light from within: the 808, a tap.
@@ -360,48 +447,25 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
     // Under the cap.
     col *= 1.0 - 0.45 * (1.0 - smoothstep(0.18, 0.42, length(q - vec2(0.0, 1.0))));
   }
-  // The brass cap: a crimped cup, a ring and the thread.
-  float ax = abs(q.x);
-  if (q.y > 0.86 && ax < 0.30) {
-    float hw = 0.215 - 0.02 * smoothstep(0.95, 1.16, q.y);
-    float crimp = 0.012 * sin(q.x / hw * 26.0);
-    float cup = max(ax - hw, max(q.y - 1.155, 0.925 + crimp + 0.09 * sq(q.x / 0.215) * -1.0 - q.y + 0.02));
-    float cc = clamp(0.5 - cup / w, 0.0, 1.0);
-    if (cc > 0.0) {
-      float x = clamp(q.x / hw, -1.0, 1.0);
-      float nx = sin(x * 1.45);
-      vec3 cr = normalize(vec3(2.0 * nx * sqrt(1.0 - nx * nx * 0.98), 0.25, 1.0 - 2.0 * nx * nx));
-      vec3 m = room(cr, P.xy, e, 0.35);
-      vec3 b = vec3(1.0, 0.70, 0.32) * (m * 1.3 + 0.05 + 0.10 * (0.5 - 0.5 * x));
-      // Ribs round the skirt, a bright lip on top.
-      b *= 0.70 + 0.45 * smoothstep(-0.4, 0.8, sin(x * 24.0)) * (1.0 - smoothstep(1.02, 1.08, q.y)) + 0.25 * smoothstep(1.08, 1.09, q.y);
-      b += vec3(1.0, 0.74, 0.38) * (0.22 * exp(-sq((q.y - 1.135) * 60.0)) + 0.35 * glow * (1.0 - smoothstep(0.95, 1.1, q.y)));
-      col = mix(col * cov, b, cc);
-      cov = max(cov, cc);
-    }
-    vec2 lp = q - vec2(0.0, 1.27);
-    lp.x *= 1.0 + 0.55 * abs(sin(K.y));
-    float lo = abs(length(lp) - 0.095) - 0.024;
-    float lc = clamp(0.5 - lo / w, 0.0, 1.0) * step(1.14, q.y);
-    if (lc > 0.0) {
-      vec3 b = vec3(1.0, 0.70, 0.32) * (0.16 + 0.55 * (1.0 - smoothstep(-0.02, 0.02, lo + 0.012)) * smoothstep(-0.12, 0.10, lp.y - lp.x) + 0.10 * uTouch.z);
-      col = mix(col, b, lc);
-      cov = max(cov, lc);
-    }
+  float cc = cover.y;
+  if (cc > 0.0) {
+    float x = clamp(q.x / capWidth(q.y), -1.0, 1.0);
+    vec3 b = vec3(1.0, 0.70, 0.32) * (r2 * 1.3 + 0.05 + 0.10 * (0.5 - 0.5 * x));
+    // Ribs round the skirt, a bright lip on top.
+    b *= 0.70 + 0.45 * smoothstep(-0.4, 0.8, sin(x * 24.0)) * (1.0 - smoothstep(1.02, 1.08, q.y)) + 0.25 * smoothstep(1.08, 1.09, q.y);
+    b += vec3(1.0, 0.74, 0.38) * (0.22 * exp(-sq((q.y - 1.135) * 60.0)) + 0.35 * glow * (1.0 - smoothstep(0.95, 1.1, q.y)));
+    col = mix(col * cov, b, cc);
+    cov = max(cov, cc);
   }
-  float up = q.y * r;
-  if (up > r * 1.34 && up < K.z + 0.004 && cov < 1.0) {
-    float hw = max(0.00105, 0.6 * px);
-    float tc = clamp(0.5 + (hw - abs(q.x * r)) / px, 0.0, 1.0) * 0.85;
-    vec3 tcol = vec3(0.42, 0.30, 0.15) * (0.35 + 0.9 * texture(uGlow, clamp(p / e, 0.0, 1.0)).rgb);
-    // Looped over its twig.
-    vec2 kn = vec2(q.x * r, up - K.z + 0.0045);
-    float lk = abs(length(kn * vec2(1.0, 0.8)) - 0.0040) - 0.0006;
-    tc = max(tc * step(up, K.z - 0.008), clamp(0.5 - lk / px, 0.0, 1.0));
-    col = mix(tcol, col, cov);
-    cov = max(cov, tc);
+  float lc = cover.z;
+  if (lc > 0.0) {
+    vec3 lo = capRing(q, K.y);
+    vec3 b = vec3(1.0, 0.70, 0.32) * (0.16 + 0.55 * (1.0 - smoothstep(-0.02, 0.02, lo.x + 0.012)) * smoothstep(-0.12, 0.10, lo.z - lo.y) + 0.10 * uTouch.z);
+    col = mix(col, b, lc);
+    cov = max(cov, lc);
   }
-  return vec4(col, cov);
+  if (cover.w >= 0.0) col = mix(vec3(0.42, 0.30, 0.15) * (0.35 + 0.9 * here), col, cov);
+  return col;
 }
 
 // Keeps the two nearest ornaments that may cover p.
@@ -429,14 +493,20 @@ vec4 thrown(vec4 P, vec4 C, vec2 p) {
 
 // ---- the star -------------------------------------------------------------
 
-vec4 star(vec2 p, vec2 e, float px) {
+// The star's shape at p. Returns where on its folded half-tip (xy), how far
+// outside the edge (z), how much it covers (w). ns: its normal, k: which tip,
+// m: the reflection it needs, see treeBehind().
+vec4 starShape(vec2 p, float px, out vec3 ns, out float k, out vec4 m) {
+  ns = vec3(0.0, 0.0, 1.0);
+  k = 0.0;
+  m = vec4(0.0, 0.0, 1.0, -1.0);
   vec2 d = p - uStar.xy;
   float R = uStar.z;
   float r = length(d);
   if (r > R * 1.08) return vec4(0.0);
   float a = atan(d.x, -d.y) - uStar.w;
   const float W = 2.0 * PI / 5.0;
-  float k = floor(a / W + 0.5);
+  k = floor(a / W + 0.5);
   float f = a - k * W;
   float side = f < 0.0 ? -1.0 : 1.0;
   f = abs(f);
@@ -459,11 +529,18 @@ vec4 star(vec2 p, vec2 e, float px) {
   // Folded (x along, y across) to screen (y up).
   vec2 along = vec2(sa, ca);
   vec2 across = vec2(ca, -sa);
-  vec3 ns = vec3(n.x * along + n.y * across, n.z);
+  ns = vec3(n.x * along + n.y * across, n.z);
   ns.xy += 0.05 * vec2(sin(q.x * 17.0 + k), sin(q.y * 23.0 + 2.0 * k));
   ns = normalize(ns);
   vec3 rf = vec3(2.0 * ns.z * ns.xy, 2.0 * ns.z * ns.z - 1.0);
-  vec3 m = room(rf, uStar.xy, e, 0.45);
+  m = vec4(rf, 0.45);
+  return vec4(q, dist, cov);
+}
+
+// Its colour. s, ns, k, rf: from starShape(), m: the reflection.
+vec3 starColour(vec4 s, vec3 ns, float k, vec3 rf, vec3 m, float r) {
+  vec2 q = s.xy;
+  float dist = s.z;
   float ridge = exp(-sq(q.y * 40.0)) * 0.5;
   float rim = smoothstep(-0.05, 0.0, dist);
   float lam = max(dot(ns, normalize(vec3(-0.5, 0.7, 0.6))), 0.0);
@@ -472,9 +549,9 @@ vec4 star(vec2 p, vec2 e, float px) {
   col += vec3(1.0, 0.72, 0.34) * gl * (0.10 + 0.22 * lam);
   float on = uStar2.x;
   float hot = uStar2.y + on;
-  col += vec3(1.0, 0.66, 0.26) * hot * (0.22 + 0.7 * lam + 0.8 * exp(-r / R * 2.6));
-  col += vec3(1.0, 0.92, 0.74) * on * (0.6 * exp(-r / R * 2.6) + 0.5 * ridge + 0.3 * rim);
-  return vec4(col, cov);
+  col += vec3(1.0, 0.66, 0.26) * hot * (0.22 + 0.7 * lam + 0.8 * exp(-r * 2.6));
+  col += vec3(1.0, 0.92, 0.74) * on * (0.6 * exp(-r * 2.6) + 0.5 * ridge + 0.3 * rim);
+  return col;
 }
 
 void main() {
@@ -582,16 +659,12 @@ void main() {
   col += spill * (skin * gloss * 1.5 + 0.02);
 
   // ---- the star, its rays, then the glass ---------------------------------
-  vec4 st = star(p, e, px);
-  col = mix(col, st.rgb, st.a);
-  float blaze = uStar2.x + 0.35 * uStar2.y;
+  // First what is where, then all reflections, then their colours.
   float r = length(p - uStar.xy) / uStar.z;
-  if (blaze > 0.004 && r < 3.0 + 9.0 * uStar2.x) {
-    vec2 d = p - uStar.xy;
-    float a = atan(d.y, d.x) + uStar2.z;
-    float rays = 0.45 + 0.35 * sin(a * 7.0) * sin(a * 3.0 + 1.0) + 0.25 * sin(a * 17.0 + 2.0 * sin(a * 2.0));
-    col += vec3(1.0, 0.62, 0.24) * blaze * (0.45 * exp(-r * 1.25) + 0.26 * max(rays, 0.0) * exp(-r * 0.42) * smoothstep(0.2, 1.2, r)) * (1.0 - smoothstep(0.5, 1.0, r / (3.0 + 9.0 * uStar2.x)));
-  }
+  vec3 starN;
+  float starTip;
+  vec4 starM;
+  vec4 star = starShape(p, px, starN, starTip, starM);
 
   vec4 aP = vec4(0.0), aC = vec4(0.0), aK = vec4(0.0);
   vec4 bP = vec4(0.0), bC = vec4(0.0), bK = vec4(0.0);
@@ -603,13 +676,77 @@ void main() {
   pick(uP5, uC5, uK5, p, px, aP, aC, aK, bP, bC, bK);
   pick(uP6, uC6, uK6, p, px, aP, aC, aK, bP, bC, bK);
   pick(uP7, uC7, uK7, p, px, aP, aC, aK, bP, bC, bK);
+  const vec4 NONE = vec4(0.0, 0.0, 1.0, -1.0);
+  vec4 aIn = vec4(0.0, 0.0, 0.0, -1.0), a0 = NONE, a1 = NONE, a2 = NONE;
+  vec4 bIn = aIn, b0 = NONE, b1 = NONE, b2 = NONE;
+  float aA = 0.0, bA = 0.0;
   if (aP.z > 0.0) {
-    vec4 a = ornament(aP, aC, aK, p, e, px);
-    if (a.a < 0.999 && bP.z > 0.0) {
-      vec4 b = ornament(bP, bC, bK, p, e, px);
-      col = mix(col, b.rgb, b.a);
+    aIn = outline(aP, aK, p, px, a0, a1, a2);
+    aA = max(max(aIn.x, aIn.y), max(aIn.z, aIn.w));
+    if (aA < 0.999 && bP.z > 0.0) {
+      bIn = outline(bP, bK, p, px, b0, b1, b2);
+      bA = max(max(bIn.x, bIn.y), max(bIn.z, bIn.w));
     }
-    col = mix(col, a.rgb, a.a);
+  }
+
+  vec3 starR = vec3(0.0);
+  vec3 ra0 = vec3(0.0), ra1 = vec3(0.0), ra2 = vec3(0.0);
+  vec3 rb0 = vec3(0.0), rb1 = vec3(0.0), rb2 = vec3(0.0);
+  if (aP.z > 0.0 || star.w > 0.0) {
+    // How many are needed: mostly just the first one.
+    float left = step(0.0, starM.w) + dot(step(0.0, vec3(a0.w, a1.w, a2.w)) + step(0.0, vec3(b0.w, b1.w, b2.w)), vec3(1.0));
+    for (int i = 0; i < 7; i++) {
+      vec4 m = i == 0 ? a0 : (i == 1 ? a1 : (i == 2 ? a2 : (i == 3 ? b0 : (i == 4 ? b1 : (i == 5 ? b2 : starM)))));
+      if (m.w >= 0.0) {
+        vec3 c = room(m.xyz, i < 3 ? aP.xy : (i < 6 ? bP.xy : uStar.xy), m.w);
+        if (i == 0) ra0 = c;
+        if (i == 1) ra1 = c;
+        if (i == 2) ra2 = c;
+        if (i == 3) rb0 = c;
+        if (i == 4) rb1 = c;
+        if (i == 5) rb2 = c;
+        if (i == 6) starR = c;
+        left -= 1.0;
+        if (left < 0.5) break;
+      }
+    }
+  }
+
+  if (star.w > 0.0) col = mix(col, starColour(star, starN, starTip, starM.xyz, starR + treeBehind(starM, uStar.xy, e), r), star.w);
+  float blaze = uStar2.x + 0.35 * uStar2.y;
+  if (blaze > 0.004 && r < 3.0 + 9.0 * uStar2.x) {
+    vec2 d = p - uStar.xy;
+    float a = atan(d.y, d.x) + uStar2.z;
+    float rays = 0.45 + 0.35 * sin(a * 7.0) * sin(a * 3.0 + 1.0) + 0.25 * sin(a * 17.0 + 2.0 * sin(a * 2.0));
+    col += vec3(1.0, 0.62, 0.24) * blaze * (0.45 * exp(-r * 1.25) + 0.26 * max(rays, 0.0) * exp(-r * 0.42) * smoothstep(0.2, 1.2, r)) * (1.0 - smoothstep(0.5, 1.0, r / (3.0 + 9.0 * uStar2.x)));
+  }
+
+  if (max(aA, bA) > 0.0) {
+    vec3 aRound, aInside, bRound, bInside;
+    readAround(aP, aK, aIn, p, e, aRound, aInside);
+    readAround(bP, bK, bIn, p, e, bRound, bInside);
+    // Paint looks the same way as the glass under it.
+    vec3 ta = treeBehind(a0, aP.xy, e);
+    vec3 tb = treeBehind(b0, bP.xy, e);
+    ra0 += ta;
+    rb0 += tb;
+    if (aK.x < 3.5) ta = treeBehind(a1, aP.xy, e);
+    if (bK.x < 3.5) tb = treeBehind(b1, bP.xy, e);
+    ra1 += ta;
+    rb1 += tb;
+    ra2 += treeBehind(a2, aP.xy, e);
+    rb2 += treeBehind(b2, bP.xy, e);
+    vec3 here = vec3(0.0); // only threads need it
+    if (max(aIn.w, bIn.w) >= 0.0) here = texture(uGlow, clamp(p / e, 0.0, 1.0)).rgb;
+    // The one behind, then the one in front.
+    for (int i = 0; i < 2; i++) {
+      bool front = i == 1;
+      float cover = front ? aA : bA;
+      if (cover > 0.0) {
+        vec3 c = ornament(front ? aP : bP, front ? aC : bC, front ? aK : bK, front ? aIn : bIn, front ? ra0 : rb0, front ? ra1 : rb1, front ? ra2 : rb2, front ? aRound : bRound, front ? aInside : bInside, here, p, px);
+        col = mix(col, c, cover);
+      }
+    }
   }
 
   // Film: soft shoulder, a vignette, a touch of dither against banding.

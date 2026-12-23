@@ -54,6 +54,9 @@ flutter:
     - shaders/menorah.frag
     - shaders/snowglobe.frag
     - shaders/sleigh.frag
+    - shaders/sleigh_sky.frag
+    - shaders/sleigh_range.frag
+    - shaders/sleigh_mist.frag
   fonts:
     - family: MysteryQuest
       fonts:

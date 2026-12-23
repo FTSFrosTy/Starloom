@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart' hide Image;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/scene.dart';
+import 'package:starloom/scenes/sleigh/sleigh_bakes.dart';
 import 'package:starloom/scenes/sleigh/sleigh_scene.dart';
 import 'package:starloom/scenes/sleigh/sleigh_theme.dart';
 
@@ -20,7 +21,7 @@ void main() {
       Directory(out!).createSync(recursive: true);
       SleighScene.debugPixelRatio = zoom;
       final program = await ui.FragmentProgram.fromAsset('shaders/sleigh.frag');
-      await SceneShaders.load('shaders/sleigh.frag');
+      await Future.wait(SleighBakes.shaders.map(SceneShaders.load));
       for (final (name, size) in const [('ph', Size(390, 844)), ('pc', Size(1400, 900))]) {
         if (only != null && !only.any((o) => o.startsWith(name))) continue;
         final scene = SleighScene();
