@@ -305,7 +305,7 @@ class SleighScene extends Scene {
   void drop() {
     _show = 0;
     _townAll = 1;
-    look.flare = 1;
+    look.flare = 0.8;
     flight.loop(Offset(_lerp(_size.width * 0.5, look.moon.dx, 0.6), math.max(look.moon.dy + look.moonR * 0.5, flight.loopRadius + _u * 1.4)));
     for (var i = 0; i < 4; i++) {
       _shoot(i * 0.28);
@@ -438,7 +438,7 @@ class SleighScene extends Scene {
         for (var k = 0; k < hs.floors; k++) {
           // Each floor is one step of this house's level.
           final step = _smooth(k / hs.floors - 0.05, (k + 0.85) / hs.floors, lv * 1.12);
-          final rest = 0.62 - 0.12 * math.sin(i * 2.4 + k * 1.7 + _clock * 0.23);
+          final rest = 0.80 - 0.12 * math.sin(i * 2.4 + k * 1.7 + _clock * 0.23);
           final flick = 0.04 * math.sin(_clock * (7 + i % 3) + i * 5 + k * 3);
           final g = _lerp(rest, 0.20 + 0.72 * step + 0.10 * _pulse * step, f.play) + flick;
           glow[hs.cell0 + k] = (g + flash[i] + lamp + _townAll * 0.75).clamp(0.0, 1.0);
@@ -698,7 +698,7 @@ class SleighScene extends Scene {
     _paintTeam(canvas);
     _paintDust(canvas);
     // Fir tops close to us, out of focus, now and then.
-    front.paintBase(canvas, w, size.height + _town * 0.02, _town * 1.35, _travel * 0.42);
+    front.paintBase(canvas, w, size.height + _town * 0.02, _town * 1.18, _travel * 0.46);
     _paintSnow(canvas, size, 2, 3);
     canvas.restore();
   }

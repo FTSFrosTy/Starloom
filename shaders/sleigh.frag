@@ -240,7 +240,7 @@ vec4 mountains(vec2 uv) {
   const float tilt = 0.10;
   // March back until the ray meets the land, then halve the last step to
   // find the exact place. One loop, so the land is only compiled once here.
-  float z = 0.0, h = 0.0, prev = 0.0, lo = 0.0, hi = 0.0;
+  float z = 0.0, h = 0.0, prev = 0.0, lo = 0.0, hi = 0.0, miss = 1.0;
   int close = 0;
   for (int i = 0; i < 60; i++) {
     float at = close == 0 ? z : (lo + hi) * 0.5;
@@ -252,6 +252,7 @@ vec4 mountains(vec2 uv) {
         lo = prev;
         hi = z;
       } else {
+        miss = min(miss, y - h);
         prev = z;
         z += clamp((y - h) * 0.8, 0.014, 0.15);
         if (z > 2.9) break;
@@ -262,7 +263,11 @@ vec4 mountains(vec2 uv) {
       if (close > 7) break;
     }
   }
-  if (close == 0) return vec4(0.0);
+  // A ray that only just misses: a soft edge along the ridge.
+  if (close == 0) {
+    float a = clamp(1.0 - miss * uSize.y * 0.7, 0.0, 1.0);
+    return vec4(vec3(0.22, 0.27, 0.36) * a, a);
+  }
   z = hi;
   vec2 g = vec2(X, z);
   const float e = 0.0045;
