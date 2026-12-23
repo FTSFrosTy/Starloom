@@ -27,6 +27,8 @@ uniform vec4 uGlint;   // rim glint: angle, strength; tap glint: x, y
 uniform vec4 uFx;      // tap glint age, its strength, pointer presence, fire
 uniform vec4 uBake;    // village picture's top; the stand's half width, top, bottom
 
+uniform vec4 uDust;    // drift x, y of the finest snow, how much, streaking
+
 uniform sampler2D uBase;  // moonlit colours
 uniform sampler2D uLa;    // light amounts of houses 0..2
 uniform sampler2D uLb;    // 3..5
@@ -56,7 +58,7 @@ vec3 toLin(vec3 c) { return c * c * (0.75 + 0.25 * c); }
 // One out-of-focus light: a soft disc, a touch brighter at its edge.
 float disc(vec2 d, float r) {
   float x = length(d) / r;
-  return (0.62 + 0.38 * x * x) * smoothstep(1.0, 0.86, x);
+  return (0.50 + 0.50 * x * x) * smoothstep(1.0, 0.80, x);
 }
 
 const vec3 GOLD = vec3(1.0, 0.56, 0.20);
@@ -71,7 +73,7 @@ vec3 room(vec2 p, vec2 uv) {
   c += vec3(0.17, 0.042, 0.010) * fire * exp(-dot(f, f) * 0.85);
   c += vec3(0.75, 0.24, 0.045) * fire * exp(-dot(f, f) * 4.2) * 0.40;
   // A tall window on the left, far out of focus, moonlight on frost.
-  vec2 w = p - vec2(-1.62, 0.36);
+  vec2 w = p - (uMisc.z < 0.8 ? vec2(-0.56, 1.55) : vec2(-1.62, 0.36));
   float pane = smoothstep(0.42, 0.24, abs(w.x)) * smoothstep(0.75, 0.52, abs(w.y));
   pane *= 1.0 - 0.45 * smoothstep(0.09, 0.0, abs(w.x)) - 0.45 * smoothstep(0.09, 0.0, abs(w.y));
   c += vec3(0.020, 0.042, 0.105) * pane;
@@ -83,8 +85,13 @@ vec3 room(vec2 p, vec2 uv) {
     float r;
     if (i < 8) {
       float x = -1.9 + k * 0.545 + 0.10 * sin(k * 5.0);
-      q = vec2(x, 0.98 - 0.13 * cos(x * 2.9) + 0.05 * h);
+      q = vec2(x, (uMisc.z < 0.8 ? 1.36 : 0.98) - 0.13 * cos(x * 2.9) + 0.05 * h);
       r = 0.075 + 0.045 * h2;
+      // On a phone only the middle of the wall shows.
+      if (uMisc.z < 0.8) {
+        q.x *= 0.44;
+        r *= 0.62;
+      }
     } else {
       q = vec2(1.32 + 0.42 * h, 0.55 - 0.75 * h2);
       r = 0.07 + 0.05 * h;
@@ -118,9 +125,23 @@ float windowIn(vec3 d, vec3 to, vec3 tx, vec3 ty, vec2 size) {
   return m * (0.72 + 0.28 * q.y);
 }
 
+// The finest snow, hundreds of specks to a layer, glittering as it turns.
+float dust(vec2 q, float cells, vec2 off, float seed) {
+  vec2 g = q * cells + off * cells;
+  vec2 i = floor(g), f = fract(g) - 0.5;
+  float h = hash21(i + seed), h2 = fract(h * 57.31);
+  vec2 c = (vec2(h, h2) - 0.5) * 0.62;
+  vec2 d = f - c;
+  // Fast flow draws them out along their way.
+  d.x /= 1.0 + 1.5 * uDust.w;
+  float tw = 0.35 + 0.65 * sq(sin(uTime * (0.6 + 1.7 * h2) + h * 40.0));
+  float big = 0.07 + 0.12 * h2 * h2;
+  return smoothstep(big, big * 0.3, length(d)) * tw * step(h, uDust.z);
+}
+
 vec3 warmRamp(float l) {
   // Embers to candle to nearly white, as real lamps do.
-  vec3 c = vec3(1.0, 0.42, 0.105) * l;
+  vec3 c = vec3(1.0, 0.40, 0.095) * l * 1.25;
   float hot = max(0.0, l - 0.55);
   return c + vec3(0.10, 0.34, 0.26) * hot * hot / (0.4 + hot) * 1.25;
 }
@@ -148,7 +169,7 @@ void main() {
     c = room(s, uv);
     // The globe's own light on the air round it.
     float d = max(0.0, r - 1.0);
-    c += (GOLD * village * 0.045 + vec3(0.08, 0.14, 0.32) * (0.07 + uLitC.w * 0.35) + vec3(0.06, 0.22, 0.17) * uLitC.z * 0.5) * exp(-d * 4.5);
+    c += (GOLD * village * 0.045 + vec3(0.08, 0.14, 0.32) * (0.07 + uLitC.w * 0.08) + vec3(0.03, 0.15, 0.13) * uLitC.z * 0.10) * exp(-d * 4.5);
   }
 
   if (inside > 0.0) {
@@ -157,7 +178,7 @@ void main() {
     // The liquid is a lens: the middle a little larger, and near the rim
     // the view folds back on itself, as in thick glass.
     float lens = 0.94 + 0.06 * r2 * r2;
-    float fold = smoothstep(0.90, 1.0, r);
+    float fold = smoothstep(0.90, 1.0, r) * (1.0 - 0.9 * smoothstep(-0.50, -0.68, p.y));
     vec2 q = p * lens - dir * fold * fold * 0.42;
 
     // Night in the liquid: moonlit mist low down, deep blue above.
@@ -187,6 +208,9 @@ void main() {
       sky += mix(vec3(0.05, 0.62, 0.38), vec3(0.42, 0.18, 0.72), hue) * a * uLitC.z * 0.85;
     }
 
+    // Behind the village.
+    sky += vec3(0.42, 0.56, 0.86) * dust(q, 46.0, uDust.xy * 0.6, 3.0) * (1.0 - fold) * 0.34 * (1.0 + 1.5 * uLitC.w);
+
     // The village, shifted by its depth: two steps find the place.
     vec2 e = vec2(0.5, 1.0 / (uBake.x + 1.0));
     vec2 sh = uView.xy;
@@ -212,16 +236,20 @@ void main() {
       vec3 hue = a / vec3(0.48, 0.70, 1.0) + 0.004;
       hue /= max(hue.r, max(hue.g, hue.b));
       float lit = smoothstep(1.6, 0.4, l);
-      vec3 v = a * (0.86 + 0.9 * uLitC.w);
+      vec3 v = a * (0.60 + 0.35 * uLitC.w);
       v += warmRamp(l) * mix(vec3(1.0), hue, 0.55 * lit);
       v += vec3(1.0, 0.60, 0.24) * tree * mix(vec3(1.0), hue * 1.25, 0.72) * 0.85;
       // The aurora on the snow.
-      v += a * (vec3(0.1, 1.5, 0.9) + vec3(0.7, 0.2, 1.1) * (0.5 + 0.5 * sin(q.x * 4.0 + uTime))) * uLitC.z * 0.42;
+      v += a * (vec3(0.1, 1.5, 0.9) + vec3(0.7, 0.2, 1.1) * (0.5 + 0.5 * sin(q.x * 4.0 + uTime))) * uLitC.z * 0.26;
       // Liquid in between: the far houses sink into it.
       float far = clamp(0.62 - (ex.r * 2.0 - 1.0), 0.0, 1.4);
       v = mix(v, sky * 1.1 + vec3(0.012, 0.020, 0.045), 0.20 * far);
       c = mix(c, v, bs.a * inside);
     }
+
+    // And in front of it.
+    float near = dust(q + 0.013, 27.0, uDust.xy, 11.0) * (1.0 - smoothstep(0.80, 0.95, r)) * smoothstep(-0.80, -0.45, q.y);
+    c += (vec3(0.50, 0.64, 0.92) + GOLD * village * 0.4) * near * inside * 0.34 * (1.0 + 1.2 * uLitC.w);
 
     // ---- the glass ----
     vec3 n = vec3(p, nz);
@@ -230,16 +258,21 @@ void main() {
     vec3 g = vec3(0.0);
     // The room, mirrored: the window curves round the upper left, the fire
     // glows low on the right, the garland runs along the top.
-    vec3 to = vec3(-0.6656, 0.5434, 0.5117), tx = vec3(0.6095, 0.0, 0.7928), ty = vec3(-0.4308, -0.8396, 0.3312);
-    float win = windowIn(rd, to, tx, -ty, vec2(0.36, 0.52));
+    vec3 to = vec3(-0.741, 0.601, 0.300), tx = vec3(0.3753, 0.0, 0.9269), ty = vec3(0.5573, 0.7993, -0.2256);
+    float win = windowIn(rd, to, tx, ty, vec2(0.36, 0.52));
     g += vec3(0.40, 0.62, 1.0) * win * (0.17 + 0.9 * fres);
     float ember = max(0.0, dot(rd, vec3(0.80, -0.30, 0.52)));
     float e4 = ember * ember;
     e4 *= e4;
     g += vec3(1.0, 0.34, 0.075) * uFx.w * (e4 * e4 * e4 * 0.16 + e4 * 0.03) * (0.6 + 6.0 * fres);
-    float az = atan(rd.x, rd.z + 0.3) * 5.5, el = rd.y - 0.80 + 0.05 * cos(az * 0.9);
-    float bulb = smoothstep(0.24, 0.05, length(vec2(fract(az) - 0.5, el * 7.0)));
-    g += GOLD * bulb * (0.03 + 0.8 * fres) * smoothstep(0.30, 0.60, p.y);
+    // (The garland, as a string of small lights bent along the top.)
+    float ga = atan(p.x, p.y) * 9.5, gk = floor(ga);
+    float gr = 0.872 + 0.012 * cos(ga * 1.26);
+    float bulb = length(vec2((fract(ga) - 0.5) * 0.92, (r - gr) * 11.0));
+    if (abs(ga) < 9.0) {
+      vec3 gc = mod(gk, 4.0) < 0.5 ? vec3(1.0, 0.16, 0.10) : mod(gk, 4.0) < 1.5 ? GOLD : mod(gk, 4.0) < 2.5 ? vec3(0.20, 0.75, 0.42) : GOLD;
+      g += gc * (0.55 * smoothstep(0.20, 0.06, bulb) + 0.10 * exp(-bulb * bulb * 9.0)) * (0.6 + 0.4 * sin(uTime * 0.7 + gk * 1.9));
+    }
     // The back of the globe mirrors the window once more, small and upside
     // down, on the far side.
     vec2 p2 = -p * 1.42;
@@ -247,11 +280,11 @@ void main() {
     if (r22 < 1.0) {
       vec3 n2 = vec3(p2, sqrt(1.0 - r22));
       vec3 rd2 = vec3(2.0 * n2.z * n2.xy, 2.0 * n2.z * n2.z - 1.0);
-      g += vec3(0.42, 0.58, 0.95) * windowIn(rd2, to, tx, -ty, vec2(0.36, 0.52)) * 0.075;
+      g += vec3(0.42, 0.58, 0.95) * windowIn(rd2, to, tx, ty, vec2(0.36, 0.52)) * 0.075;
     }
     // Rim: the wall of the glass seen edge on. Dark, then two bright lines.
     float wall = smoothstep(0.93, 0.985, r);
-    c *= 1.0 - 0.55 * wall;
+    c *= 1.0 - 0.55 * wall * inside;
     float left = 0.5 + 0.5 * dot(dir, vec2(-0.80, 0.60));
     float right = 0.5 + 0.5 * dot(dir, vec2(0.86, -0.51));
     vec3 rimC = vec3(0.36, 0.56, 1.0) * left * left * left + vec3(1.0, 0.42, 0.13) * right * right * right * uFx.w * 0.85 + vec3(0.035, 0.05, 0.10);
@@ -272,7 +305,7 @@ void main() {
     // A tap on the glass: a soft ring opens where it was touched.
     if (uFx.y > 0.004) {
       float dt = length(p - uGlint.zw), rr = uFx.x * 0.95;
-      g += vec3(0.62, 0.82, 1.0) * uFx.y * (0.42 * exp(-sq((dt - rr) * (17.0 - 9.0 * min(uFx.x, 1.0)))) + 0.55 * exp(-dt * dt * 90.0) * exp(-uFx.x * 5.0));
+      g += vec3(0.62, 0.82, 1.0) * uFx.y * (0.30 * exp(-sq((dt - rr) * (24.0 - 9.0 * min(uFx.x, 1.0)))) + 0.55 * exp(-dt * dt * 90.0) * exp(-uFx.x * 5.0));
     }
     // The finger's or mouse's own light, sliding over the curve.
     if (uFx.z > 0.004) {

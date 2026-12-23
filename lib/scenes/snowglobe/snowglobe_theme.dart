@@ -6,7 +6,7 @@ import '../../theme/palette.dart';
 const StarTheme kSnowGlobe = StarTheme(
   id: 'snowglobe',
   name: 'Snow Globe',
-  blurb: 'A village under glass. Drag to swirl the snow, tap a house to light it, and the bass shakes it all up.',
+  blurb: 'A village under glass. Drag to swirl the snow, tap the houses, and let the bass shake it.',
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
@@ -17,7 +17,7 @@ const StarTheme kSnowGlobe = StarTheme(
   surfaceHi: Color(0xFF27385A),
   panel: Color(0xFF121C30),
   text: Color(0xFFE6F0F8),
-  subtext: Color(0xFF9AB0C6),
+  subtext: Color(0xFFB4C6DA),
   accent: Color(0xFFFFC96B),
   accent2: Color(0xFFB8323A),
   cool: Color(0xFF8FB8E8),

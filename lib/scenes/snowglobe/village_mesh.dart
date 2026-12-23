@@ -138,7 +138,7 @@ class VillageMesh {
   /// Just the houses, side by side on nothing: the visualizer strip.
   VillageMesh.street({this.detail = 1}) : street = true {
     double at(int i) => (i - 3.5) * kStreetStep;
-    _church(at(0) - 0.045, 0, 0.10, size: 0.72);
+    _church(at(0) - 0.046, 0, 0.10, size: 0.64);
     _house(1, at(1), 0, 0.25, w: 0.20, d: 0.17, h: 0.125, roof: 0.135, wall: 0x9C3B32, tile: 0x4A2A26, look: Mat.brick, lean: 0.03);
     _house(2, at(2), 0, 0.15, w: 0.165, d: 0.16, h: 0.200, roof: 0.140, wall: 0xD8B27A, tile: 0x3E3A4A, gable: true, timber: true, lean: -0.05);
     _house(3, at(3), 0, 0.10, w: 0.20, d: 0.16, h: 0.115, roof: 0.125, wall: 0x6E8FA6, tile: 0x5A2C2A, lean: 0.04);
@@ -186,6 +186,9 @@ class VillageMesh {
   double treeX = 0, treeY = 0, treeZ = 0, treeH = 0;
 
   int get tris => _mat.length;
+
+  /// Corners from here on cast no shadow.
+  int noShadow = 1 << 40;
 
   final math.Random _r = math.Random(12);
   double _rr(double a, double b) => a + (b - a) * _r.nextDouble();
@@ -328,9 +331,6 @@ class VillageMesh {
     ]) {
       _pine(x, z, h);
     }
-    for (final (x, z) in const [(-0.335, 0.235), (0.085, 0.375), (0.365, 0.285), (-0.105, 0.035)]) {
-      _lamp(x, z);
-    }
     _snowman(-0.50, 0.36);
     _fence();
     _presents();
@@ -339,21 +339,27 @@ class VillageMesh {
       _ball(x, groundAt(x, z), z, r * 1.3, r * 0.75, r, Mat.stone, 0x5A6070, lump: 0.5);
       _ball(x, groundAt(x, z) + r * 0.32, z - r * 0.05, r * 1.2, r * 0.55, r * 0.9, Mat.snow, 0xFFFFFF, lump: 0.35);
     }
+    // Last, and without shadows: thin posts would only leave smudges.
+    noShadow = _idx.length;
+    for (final (x, z) in const [(-0.335, 0.235), (0.085, 0.375), (0.365, 0.285), (-0.105, 0.035)]) {
+      _lamp(x, z);
+    }
   }
 
   static double _rim(double a) {
     // Where the snow meets the glass, going out along angle a.
     var r = 0.85;
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 16; i++) {
       final y = groundAt(math.cos(a) * r, math.sin(a) * r);
-      r = math.sqrt(math.max(0.05, 0.965 * 0.965 - y * y));
+      // Half steps: the snow falls away steeply there.
+      r += 0.5 * (math.sqrt(math.max(0.05, 0.965 * 0.965 - y * y)) - r);
     }
     return r;
   }
 
   void _ground() {
     const seg = 200, rings = 110;
-    final rim = [for (var i = 0; i <= seg; i++) _rim(i / seg * 2 * math.pi)];
+    final rim = [for (var i = 0; i <= seg; i++) _rim(-i / seg * 2 * math.pi)];
     _grid(seg, rings, (u, v) {
       final a = -u * 2 * math.pi;
       final r = rim[(u * seg).round() % (seg + 1)] * math.sqrt(v * 0.9995 + 0.0005) * 0.5 + rim[(u * seg).round() % (seg + 1)] * v * 0.5;
@@ -361,8 +367,9 @@ class VillageMesh {
       return (x, groundAt(x, z), z);
     }, Mat.path, 0xFFFFFF);
     // The snow bank seen through the front of the glass.
-    _grid(110, 10, (u, v) {
-      final a = math.pi - u * math.pi;
+    // (On the same corners as the snow above, so no gap shows.)
+    _grid(120, 10, (u, v) {
+      final a = math.pi * (1.1 - 1.2 * u);
       final r = _rim(a);
       final x = math.cos(a) * r, z = math.sin(a) * r;
       final y0 = groundAt(x, z);
@@ -581,7 +588,7 @@ class VillageMesh {
 
   void _house(int grp, double px, double pz, double yaw,
       {required double w, required double d, required double h, required double roof, required int wall, required int tile, bool gable = false, bool timber = false, int look = Mat.plaster, double lean = 0}) {
-    _stand(px, pz, yaw, lean);
+    _stand(px, pz, yaw, lean, size: street ? 0.90 : 1);
     _walls(w, d, h, roof, wall, look, gable: gable);
     _roof(w, d, h, roof, tile, gable: gable);
     const beam = 0x4A2E20;
@@ -650,7 +657,9 @@ class VillageMesh {
     }
     final (hx, hy, hz) = _place(0, (h + roof * 0.6) * 0.55, d / 2);
     final (sx, sy, sz) = _place(cx + 0.005, top + 0.028, cz);
-    houses.add(HouseSpot(grp, hx, hy, hz, math.max(w, h + roof) * 0.55, sx, sy, sz));
+    // Two stand half behind others: there, tap the part that shows.
+    final (ox, oy, or) = street ? (0.0, 0.0, 1.0) : switch (grp) { 3 => (0.05, 0.18, 0.62), 7 => (0.07, 0.11, 0.62), _ => (0.0, 0.0, 1.0) };
+    houses.add(HouseSpot(grp, hx + ox, hy + oy, hz, math.max(w, h + roof) * 0.55 * or, sx, sy, sz));
   }
 
   void _church(double px, double pz, double yaw, {double size = 1}) {

@@ -174,7 +174,7 @@ FootBake bakePedestal(int r, {int ss = 2}) {
         if (ang.abs() > math.pi / 2) {
           // Behind the glass, the snow hides it.
           final gx = (x + 0.5) / r - kFootX, gy = kFootTop - (y + 0.5) / r;
-          if (gx * gx + gy * gy < 0.998) continue;
+          if (gx * gx + gy * gy < 0.995) continue;
         }
         n++;
         _shade(ang, sp[i], pr, py, pm, pv, c);

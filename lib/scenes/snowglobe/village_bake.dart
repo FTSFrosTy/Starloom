@@ -129,8 +129,8 @@ class _Baker {
 
   // ---- maps ---------------------------------------------------------------
   /// Keeps the largest depth at every cell of a square map.
-  static void _depthMap(Float32List xs, Float32List ys, Float32List ds, Int32List idx, int n, Float32List z) {
-    for (var t = 0; t < idx.length; t += 3) {
+  static void _depthMap(Float32List xs, Float32List ys, Float32List ds, Int32List idx, int end, int n, Float32List z) {
+    for (var t = 0; t < end; t += 3) {
       final a = idx[t], b = idx[t + 1], c = idx[t + 2];
       final ax = xs[a], ay = ys[a], bx = xs[b], by = ys[b], cx = xs[c], cy = ys[c];
       final area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
@@ -161,7 +161,17 @@ class _Baker {
       ds[i] = x * mx + y * my + z * mz;
     }
     final z = Float32List(_shN * _shN)..fillRange(0, _shN * _shN, -9);
-    _depthMap(xs, ys, ds, m.idx, _shN, z);
+    // The gold star on the spire is left out: its shadow lands alone on the
+    // path, far from it, and reads as litter.
+    final end = math.min(m.noShadow, m.idx.length), idx = Int32List(end);
+    var n2 = 0;
+    for (var t = 0; t < end; t += 3) {
+      if (m.rgb[t ~/ 3] == 0xF2C04E) continue;
+      idx[n2++] = m.idx[t];
+      idx[n2++] = m.idx[t + 1];
+      idx[n2++] = m.idx[t + 2];
+    }
+    _depthMap(xs, ys, ds, idx, n2, _shN, z);
     _shadow = Int32List(_shN * _shN);
     for (var i = 0; i < z.length; i++) {
       _shadow[i] = (z[i] * 100000).round();
@@ -178,7 +188,7 @@ class _Baker {
       ds[i] = m.pos[i * 3 + 1];
     }
     _hraw = Float32List(_hN * _hN)..fillRange(0, _hN * _hN, -9);
-    _depthMap(xs, ys, ds, m.idx, _hN, _hraw);
+    _depthMap(xs, ys, ds, m.idx, math.min(m.noShadow, m.idx.length), _hN, _hraw);
     // Softened, for the shade between things.
     _hmap = Float32List(_hN * _hN);
     for (var y = 0; y < _hN; y++) {
@@ -454,8 +464,11 @@ class _Baker {
         if (rgb == 0xE8EEFF) {
           // The bank against the glass: packed, darker lower down.
           ao = 0.9;
-          shadow = 0.25 + 0.75 * math.max(0, -x);
-          final k = 1.05 - 0.75 * smooth(-0.55, -0.90, y);
+          shadow = 0.55 + 0.45 * math.max(0, -x);
+          nx *= 0.4;
+          ny = 0.8;
+          nz *= 0.4;
+          final k = 1.0 - 0.55 * smooth(-0.62, -0.95, y);
           final layer = 0.88 + 0.12 * vnoise(x * 5, y * 60);
           cr *= k * layer;
           cg *= k * layer;
@@ -597,7 +610,7 @@ class _Baker {
         k *= f > 0 ? 0.25 + 0.75 * f : 0.25 * math.max(0, 1 + f * 4);
       }
       final fall = g.power / (1 + d2 / (g.reach * g.reach) * 2.2 + d2 * d2 / math.pow(g.reach, 4) * 0.35);
-      _c[3 + g.group] += k * fall * lum * (0.3 + 0.7 * ao) * (g.group < 8 ? 1.5 : 1.0);
+      _c[3 + g.group] += k * fall * lum * (0.3 + 0.7 * ao) * (g.group < 8 ? 2.6 : 1.5);
     }
     if (mat == Mat.needle && (x - m.treeX).abs() < 0.25 && (z - m.treeZ).abs() < 0.25) {
       // Inside the tree every bulb lights its own twigs.

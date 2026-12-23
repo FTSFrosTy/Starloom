@@ -14,7 +14,7 @@ import 'village_bake.dart' show VillageBake, kTop;
 class SnowSim {
   SnowSim(this.count, {int seed = 3}) : _r = math.Random(seed);
 
-  static const int max = 2600, gn = 26;
+  static const int max = 3200, gn = 26;
 
   /// Flakes in use.
   int count;
@@ -22,6 +22,10 @@ class SnowSim {
 
   final Float32List x = Float32List(max), y = Float32List(max), z = Float32List(max);
   final Float32List _vx = Float32List(max), _vy = Float32List(max), _vz = Float32List(max);
+
+  /// Speed of a flake across the view.
+  double vxOf(int i) => _vx[i];
+  double vyOf(int i) => _vy[i];
 
   /// Tumbling, size (about 1), how long it has lain, and how visible it is.
   final Float32List phase = Float32List(max), size = Float32List(max), rest = Float32List(max), fade = Float32List(max);
@@ -207,7 +211,7 @@ class SnowSim {
     spin *= math.exp(-dt * 0.42);
     wild = math.max(0, wild - dt * (0.10 + wild * 0.22));
     spin = spin.clamp(-5.0, 5.0);
-    final curl = 0.028 + wild * 0.62, t1 = _t * (0.5 + 0.6 * wild);
+    final curl = 0.028 + wild * 0.52, t1 = _t * (0.5 + 0.6 * wild);
     final pull = math.min(1.0, dt * 5.5), sparkDown = dt * 4.5;
     final spinSpeed = spin.abs();
     for (var i = 0; i < count; i++) {
@@ -238,15 +242,19 @@ class SnowSim {
       if (fade[i] < 1) fade[i] = math.min(1, fade[i] + dt * 0.9);
       phase[i] += dt * (1.2 + size[i] + 5 * wild + 2 * (fu.abs() + fv.abs()));
       // Fine curls: a field without sources, so flakes never bunch up.
-      final a = py * 5.1 + t1 + i % 7 * 0.13, b = pz * 4.3 - t1 * 0.8, c = px * 4.7 + t1 * 0.6;
+      final a = py * 5.1 + t1 + i % 31 * 0.11, b = pz * 4.3 - t1 * 0.8 + i % 23 * 0.15, c = px * 4.7 + t1 * 0.6 + i % 19 * 0.17;
       final cu = math.sin(a) + 0.6 * math.cos(b * 1.7), cv = math.sin(b) * 0.7 + 0.5 * math.cos(c * 1.6), cw = math.sin(c) + 0.6 * math.cos(a * 1.8);
       final sink = 0.050 + 0.045 * size[i];
       final tu = fu + spin * pz + curl * cu, tw = -spin * px + curl * cw;
       final tv = fv + curl * cv - sink * (1 - 0.3 * wild) + wild * 0.10 * (1 - 1.6 * py);
+      final q2 = px * px + py * py + pz * pz, squash = q2 > 0.62 ? (q2 - 0.62) * (0.5 + 2.2 * wild) : 0.0;
       var vx = _vx[i], vy = _vy[i], vz = _vz[i];
-      vx += (tu - vx) * pull;
+      // Turning with the liquid, not flung out of it.
+      vx -= spin * spin * px * dt;
+      vz -= spin * spin * pz * dt;
+      vx += (tu - px * squash - vx) * pull;
       vy += (tv - vy) * pull;
-      vz += (tw - vz) * pull;
+      vz += (tw - pz * squash - vz) * pull;
       px += vx * dt;
       py += vy * dt;
       pz += vz * dt;
@@ -281,7 +289,7 @@ class SnowSim {
           vx = vy = vz = 0;
         } else {
           py = h + 0.004;
-          vy = vy.abs() * 0.4 + 0.10 * wild;
+          vy = vy.abs() * 0.4 + (0.12 + 0.55 * ((i * 0.618) % 1)) * wild;
         }
       }
       if (!(px.isFinite && py.isFinite && pz.isFinite)) {

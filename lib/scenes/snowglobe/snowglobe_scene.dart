@@ -22,8 +22,8 @@ class GlobePlace {
     // Phone: a little wider than the screen, the village in the open part
     // below the middle. PC: nearly as tall as the window, its rim showing
     // left and right. Square (settings card): the whole thing.
-    final phone = (0.5 * w, 0.575 * h, math.min(0.60 * w, 0.40 * h));
-    final wide = (0.487 * w, 0.455 * h, math.min(0.485 * h, 0.40 * w));
+    final phone = (0.5 * w, 0.590 * h, math.min(0.64 * w, 0.40 * h));
+    final wide = (0.487 * w, 0.500 * h, math.min(0.480 * h, 0.40 * w));
     final card = (0.5 * w, 0.415 * h, 0.375 * h);
     (double, double, double) mix((double, double, double) p, (double, double, double) q, double t) => (p.$1 + (q.$1 - p.$1) * t, p.$2 + (q.$2 - p.$2) * t, p.$3 + (q.$3 - p.$3) * t);
     final p = a < 1 ? mix(phone, card, ((a - 0.72) / 0.2).clamp(0.0, 1.0)) : mix(card, wide, ((a - 1.1) / 0.3).clamp(0.0, 1.0));
@@ -56,7 +56,7 @@ class SnowGlobeScene extends Scene {
   int get maxPixels => 1600;
 
   @override
-  List<double> get scrim => const [0.20, 0.16, 0.34];
+  List<double> get scrim => const [0.20, 0.26, 0.40];
 
   // ---- state ---------------------------------------------------------------
   ui.Size _size = ui.Size.zero;
@@ -83,11 +83,12 @@ class SnowGlobeScene extends Scene {
   double _glintA = 0, _glint = 0;
   double _tapAge = 9, _tapX = 0, _tapY = 0, _tapPower = 0;
   double fire = 0.8;
+  double _dustX = 0, _dustY = 0;
   double _lastDir = 0, _shakes = 0;
   bool get blizzard => snow.wild > 0.5;
 
   // Chimney smoke: place, age, size.
-  static const int _puffs = 56;
+  static const int _puffs = 96;
   final Float64List _sx = Float64List(_puffs), _sy = Float64List(_puffs), _sz = Float64List(_puffs), _sa = Float64List(_puffs)..fillRange(0, _puffs, 9), _sr = Float64List(_puffs);
   int _nextPuff = 0;
   int get livePuffs => _sa.where((a) => a < 1).length;
@@ -143,7 +144,7 @@ class SnowGlobeScene extends Scene {
     treeRun = 9;
     _glint = f.snare * f.play * 0.6;
     _glintA = 2.4;
-    for (var k = 0; k < 14; k++) {
+    for (var k = 0; k < 56; k++) {
       _puff(k % 8, age: _r.nextDouble());
     }
   }
@@ -155,14 +156,16 @@ class SnowGlobeScene extends Scene {
     return (0.52 + candle) * (1 - 0.62 * f.play) + f.play * band * (0.45 + 0.75 * band);
   }
 
+  void _layout(ui.Size size) {
+    _size = size;
+    _g = GlobePlace.of(size);
+    snow.count = (_g.r * 7.6).round().clamp(420, SnowSim.max);
+  }
+
   @override
   void step(SceneFrame f, ui.Size size) {
     if (size.isEmpty || !size.width.isFinite || !size.height.isFinite) return;
-    if (size != _size) {
-      _size = size;
-      _g = GlobePlace.of(size);
-      snow.count = (_g.r * 6.2).round().clamp(420, SnowSim.max);
-    }
+    if (size != _size) _layout(size);
     if (!_begun) _begin(f);
     final dt = f.dt.isFinite ? f.dt.clamp(0.0, 0.05) : 0.0, play = f.play.clamp(0.0, 1.0);
     _touch(f, dt);
@@ -189,7 +192,7 @@ class SnowGlobeScene extends Scene {
     }
     final sub = f.sub.clamp(0.0, 1.0) * play;
     // The 808 turns the globeful slowly, back and forth with the bar.
-    snow.spin += (sub * 0.55 * math.sin(f.flow * 0.35)) * dt * 2.2;
+    snow.spin += (sub * 0.55 * math.sin(f.flow * 0.35)) * dt * 1.3;
     snow.wild = math.max(snow.wild, sub * 0.20 + 0.10 * f.lift * play);
     if (sub > 0.5) snow.push(0.6 * math.sin(f.flow * 0.7), -0.3, 0, 0.26 * sub, 0.42, dt * 5);
 
@@ -227,12 +230,12 @@ class SnowGlobeScene extends Scene {
     for (var i = 0; i < 8; i++) {
       final t = _houseTarget(i, f);
       _level[i] = _to(_level[i], t, t > _level[i] ? 22 : 5.5, dt);
-      flare[i] *= math.exp(-dt * 1.1);
+      flare[i] *= math.exp(-dt * 0.6);
       if (!on[i] && (_back[i] -= dt) <= 0) on[i] = true;
-      final goal = on[i] ? _level[i] + flare[i] * 1.25 + 0.15 * glow : 0.0;
+      final goal = on[i] ? _level[i] + flare[i] * 1.4 + 0.15 * glow : 0.0;
       lit[i] = _to(lit[i], goal, 16, dt);
       _smoke[i] = math.max(0, _smoke[i] - dt);
-      final rate = _smoke[i] > 0 ? 3.4 : (on[i] ? 0.34 : 0.0);
+      final rate = _smoke[i] > 0 ? 6.0 : (on[i] ? 2.0 : 0.0);
       if (_r.nextDouble() < rate * dt) _puff(i);
     }
     treeRun += dt * 1.15;
@@ -265,8 +268,13 @@ class SnowGlobeScene extends Scene {
       _sx[i] += (u * 0.7 + snow.spin * _sz[i] * 0.6 + 0.018 * math.sin(f.time * 0.8 + i) + 0.012) * dt;
       _sy[i] += (0.085 * (1 - 0.5 * _sa[i]) + v * 0.7) * dt;
       _sz[i] -= snow.spin * _sx[i] * 0.6 * dt;
+      if (_sx[i] * _sx[i] + _sy[i] * _sy[i] + _sz[i] * _sz[i] > 0.74) _sa[i] += dt * 2.5;
+      if (_sx[i] * _sx[i] + _sy[i] * _sy[i] + _sz[i] * _sz[i] > 0.86) _sa[i] = 1;
     }
     snow.step(dt);
+    final (wu, wv) = snow.flowAt(0, 0);
+    _dustX = (_dustX - (snow.spin * 0.55 + wu * 0.5 + 0.012 * math.sin(f.time * 0.21)) * dt) % 64;
+    _dustY = (_dustY + (-0.045 + wv * 0.4 + 0.25 * snow.wild * math.sin(f.time * 1.3)) * dt) % 64;
   }
 
   static double _ramp(double a, double b, double v) => ((v - a) / (b - a)).clamp(0.0, 1.0);
@@ -336,7 +344,7 @@ class SnowGlobeScene extends Scene {
     final foot = toScreen(d.treeX, d.treeY, d.treeZ), tip = toScreen(d.treeX, d.treeY + d.treeH * 1.12, d.treeZ);
     final up = ((foot.dy - pos.dy) / math.max(1, foot.dy - tip.dy));
     final half = math.max(20.0, d.treeH * 0.36 * _g.r * (1 - up.clamp(0.0, 1.0)));
-    if (up > -0.05 && up < 1.08 && (pos.dx - foot.dx).abs() < half) {
+    if (best > 0.4 && up > -0.05 && up < 1.08 && (pos.dx - foot.dx).abs() < half) {
       treeRun = 0;
       _treeFlare = 1;
       snow.ring(gx, gy, 0.1, 0.35);
@@ -386,6 +394,8 @@ class SnowGlobeScene extends Scene {
   @override
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, ui.Size size) {
     if (!_begun) step(f, _size.isEmpty ? size : _size);
+    // Drawn at a shape it wasn't stepped at (a still): lay out for that.
+    if (!size.isEmpty && (size.width / size.height - _size.width / math.max(1, _size.height)).abs() > 0.03 * size.width / size.height) _layout(size);
     final k = _size.width > 0 ? size.width / _size.width : 1.0;
     void put(double v) => shader.setFloat(i++, v.isFinite ? v : 0);
     GlobeArt.want(_g.r * k);
@@ -393,7 +403,7 @@ class SnowGlobeScene extends Scene {
     put(_g.x * k);
     put((_g.y - bob * _g.r) * k);
     put(_g.r * k);
-    put(-rock);
+    put(rock);
     put(_shiftX);
     put(_shiftY);
     put(_px);
@@ -417,6 +427,10 @@ class SnowGlobeScene extends Scene {
     put(kFootX);
     put(kFootTop);
     put(kFootBottom);
+    put(_dustX);
+    put(_dustY);
+    put(0.28 + 0.52 * snow.wild);
+    put(((snow.spin.abs() - 0.7) * 0.4).clamp(0.0, 1.0));
     const q = ui.FilterQuality.low;
     shader
       ..setImageSampler(0, art.base, filterQuality: q)
@@ -435,11 +449,16 @@ class SnowGlobeScene extends Scene {
 
   final SpriteBatch _snowBatch = SpriteBatch(SnowSim.max + _puffs), _lightBatch = SpriteBatch(1200);
 
+  // Streaks of the quick flakes: line ends, how many numbers are used.
+  final Float32List _streaks = Float32List(SnowSim.max * 4);
+  int _lines = 0;
+
   static const List<int> _bulbColors = [0xFFC566, 0xFF5A48, 0x6FD48A, 0xFFB04A, 0x7FB4FF, 0xFFD98A];
 
   @override
   void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
     if (!_begun || size.isEmpty) return;
+    if (size != _size) _layout(size);
     final d = GlobeArt.now.data, r = _g.r, a = _snowBatch..clear(), b = _lightBatch..clear();
     final cr = math.cos(rock), sr = math.sin(rock), oy = _g.y - (_pivot + bob) * r;
     final dw = d.w, dh = d.h, dr = d.r;
@@ -449,11 +468,12 @@ class SnowGlobeScene extends Scene {
       final age = _sa[i];
       if (age >= 1) continue;
       final q = toScreen(_sx[i], _sy[i], _sz[i]);
-      final al = 0.30 * math.sin(math.pi * math.pow(age, 0.55)) * (1 - age * 0.4);
-      a.add(Sprite.puff, q.dx, q.dy, (0.020 + 0.085 * age) * _sr[i] * r, i * 1.3 + age * 1.5, 0xB9C6E6, al);
+      final al = 0.40 * math.sin(math.pi * math.pow(age, 0.55)) * (1 - age * 0.4);
+      a.add(Sprite.puff, q.dx, q.dy, (0.015 + 0.075 * age) * _sr[i] * r, i * 1.3 + age * 1.5, 0xB9C6E6, al);
     }
 
     // ---- flakes ----
+    _lines = 0;
     final s = snow, n = s.count;
     for (var i = 0; i < n; i++) {
       final x = s.x[i], y = s.y[i], z = s.z[i];
@@ -490,7 +510,7 @@ class SnowGlobeScene extends Scene {
         // Close to the glass: big and out of focus.
         final near = (zv - 0.66) * 3.6;
         rad *= 1.4 + 2.4 * near;
-        alpha *= 0.62 - 0.30 * math.min(1, near);
+        alpha *= 0.42 - 0.24 * math.min(1, near);
         kind = Sprite.soft;
       } else if (s.size[i] > 1.24 && !still) {
         kind = Sprite.flake;
@@ -498,13 +518,22 @@ class SnowGlobeScene extends Scene {
       }
       final w = warm > 1 ? 1.0 : warm, lift = glow * 0.30;
       final cR = (bright * 0.80 + w * 0.62 + lift * 0.7).clamp(0.0, 1.0), cG = (bright * 0.90 + w * 0.34 + lift).clamp(0.0, 1.0), cB = (bright * 1.12 + w * 0.02 + lift * 1.05).clamp(0.0, 1.0);
+      final vx = s.vxOf(i), vy = s.vyOf(i), fast = vx * vx + vy * vy;
+      if (fast > 0.20 && kind != Sprite.soft && _lines < _streaks.length - 4) {
+        // Quick ones smear into streaks.
+        final e = 0.030 * r * (1 + 0.3 * zv);
+        _streaks[_lines++] = cx - vx * e;
+        _streaks[_lines++] = cy + vy * e;
+        _streaks[_lines++] = cx + vx * e * 0.4;
+        _streaks[_lines++] = cy - vy * e * 0.4;
+      }
       a.add(kind, cx, cy, math.max(rad * r, 0.75), ph * 0.6, (cR * 255).round() << 16 | (cG * 255).round() << 8 | (cB * 255).round(), alpha);
       // Now and then a facet catches the light; a hat makes it happen.
       final tw = still ? math.sin(ph * 7 + f.time * 1.3 + i) : turn;
       var glint = tw > 0.985 && i % 3 == 0 ? (tw - 0.985) / 0.015 * 0.55 : 0.0;
       if (s.spark[i] > glint) glint = s.spark[i];
       if (glint > 0.03 && l < 0.85) {
-        b.add(Sprite.star, cx, cy, (0.020 + 0.020 * glint) * r * (0.8 + 0.4 * zv), 0.4 + i % 5 * 0.1, w > 0.3 ? 0xFFD9A0 : 0xD6E8FF, glint * 0.95 * s.fade[i]);
+        b.add(Sprite.star, cx, cy, (0.014 + 0.015 * glint) * r * (0.8 + 0.4 * zv), 0.4 + i % 5 * 0.1, w > 0.3 ? 0xFFD9A0 : 0xD6E8FF, glint * 0.95 * s.fade[i]);
       }
     }
 
@@ -546,10 +575,20 @@ class SnowGlobeScene extends Scene {
       b.add(Sprite.grain, q.dx, q.dy, r * 0.0062, 0, _pale(c), math.min(1, v));
     }
     a.draw(canvas, ui.BlendMode.srcOver);
+    if (_lines > 0) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.sublistView(_streaks, 0, _lines),
+        ui.Paint()
+          ..color = const ui.Color(0x4DCFE0FF)
+          ..strokeWidth = math.max(1, r * 0.0052)
+          ..strokeCap = ui.StrokeCap.round,
+      );
+    }
     b.draw(canvas, ui.BlendMode.plus);
   }
 
-  static int _pale(int c) => ((((c >> 16) & 255) + 255) >> 1) << 16 | ((((c >> 8) & 255) + 235) >> 1) << 8 | (((c & 255) + 215) >> 1);
+  static int _pale(int c) => ((((c >> 16) & 255) + 200) >> 1) << 16 | ((((c >> 8) & 255) + 175) >> 1) << 8 | (((c & 255) + 150) >> 1);
 
   // ---- the strip ---------------------------------------------------------------
   late final GlobeStrip _strip = GlobeStrip();

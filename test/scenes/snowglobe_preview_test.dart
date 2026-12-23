@@ -66,7 +66,28 @@ void main() {
         }
       }
 
-      for (final (label, size, dpr) in const [('pc', Size(1400, 900), 1.0), ('phone', Size(390, 844), 2.0)]) {
+      if (only == null || only.contains('strip')) {
+        final s = SnowGlobeScene(), f = SceneFrame();
+        for (final size in const [Size(900, 110), Size(360, 110), Size(110, 52)]) {
+          for (var pass = 0; pass < 2; pass++) {
+            for (var k = 0; k < 40; k++) {
+              play(s, f, const Size(390, 844), 1);
+              if (k == 30) f.kicks++;
+              final rec = ui.PictureRecorder(), c = Canvas(rec)..scale(2);
+              s.paintStrip(c, size, f, kSnowGlobe);
+              final pic = rec.endRecording();
+              if (pass == 1 && k > 32) {
+                final img = await pic.toImage((size.width * 2).round(), (size.height * 2).round());
+                final png = await img.toByteData(format: ui.ImageByteFormat.png);
+                File('$out/sg_strip_${size.width.round()}.png').writeAsBytesSync(png!.buffer.asUint8List());
+              }
+              pic.dispose();
+            }
+            await StreetArt.pending;
+          }
+        }
+      }
+      for (final (String label, Size size, double dpr) in [const ('pc', Size(1400, 900), 1.0), const ('phone', Size(390, 844), 2.0), if (only != null && only.contains('big')) const ('big', Size(2560, 1440), 1.0)]) {
         bool want(String n) => only == null || only.split(',').any((o) => '${label}_$n'.contains(o));
         if (want('verse')) {
           final s = SnowGlobeScene(), f = SceneFrame();

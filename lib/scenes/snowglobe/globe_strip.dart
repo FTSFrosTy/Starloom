@@ -69,10 +69,22 @@ class GlobeStrip {
       ..filterQuality = ui.FilterQuality.medium
       ..blendMode = ui.BlendMode.plus;
     final srcH = art.h.toDouble();
+    // The picture's perspective pulls the outer houses in a little.
+    ui.Rect of(int i) => ui.Rect.fromCenter(center: ui.Offset(art.w / 2 + (i - 3.5) * kStreetStep * art.r * 0.985, srcH / 2), width: kStreetStep * art.r * 0.955, height: srcH);
+    if (squeeze > 1.35) {
+      // Room to spare: the next street over, sunk in the night.
+      base.color = const ui.Color(0x8CFFFFFF);
+      for (var i = 0; i < 9; i++) {
+        final k = (i * 5 + 3) % 8, src = of(k == 0 ? 4 : k), hh = (StreetArt.top - StreetArt.bottom) * s * (0.58 + 0.05 * (i % 3));
+        final dst = ui.Rect.fromLTWH(cell * i - hh * src.width / srcH / 2, ground - hh * 0.95, hh * src.width / srcH, hh);
+        canvas.drawImageRect(art.base, src, dst, base);
+        lights.color = ui.Color.fromRGBO(255, 255, 255, 0.28 + 0.10 * math.sin(f.time * 0.7 + i * 2));
+        canvas.drawImageRect(art.glow, src, dst, lights);
+      }
+      base.color = const ui.Color(0xFFFFFFFF);
+    }
     for (var i = 0; i < 8; i++) {
-      final level = _h[i], cx = cell * (i + 0.5);
-      // The picture's perspective spreads the outer houses a little.
-      final src = ui.Rect.fromCenter(center: ui.Offset(art.w / 2 + (i - 3.5) * kStreetStep * art.r * 0.985, srcH / 2), width: kStreetStep * art.r * 0.985, height: srcH);
+      final level = _h[i], cx = cell * (i + 0.5), src = of(i);
       final stretch = 0.80 + 0.42 * level, wide = 1 - 0.07 * level;
       final dh = (StreetArt.top - StreetArt.bottom) * s * stretch, dw = kStreetStep * s * wide * math.min(1.0, squeeze * 1.04);
       final foot = ground + h * 0.035 - _hop * h * 0.05 * (1 - (i - 1).abs() / 9);
