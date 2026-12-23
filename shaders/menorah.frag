@@ -5,14 +5,14 @@
 // polished stone, in front of a stone archway that opens on the night.
 //
 // How it stays cheap enough to run sharp:
-// * Everything that never moves (stone blocks, sky, city, table veins) is
-//   drawn once per size by this same shader (uMode 1 and 2) into two
-//   pictures: colour, and relief (normals; in the sky: stars).
-// * The hanukkiah is not marched. Its arms are tubes along concentric
-//   ellipses and its stem and cups are turned on a lathe, so the surface
-//   normal of every pixel is a formula, and each pixel meets only the one
-//   arm and the one cup nearest to it. Only the foot and the dreidels are
-//   marched, each inside its own small circle.
+// * Everything that never moves is worked out once per size by this same
+//   shader (uMode, see menorah_bake.dart). The stone wall: its colour, and
+//   how much light and shadow each group of candles throws on it. The sky
+//   and (on canvas) the town. The hanukkiah: modelled and ray marched in
+//   the round, its mirror image of the room, normals and material kept.
+// * So a frame only looks these up and relights them: the nine flames, their
+//   images in the metal, the wall's shadows shifting as they flicker.
+// * Only the dreidels are marched live, each inside its own small circle.
 // * The table mirrors by looking the same things up from below: a pixel is
 //   either the thing or its reflection, so nothing is worked out twice.
 //
@@ -29,7 +29,7 @@ uniform vec4 uMisc;    // play, flow, aspect, 0
 
 uniform vec4 uMap;   // foot x, foot y (pixels), pixels per unit, 0
 uniform vec4 uRoom;  // table's far edge, arch half width, arch spring height, how tall the mirror shows things
-uniform vec4 uMode;  // 0 live, 1 bake colour, 2 bake relief, 3 bake coins; light gain; star boost; breeze
+uniform vec4 uMode;  // 0 live, bakes: 1 colour, 2 relief, 3 coins, 4 the wall's height, 5 hanukkiah; light gain; star boost; breeze
 uniform vec4 uPond;  // ring front, ring height, 808 ripple, glint sweep x
 uniform vec4 uGlint; // glint strength, 0, 0, 0
 uniform vec4 uF0;    // flames: height, lean, brightness, ember. 0 is the shamash,
@@ -59,15 +59,16 @@ uniform vec4 uB3;
 uniform sampler2D uWall;   // baked colour
 uniform sampler2D uRelief; // baked normals / stars
 uniform sampler2D uGlyph;  // nun, gimel, hei, shin
+uniform sampler2D uSilver; // baked hanukkiah, see SHEET
 
 out vec4 fragColor;
 
 const float SA = 0.28;  // the camera looks down this much (sine)
 const float CA = 0.96;
-const float YC = 3.6;   // where the arms end
-const float K = 0.62;   // how flat the arms' curves are
-const float ROW = 5.02;  // where the eight flames sit
-const float TOP = 6.0;  // where the shamash's flame sits
+const float YC = 3.05;  // where the arms end
+const float K = 0.56;   // how flat the arms' curves are
+const float ROW = 4.42; // where the eight flames sit
+const float TOP = 5.3;  // where the shamash's flame sits
 
 const vec3 WARM = vec3(1.0, 0.60, 0.24);
 
@@ -105,232 +106,327 @@ float archD(vec2 p) {
 }
 
 const float REVEAL = 0.85; // how much of the wall's thickness shows
-const float RING = 1.55;   // the ring of wedge stones round the opening
+const float RING = 1.62;   // the carved band round the opening
 
-// A block with pillowed edges: q in the block (0..1), size in units.
-float pillow(vec2 q, vec2 size, float r) {
+// What the hanukkiah's picture covers: x from -4.75 to 4.75, y from the top
+// down. Three pictures side by side (what the metal mirrors; which way it
+// faces and how near it is; what it is made of), seen from above and, in
+// the second row, from below as the table mirrors it.
+const vec3 SHEET = vec3(4.75, 5.5, 6.2);
+
+// Small weathered holes, in patches.
+float pits(vec2 p) {
+  vec2 c = floor(p * 9.0), f = fract(p * 9.0);
+  vec2 at = 0.3 + 0.4 * vec2(hash1(c), hash1(c + 7.0));
+  float r = 0.08 + 0.20 * hash1(c + 13.0);
+  return smoothstep(1.0, 0.3, length((f - at) * vec2(1.0, 1.3)) / r) * step(0.62, hash1(c + 3.0)) * smoothstep(0.42, 0.62, noise(p * 0.9 + 5.0));
+}
+
+// One dressed block: a flat chiselled margin round a raised, rougher face,
+// the way old Jerusalem walls are cut. e: distance to its edges.
+float ashlar(vec2 q, vec2 size, vec2 id, vec2 p, float bossy) {
   vec2 e = min(q, 1.0 - q) * size;
+  float wear = noise(p * 5.0 + id) * 0.05 + noise(p * 15.0) * 0.018;
   float d = min(e.x, e.y);
-  vec2 c = clamp(1.0 - e / r, 0.0, 1.0);
-  float round_ = clamp(1.0 - length(c), 0.0, 1.0);
-  return d < 0.0 ? 0.0 : mix(round_, sqrt(round_ * (2.0 - round_)), 0.75) * smoothstep(0.0, 0.22, round_);
+  // Corners round off, and a chip is gone here and there.
+  vec2 c = 0.18 - e;
+  if (c.x > 0.0 && c.y > 0.0) d = 0.18 - length(c);
+  d -= wear * 0.55;
+  float chip = fbm(p * 2.9 + id * 5.0);
+  d -= 0.30 * smoothstep(0.62, 0.82, chip);
+  float face = smoothstep(0.018, 0.062, d);
+  float mw = 0.13 + 0.05 * hash1(id + 31.0);
+  float boss = smoothstep(mw - 0.03, mw + 0.11, d + 0.05 * noise(p * 6.0 + 3.0));
+  float rough = fbm(p * 2.1 + id * 3.7) - 0.5;
+  float r = 0.5 + hash1(id + 1.0) * 1.6;
+  vec2 dq = mat2(cos(r), sin(r), -sin(r), cos(r)) * p;
+  float strokes = noise(vec2(dq.x * 13.0, dq.y * 2.3)) - 0.5;
+  float comb = noise(vec2(e.x < e.y ? p.y * 21.0 : p.x * 21.0, 3.0 + id.x)) - 0.5;
+  float h = 0.040 * face;
+  h += boss * bossy * (0.050 + 0.110 * rough + 0.022 * strokes);
+  h += (1.0 - boss) * face * 0.007 * comb;
+  h -= 0.020 * face * pits(p);
+  // Lime mortar, a little below the face and never quite even.
+  h += (1.0 - face) * (0.006 + 0.012 * noise(p * 9.0));
+  return h + 0.014 * (hash1(id + 2.0) - 0.5) * face;
+}
+
+// A soft bump: 1 in the middle, 0 at the edge (d is a signed distance).
+float bump(float d, float w) {
+  float x = clamp(-d / w, 0.0, 1.0);
+  return sqrt(x * (2.0 - x));
+}
+
+// A running vine with leaves and pomegranates, carved in low relief on a
+// band: u runs along it, v across it (-1..1).
+float vine(vec2 q) {
+  const float P = 1.9; // one swing of the stem
+  float ph = q.x / P * 6.28318;
+  float sy = 0.27 * sin(ph);
+  float slope = 0.27 * cos(ph) * 6.28318 / P;
+  float h = 0.75 * bump(abs(q.y - sy) / sqrt(1.0 + slope * slope) - 0.052, 0.052);
+  // In each bend of the stem hangs a fruit, with a leaf on either side.
+  float n = floor(q.x / P * 2.0);
+  float up = mod(n, 2.0) < 0.5 ? -1.0 : 1.0;
+  vec2 c = vec2(q.x - (n + 0.5) * P * 0.5, (q.y - up * 0.10) * up);
+  float fruit = length(c * vec2(1.0, 0.95)) - 0.165;
+  h = max(h, 1.15 * bump(fruit, 0.16) * (0.90 + 0.10 * cos(atan(c.x, -c.y) * 9.0)));
+  vec2 k = c - vec2(0.0, 0.215);
+  float crown = max(abs(k.x) - 0.045 - 0.35 * k.y, abs(k.y) - 0.055);
+  h = max(h, 0.85 * bump(crown, 0.03) * (0.6 + 0.4 * abs(cos(k.x * 34.0))));
+  // Its stalk.
+  h = max(h, 0.6 * bump(max(abs(c.x) - 0.022, abs(c.y + 0.24) - 0.09), 0.022));
+  for (int s = -1; s <= 1; s += 2) {
+    float fs = float(s);
+    vec2 l = c - vec2(fs * 0.34, 0.06);
+    float a = fs * 0.75;
+    l = mat2(cos(a), -sin(a), sin(a), cos(a)) * l;
+    l.y = abs(l.y);
+    float leaf = length(l + vec2(0.0, 0.20)) - 0.285;
+    h = max(h, 0.9 * bump(leaf, 0.07) * (0.72 + 0.28 * smoothstep(0.0, 0.03, l.y)));
+  }
+  return h;
 }
 
 // The wall's height at p, and the block it belongs to.
 float wallH(vec2 p, out vec2 id) {
   float d = archD(p);
   float y = p.y - uRoom.z;
-  float h;
-  vec2 warp = vec2(noise(p * 1.3), noise(p * 1.3 + 9.0)) * 0.05;
   if (d < RING) {
-    // Wedge stones over the arch, quoins down its sides.
-    float along, len;
-    if (y < 0.0) {
-      along = -y / 1.45;
-      len = 1.45;
-      id = vec2(floor(along) + 40.0, sign(p.x) * 3.0 + (d < 0.0 ? 50.0 : 0.0));
-    } else {
-      float n = floor(uRoom.y * 1.5708 / 1.3) + 0.5;
-      float a = atan(abs(p.x), max(y, 1e-3)) / 1.5708 * n + 0.5;
-      along = a;
-      len = 1.3;
-      id = vec2(floor(a), floor(a) < 0.5 ? 0.0 : sign(p.x) * 3.0 + (d < 0.0 ? 50.0 : 0.0));
+    // How far along the arch: 0 where it springs, counted up to the crown.
+    float sx = p.x < 0.0 ? -1.0 : 1.0;
+    float L = uRoom.y * 1.5708;
+    float along = y < 0.0 ? y : atan(y, abs(p.x) + 1e-4) * uRoom.y;
+    // The keystone sits astride the crown.
+    float stones = floor(L / 1.35);
+    float len = y < 0.0 ? 1.62 : L / (stones + 0.5);
+    float st = along / len;
+    id = vec2(floor(st) + 40.0, sx * 3.0 + (d < 0.0 ? 50.0 : 0.0));
+    if (y > 0.0 && st >= stones) id.y = d < 0.0 ? 50.0 : 0.0;
+    float fr = fract(st);
+    float joint = min(fr, (y > 0.0 && st >= stones) ? 1.0 : 1.0 - fr) * len;
+    float seam = smoothstep(0.012, 0.045, joint - 0.012 * noise(p * 9.0));
+    if (d < 0.0) {
+      float e = min(d + REVEAL, -d);
+      float h = 0.05 * smoothstep(0.0, 0.07, e - 0.02 * noise(p * 4.0)) * seam;
+      h += 0.030 * (fbm(p * 2.4 + id) - 0.5) - 0.016 * pits(p);
+      return h;
     }
-    float across = d < 0.0 ? (d + REVEAL) / REVEAL : d / RING;
-    float wide = d < 0.0 ? REVEAL : RING;
-    h = pillow(vec2(fract(along + (warp.x - 0.025) * 0.25), clamp(across, 0.0, 1.0)), vec2(len, wide), 0.13);
-    h = h * 0.085 + 0.08 * smoothstep(0.0, 0.10, d);
-  } else {
-    // Coursed blocks.
-    vec2 q = p + warp;
-    float row = floor(q.y / 1.25);
-    float w = 2.3 + 0.7 * hash1(vec2(row, 3.0));
-    float x = q.x / w + hash1(vec2(row, 7.0)) * 3.0;
-    id = vec2(floor(x), row);
-    // Some blocks are split in two.
-    float fx = fract(x);
-    float bw = w;
-    if (hash1(id + 5.0) > 0.62) {
-      float c = 0.35 + 0.3 * hash1(id + 9.0);
-      if (fx < c) { fx = fx / c; bw = w * c; }
-      else { fx = (fx - c) / (1.0 - c); bw = w * (1.0 - c); id.x += 0.5; }
+    float w = 0.012 * (noise(p * 6.0) - 0.5);
+    float h = 0.09;
+    // From the opening out: a roll, a groove, the carved band, a row of
+    // beads, and a bold hood over it all.
+    h += 0.085 * bump(abs(d - 0.115) - 0.105 + w, 0.105);
+    h -= 0.045 * bump(abs(d - 0.265) - 0.035, 0.035);
+    float band = smoothstep(0.32, 0.345, d) * smoothstep(1.105, 1.08, d);
+    h -= 0.030 * band;
+    if (band > 0.0) {
+      // A fruit hangs at the crown.
+      float per = y < 0.0 ? 1.0 : (floor(L / 0.95) + 0.5) * 0.95 / L;
+      float r = noise(p * 7.0);
+      h += band * 0.082 * vine(vec2(along * per, d - 0.712)) * (0.86 + 0.14 * r);
+      h += band * 0.010 * (noise(p * 16.0) - 0.5);
     }
-    h = pillow(vec2(fx, fract(q.y / 1.25)), vec2(bw, 1.25), 0.12) * 0.070;
-    h += 0.03 * (hash1(id + 2.0) - 0.5);
-    // The ring stands a little proud of the wall.
-    h *= smoothstep(RING, RING + 0.10, d);
+    float bu = along / 0.158;
+    vec2 bq = vec2((fract(bu) - 0.5) * 0.158, d - 1.185);
+    h += 0.060 * bump(length(bq) - 0.066, 0.066) - 0.020 * bump(abs(d - 1.185) - 0.085, 0.02);
+    h += 0.120 * bump(abs(d - 1.425) - 0.155 + w, 0.150);
+    h -= 0.05 * bump(abs(d - 1.36) - 0.014, 0.014);
+    h *= smoothstep(RING, RING - 0.035, d);
+    h -= (1.0 - seam) * 0.045;
+    h += 0.018 * (fbm(p * 3.4 + id * 2.0) - 0.5) - 0.014 * pits(p + 3.0);
+    return h;
   }
-  // Hand-dressed limestone: chisel marks and pits.
-  float r = hash1(id + 1.0) * 6.28;
-  vec2 dq = mat2(cos(r), sin(r), -sin(r), cos(r)) * p;
-  h += 0.030 * (fbm(p * 2.6 + id * 3.0) - 0.5) + 0.016 * (noise(vec2(dq.x * 11.0, dq.y * 3.0)) - 0.5);
-  float pit = noise(p * 9.0 + id);
-  h -= 0.012 * pit * pit;
-  return h;
+  // Courses of different heights, five to a round.
+  vec2 q = p / 1.45 + vec2(noise(p * 0.9), noise(p * 0.9 + 9.0)) * 0.05;
+  float ty = q.y + 40.0;
+  float k = floor(ty / 6.4), f = ty - k * 6.4;
+  float y0 = 0.0, hh = 1.55, row = 0.0;
+  if (f > 1.55) { y0 = 1.55; hh = 1.10; row = 1.0; }
+  if (f > 2.65) { y0 = 2.65; hh = 1.45; row = 2.0; }
+  if (f > 4.10) { y0 = 4.10; hh = 0.95; row = 3.0; }
+  if (f > 5.05) { y0 = 5.05; hh = 1.35; row = 4.0; }
+  row += k * 5.0;
+  float fy = (f - y0) / hh;
+  float cw = 2.35 + 1.0 * hash1(vec2(row, 3.0)) + 0.5 * (hh - 1.2);
+  float x = q.x / cw + hash1(vec2(row, 7.0)) * 5.0;
+  id = vec2(floor(x), row);
+  // Every joint is somewhere else.
+  float fx = fract(x);
+  float bw = cw;
+  float cut = 0.30 + 0.40 * hash1(id + 9.0);
+  if (hash1(id + 5.0) > 0.45) {
+    if (fx < cut) { fx = fx / cut; bw = cw * cut; }
+    else { fx = (fx - cut) / (1.0 - cut); bw = cw * (1.0 - cut); id.x += 0.5; }
+  }
+  return ashlar(vec2(fx, fy), vec2(bw, hh) * 1.45, id, p, 0.75 + 0.5 * hash1(id + 17.0));
 }
 
 vec3 nightSky(vec2 p) {
   float y = clamp((p.y - uRoom.x) / (uRoom.z + uRoom.y - uRoom.x), 0.0, 1.0);
-  vec3 c = mix(vec3(0.105, 0.175, 0.42), vec3(0.030, 0.062, 0.215), smoothstep(0.0, 0.5, y));
-  c = mix(c, vec3(0.012, 0.024, 0.105), smoothstep(0.35, 1.0, y));
-  // Thin high cloud.
-  float cl = fbm(p * vec2(0.22, 0.55) + 3.0) * fbm(p * vec2(0.5, 0.9) + 11.0);
-  c += vec3(0.05, 0.075, 0.16) * smoothstep(0.16, 0.5, cl) * (1.0 - 0.6 * y);
+  vec3 c = mix(vec3(0.095, 0.170, 0.43), vec3(0.030, 0.074, 0.255), smoothstep(0.05, 0.45, y));
+  c = mix(c, vec3(0.010, 0.022, 0.095), smoothstep(0.30, 1.0, y));
+  // The Milky Way, faint: a slanting band with dark lanes in it.
+  vec2 g = mat2(0.80, 0.60, -0.60, 0.80) * (p - vec2(-0.12 * uRoom.y, uRoom.z + 0.15 * uRoom.y));
+  float lane = fbm(g * vec2(0.45, 1.3) + 4.0);
+  float band = exp(-g.x * g.x * 0.20) * smoothstep(0.12, 0.6, y);
+  float dust = fbm(g * vec2(1.5, 0.8) + 21.0);
+  c += vec3(0.060, 0.074, 0.130) * band * smoothstep(0.25, 0.75, lane) * (0.4 + 1.1 * dust);
+  c += vec3(0.055, 0.040, 0.060) * exp(-g.x * g.x * 0.9) * smoothstep(0.45, 0.8, dust) * smoothstep(0.12, 0.6, y);
   // The town's own glow on the air above it.
-  c += vec3(0.20, 0.115, 0.055) * exp(-max(p.y - uRoom.x - 1.4, 0.0) * 0.75) * 0.55;
-  return c;
+  c += vec3(0.20, 0.115, 0.055) * exp(-max(p.y - uRoom.x - 1.8, 0.0) * 0.80) * 0.40;
+  // Shown as it will look; the live pass turns it back into light.
+  return 1.0 - exp(-1.35 * c);
 }
 
-// Flat roofs and a few domes stacked up a hill, a little out of focus.
-vec3 town(vec2 p, vec3 c) {
-  for (int l = 0; l < 5; l++) {
-    float fl = float(l);
-    float w = 1.05 + 0.17 * fl;
-    float x = p.x / w + fl * 7.31;
-    float ci = floor(x);
-    float hill = uRoom.x + 2.55 - fl * 0.50 + 0.42 * sin(p.x * 0.31 + fl * 1.3 + 0.6) + 0.16 * sin(p.x * 0.77 + fl * 2.0);
-    float best = hill - 0.25 - p.y;
-    float mine = 0.5;
-    for (int n = -1; n <= 1; n++) {
-      float cc = ci + float(n);
-      float r = hash1(vec2(cc, fl + 11.0));
-      float half_ = 0.34 + 0.24 * hash1(vec2(cc, fl + 21.0));
-      float top = hill + (r - 0.45) * 0.62;
-      float hx = half_ - abs(x - cc - 0.5);
-      float d = min(top - p.y, hx * w);
-      if (hash1(vec2(cc, fl + 31.0)) > 0.74) {
-        d = max(d, 0.62 * half_ * w - length(vec2((x - cc - 0.5) * w, (p.y - top) * 0.92)));
-      }
-      if (d > best) { best = d; mine = r; }
-    }
-    float soft = 0.035 + 0.016 * fl;
-    float m = smoothstep(-soft, soft, best);
-    // Far roofs melt into the sky; near ones are dark, their walls washed
-    // by the lamps in the lanes between.
-    vec3 house = mix(vec3(0.075, 0.095, 0.21), vec3(0.018, 0.024, 0.062), fl / 4.0) * (0.75 + 0.5 * mine);
-    float lane = noise(vec2(p.x * 0.9 + fl * 5.0, fl * 3.0));
-    house += vec3(0.46, 0.230, 0.075) * exp(-max(p.y - hill + 0.75, 0.0) * 2.6) * lane * lane * (0.75 - 0.08 * fl);
-    // Moonless sky on the roofs' edges.
-    house += vec3(0.016, 0.022, 0.045) * smoothstep(0.16, 0.0, best) * (1.0 - 0.15 * fl);
-    c = mix(c, house, m);
-    // Windows and lamps, as soft discs.
-    float gs = 0.36 + 0.055 * fl;
-    vec2 g = floor(p / gs);
-    vec3 glow = vec3(0.0);
-    for (int gy = -1; gy <= 1; gy++) {
-      for (int gx = -1; gx <= 1; gx++) {
-        vec2 k = g + vec2(float(gx), float(gy)) + fl * 17.0;
-        float r = hash1(k);
-        if (r < 0.42) continue;
-        vec2 at = (g + vec2(float(gx), float(gy)) + 0.25 + 0.5 * vec2(hash1(k + 3.0), hash1(k + 6.0))) * gs;
-        if (at.y > hill - 0.14 || at.y < hill - 1.05) continue;
-        float rad = 0.045 + 0.030 * fl * hash1(k + 8.0) + 0.012 * fl;
-        float dd = length(p - at);
-        float disc = smoothstep(rad + 0.012, rad - 0.022, dd) * (0.60 + 0.40 * smoothstep(rad * 0.3, rad, dd));
-        float t = hash1(k + 12.0);
-        vec3 tint = t < 0.74 ? vec3(1.0, 0.62, 0.25) : (t < 0.9 ? vec3(1.0, 0.86, 0.64) : vec3(0.42, 0.64, 1.0));
-        float amp = 0.20 + 1.15 * sq(sq(hash1(k + 21.0)));
-        glow += tint * (disc * amp + 0.10 * amp * exp(-dd * dd / (rad * rad * 5.0)));
-      }
-    }
-    c += glow * (1.0 - 0.10 * fl);
-  }
-  return c;
-}
-
-// Dark marble: near-black blue with smoky clouds and fine silver veins.
+// Dark polished stone: near-black blue, smoky clouds, fine veins.
 vec3 marble(vec2 g) {
-  vec2 q = g * 0.32;
+  vec2 q = g * 0.30;
   vec2 w = vec2(fbm(q + 2.0), fbm(q + 8.0));
   float cloud = fbm(q * 1.7 + w * 2.0);
   float v = abs(fbm(q * 1.1 + w * 1.5 + 4.0) - 0.47);
   float v2 = abs(fbm(q * 2.6 + w * 2.2 + 14.0) - 0.5);
   vec3 c = mix(vec3(0.030, 0.036, 0.062), vec3(0.085, 0.100, 0.150), smoothstep(0.25, 0.75, cloud));
-  c += vec3(0.42, 0.46, 0.56) * (1.0 - smoothstep(0.0, 0.030, v)) * 0.22 * smoothstep(0.35, 0.7, w.x + 0.15);
-  c += vec3(0.50, 0.40, 0.26) * (1.0 - smoothstep(0.0, 0.024, v2)) * 0.12 * smoothstep(0.4, 0.65, w.y);
+  c += vec3(0.42, 0.46, 0.56) * ((1.0 - smoothstep(0.0, 0.012, v)) * 0.16 + (1.0 - smoothstep(0.0, 0.07, v)) * 0.05) * smoothstep(0.35, 0.7, w.x + 0.15);
+  c += vec3(0.62, 0.46, 0.24) * (1.0 - smoothstep(0.0, 0.012, v2)) * 0.14 * smoothstep(0.4, 0.65, w.y);
+  c *= 0.90 + 0.20 * noise(g * 9.0);
   return c;
 }
 
-vec4 bakeColour(vec2 p) {
-  if (p.y < uRoom.x) {
-    return vec4(marble(vec2(p.x, -p.y / SA)), 1.0);
-  }
-  float d = archD(p);
+float dither(vec2 p) { return (hash1(p * uMap.z + 0.5) - 0.5) / 255.0; }
+
+// The wall's height, in two bytes, and a number for each block.
+vec4 bakeHeight(vec2 p) {
+  if (p.y < uRoom.x - 0.1 || archD(p) < -REVEAL - 0.2) return vec4(0.2, 0.0, 0.0, 1.0);
   vec2 id;
-  if (d < -REVEAL) {
-    return vec4(town(p, nightSky(p)), 1.0);
-  }
-  wallH(p, id);
-  float r = hash1(id + 4.0), r2 = hash1(id + 14.0);
-  vec3 c = mix(vec3(0.60, 0.52, 0.42), vec3(0.76, 0.69, 0.58), r);
-  c = mix(c, vec3(0.72, 0.60, 0.48), 0.6 * step(0.72, r2));
-  c *= 0.78 + 0.44 * fbm(p * 1.7 + id * 2.0);
-  c *= 0.88 + 0.24 * noise(p * 14.0);
-  return vec4(c, 1.0);
+  float h = clamp((wallH(p, id) + 0.1) * 2.0, 0.0, 0.999) * 255.0;
+  return vec4(floor(h) / 255.0, fract(h), hash1(id + 4.0), 1.0);
 }
 
-// Wall: normal x, normal y, ambient occlusion. Sky (blue below 0.2):
-// star brightness, star phase.
-vec4 bakeRelief(vec2 p) {
-  if (p.y < uRoom.x) return vec4(0.5, 0.5, 1.0, 1.0);
+float seenH(vec2 px) {
+  vec2 v = texture(uRelief, (floor(px) + 0.5) / uSize).rg;
+  return (floor(v.x * 255.0 + 0.5) + v.y) / 510.0 - 0.1;
+}
+
+// The stone itself: honey, cream and a few rosy blocks.
+vec3 limestone(vec2 p, vec2 frag) {
+  float r = texture(uRelief, (floor(frag) + 0.5) / uSize).b;
+  float r2 = fract(r * 7.31), r3 = fract(r * 19.7);
+  vec3 c = mix(vec3(0.80, 0.66, 0.46), vec3(0.93, 0.83, 0.66), r);
+  c = mix(c, vec3(0.86, 0.66, 0.50), 0.75 * step(0.74, r2));
+  c *= 0.86 + 0.26 * r3;
+  float stain = fbm(p * 0.8 + 3.0);
+  c *= 0.62 + 0.76 * stain;
+  c = mix(c, c * vec3(0.86, 0.80, 0.70), smoothstep(0.52, 0.75, fbm(p * 2.3 + 11.0)));
+  c *= 0.90 + 0.20 * noise(p * 13.0);
+  return c;
+}
+
+// Colour. The wall: its stone under the night's cool light (square root);
+// sky: as it will look; table: the stone itself.
+vec4 bakeColour(vec2 p, vec2 frag) {
+  if (p.y < uRoom.x) return vec4(marble(vec2(p.x, -p.y / SA)) + dither(p), 1.0);
   float d = archD(p);
-  if (d < -REVEAL) {
-    float s = 0.0, ph = 0.0;
-    float hi = smoothstep(uRoom.x + 3.2, uRoom.x + 6.0, p.y);
-    float px = 1.0 / uMap.z;
-    for (int l = 0; l < 3; l++) {
-      float fl = float(l);
-      float gs = 0.62 + 0.75 * fl;
-      vec2 g = floor(p / gs);
-      float r = hash1(g + fl * 41.0);
-      if (r > 0.55 + 0.08 * fl) {
-        vec2 at = (g + 0.2 + 0.6 * vec2(hash1(g + 5.0 + fl), hash1(g + 15.0 + fl))) * gs;
-        float dd = length(p - at);
-        float rad = max(px * 0.75, 0.014 + 0.012 * fl);
-        float mag = 0.25 + 0.25 * fl + 0.35 * hash1(g + 25.0);
-        float b = mag * exp(-sq(dd / rad)) + 0.12 * fl * exp(-dd / (rad * 3.0));
-        if (b > s) { s = b; ph = hash1(g + 35.0); }
-      }
-    }
-    return vec4(min(s * hi, 1.0), ph, 0.0, 1.0);
-  }
-  vec2 id, id2;
-  float e = max(0.014, 1.0 / uMap.z);
-  float h = wallH(p, id);
-  float hx = wallH(p + vec2(e, 0.0), id2), hy = wallH(p + vec2(0.0, e), id2);
-  vec3 n = vec3(-(hx - h) / e, -(hy - h) / e, 1.0);
+  if (d < -REVEAL) return vec4(nightSky(p) + dither(p), 1.0);
+  vec3 c = limestone(p, frag);
+  float h = seenH(frag);
+  float up = h - seenH(frag + vec2(0.0, 2.0)), rt = seenH(frag + vec2(2.0, 0.0)) - h;
+  float k = uMap.z * 0.5;
+  // The night's cool light: from the opening, and a breath of it all over.
+  float m;
   if (d < 0.0) {
-    // The wall's thickness faces the middle of the opening.
+    m = 0.16 + 0.95 * exp(-(d + REVEAL) * 3.4) * (p.x < 0.0 ? 1.0 : 0.55);
+  } else {
+    m = 0.15 + 0.12 * exp(-d * 1.2);
+  }
+  m *= clamp(1.0 + 0.9 * k * (up * 0.7 - rt * 0.5), 0.25, 1.8);
+  return vec4(sqrt(clamp(c * m, 0.0, 1.0)) + dither(p), 1.0);
+}
+
+// One candle group's light on the wall at P, with the shadows its raking
+// light throws from every edge (square root, times the stone's own shade).
+float raking(vec2 frag, vec3 P, vec3 n, vec3 from, float h) {
+  vec3 L = from - P;
+  float d2 = dot(L, L);
+  float flat_ = length(L.xy);
+  vec2 dir = L.xy / max(flat_, 1e-3);
+  float rise = L.z / max(flat_, 1e-3) * 0.85;
+  float sh = 1.0;
+  float s = 1.2 / uMap.z;
+  float j = 0.9 + 0.2 * hash1(frag);
+  for (int k = 0; k < 13; k++) {
+    float a = s * j;
+    float over_ = seenH(frag + vec2(dir.x, -dir.y) * a * uMap.z) - (h + rise * a);
+    sh = min(sh, 1.0 - over_ / (0.012 + 0.22 * a));
+    s *= 1.36;
+  }
+  float lam = max(dot(n, L) * inversesqrt(d2) + 0.05, 0.0);
+  return lam * (0.16 + 0.84 * smoothstep(0.0, 1.0, sh)) * 58.0 / (20.0 + d2 * 0.85 + 0.0035 * d2 * d2);
+}
+
+// Wall: light from the left candles, the right ones and the shamash.
+// Table: how dull the polish is. Sky: stars, drawn over this on canvas.
+vec4 bakeRelief(vec2 p, vec2 frag) {
+  if (p.y < uRoom.x) {
+    vec2 g = vec2(p.x, -p.y / SA);
+    float r = smoothstep(0.35, 0.75, fbm(g * vec2(0.9, 0.7) + 31.0));
+    float scr = noise(vec2(g.x * 1.2 + g.y * 0.4, g.y * 24.0 - g.x * 7.0));
+    return vec4(r, noise(g * 5.0), scr, 1.0);
+  }
+  float d = archD(p);
+  if (d < -REVEAL) return vec4(0.0, 0.0, 0.0, 1.0);
+  float e = 1.0 / uMap.z;
+  float h = seenH(frag);
+  float gx = (seenH(frag + vec2(1.0, 0.0)) - seenH(frag - vec2(1.0, 0.0))) / (2.0 * e);
+  float gy = (seenH(frag - vec2(0.0, 1.0)) - seenH(frag + vec2(0.0, 1.0))) / (2.0 * e);
+  vec3 n = vec3(-gx, -gy, 1.0);
+  float ao = 0.0;
+  for (int k = 0; k < 8; k++) {
+    float a = float(k) * 0.785 + 0.4;
+    float rad = (k == 0 || k == 2 || k == 4 || k == 6) ? 0.05 : 0.13;
+    ao += max(seenH(frag + vec2(cos(a), sin(a)) * rad * uMap.z) - h, 0.0) / rad;
+  }
+  ao = 1.0 / (1.0 + 0.42 * ao);
+  vec3 P = vec3(p, -2.7 + h);
+  if (d < 0.0) {
+    // The wall's thickness turns to face the opening, and lies deeper in.
     vec2 in_ = p.y < uRoom.z ? vec2(-sign(p.x), 0.0) : -normalize(vec2(p.x, p.y - uRoom.z));
-    n = vec3(in_ * 1.6, 0.0) + n * 0.75;
+    n = vec3(in_ * 1.5, 0.45) + vec3(n.xy, 0.0) * 0.8;
+    P.z = -3.0 + d * 1.3;
+    ao *= 0.42 + 0.58 * smoothstep(-REVEAL, -REVEAL * 0.15, d);
   }
   n = normalize(n);
-  float ao = smoothstep(-0.01, 0.055, h) * 0.65 + 0.35;
-  ao *= 0.6 + 0.4 * smoothstep(0.0, 1.2, p.y - uRoom.x);
-  if (d < 0.0) ao *= 0.55 + 0.45 * smoothstep(-REVEAL, -REVEAL * 0.2, d);
-  return vec4(n.xy * 0.5 + 0.5, 0.3 + 0.7 * ao, 1.0);
+  // The corner where the table meets the wall is dim.
+  ao *= 0.35 + 0.65 * smoothstep(0.0, 0.7, p.y - uRoom.x);
+  vec3 a = vec3(raking(frag, P, n, vec3(-2.5, ROW + 0.5, 0.0), h),
+                raking(frag, P, n, vec3(2.5, ROW + 0.5, 0.0), h),
+                raking(frag, P, n, vec3(0.0, TOP + 0.5, 0.0), h));
+  a *= ao * dot(limestone(p, frag), vec3(0.30, 0.55, 0.15)) * 1.5;
+  return vec4(sqrt(clamp(a * 0.5, 0.0, 1.0)) + dither(p), 1.0);
 }
-
 // ---- light ----------------------------------------------------------------
 
-// One candle's light on a point: x is diffuse, y is the mirror glint.
-vec2 lamp(vec3 P, vec3 n, vec3 r, float x, float y, vec4 F) {
-  vec3 L = vec3(x + F.y * 0.5, y + F.x * 0.45, 0.0) - P;
-  float d2 = dot(L, L) + 1e-3;
-  L *= inversesqrt(d2);
-  float a = F.x * F.z / (0.7 + 0.45 * d2);
-  float s = max(dot(r, L), 0.0);
-  s *= s; s *= s; s *= s;
-  return a * vec2(max(dot(n, L) * 0.8 + 0.2, 0.0), s * 0.35 + s * s * s * s * 3.2);
+// Four candles' light on a point: x is diffuse, y the flames' own mirror
+// images (each a tall little shape, so the mirrored ray meets it at the
+// height where it passes nearest).
+vec2 lamps4(vec3 P, vec3 n, vec3 r, vec4 xs, vec4 h, vec4 power, float y0) {
+  vec4 dx = xs - P.x;
+  vec4 dh = sqrt(dx * dx + P.z * P.z + 0.01);
+  vec4 aim = P.y + dh * r.y * inversesqrt(max(dot(r.xz, r.xz), 0.006));
+  vec4 dy = clamp(aim, vec4(y0 + 0.06), y0 + 0.10 + h * 0.85) - P.y;
+  vec4 d2 = dx * dx + dy * dy + P.z * P.z + 1e-3;
+  vec4 i = inversesqrt(d2);
+  vec4 s = max(1.0 - (r.x * dx + r.y * dy - r.z * P.z) * i, 0.0);
+  vec4 dif = max((n.x * dx + n.y * dy - n.z * P.z) * i * 0.8 + 0.2, 0.0) / (0.7 + 0.45 * d2);
+  vec4 spec = 1.9 * exp(-s * d2 * 26.0) + 0.40 * exp(-s * 13.0) + 0.55 * exp(-s * 60.0);
+  return vec2(dot(dif, power), dot(spec, power));
 }
 
 vec2 lamps(vec3 P, vec3 n, vec3 r) {
-  vec2 s = lamp(P, n, r, 0.0, TOP, uF0);
-  s += lamp(P, n, r, -4.0, ROW, uF1) + lamp(P, n, r, -3.0, ROW, uF2);
-  s += lamp(P, n, r, -2.0, ROW, uF3) + lamp(P, n, r, -1.0, ROW, uF4);
-  s += lamp(P, n, r, 1.0, ROW, uF5) + lamp(P, n, r, 2.0, ROW, uF6);
-  s += lamp(P, n, r, 3.0, ROW, uF7) + lamp(P, n, r, 4.0, ROW, uF8);
-  return s;
+  vec4 h1 = vec4(uF1.x, uF2.x, uF3.x, uF4.x), h2 = vec4(uF5.x, uF6.x, uF7.x, uF8.x);
+  vec2 s = lamps4(P, n, r, vec4(-4.0, -3.0, -2.0, -1.0) + 0.4 * vec4(uF1.y, uF2.y, uF3.y, uF4.y), h1, h1 * vec4(uF1.z, uF2.z, uF3.z, uF4.z), ROW);
+  s += lamps4(P, n, r, vec4(1.0, 2.0, 3.0, 4.0) + 0.4 * vec4(uF5.y, uF6.y, uF7.y, uF8.y), h2, h2 * vec4(uF5.z, uF6.z, uF7.z, uF8.z), ROW);
+  return s + lamps4(P, n, r, vec4(0.4 * uF0.y), vec4(uF0.x), vec4(uF0.x * uF0.z, 0.0, 0.0, 0.0), TOP);
 }
 
 // The same with the eight gathered into two, for bigger, duller things.
@@ -341,15 +437,6 @@ float pool(vec3 P, vec3 n) {
   s += uRight.z * max(dot(n, b), 0.0) * inversesqrt(db) / (3.0 + db);
   s += uF0.x * uF0.z * max(dot(n, c), 0.0) * inversesqrt(dc) / (3.0 + dc);
   return s;
-}
-
-// On the walls: a softer fall-off, as the light fills the room.
-float roomLight(vec3 P, vec3 n) {
-  vec3 a = vec3(uLeft.xy, 0.0) - P, b = vec3(uRight.xy, 0.0) - P;
-  float da = dot(a, a), db = dot(b, b);
-  float s = uLeft.z * max(dot(n, a) * inversesqrt(da) + 0.06, 0.0) / (16.0 + da);
-  s += uRight.z * max(dot(n, b) * inversesqrt(db) + 0.06, 0.0) / (16.0 + db);
-  return s * 11.0;
 }
 
 // What polished things see of the room, looking along r.
@@ -367,54 +454,254 @@ vec3 roomSeen(vec3 r, float gain) {
   return c;
 }
 
-const vec3 SILVER = vec3(0.93, 0.91, 0.90);
+const vec3 SILVER = vec3(0.95, 0.93, 0.92);
 const vec3 BRASS = vec3(1.0, 0.70, 0.33);
 
-vec3 metal(vec3 P, vec3 n, vec3 tint, float ao) {
-  vec3 r = vec3(2.0 * n.z * n.x, 2.0 * n.z * n.y, 2.0 * n.z * n.z - 1.0);
-  vec2 l = lamps(P, n, r);
-  float gain = uMode.y;
-  float f = sq(sq(1.0 - max(n.z, 0.0)));
-  vec3 t = mix(tint, vec3(1.0), f * 0.6);
-  // Old metal: the polish has worn cloudy in places.
-  float worn = 0.72 + 0.28 * sin(P.x * 5.3 + 2.0 * sin(P.y * 4.1)) * sin(P.y * 6.7 + P.x * 1.7);
-  vec3 c = roomSeen(r, gain) * (0.8 + 0.2 * worn) * 1.5;
-  c += WARM * vec3(1.0, 1.08, 1.25) * (l.x * 0.42 + l.y * 1.15 * worn);
-  // Snares send a glint along the metal.
-  float g = P.x + 0.35 * P.y - uPond.w;
-  c += vec3(1.0, 0.93, 0.80) * uGlint.x * exp(-g * g * 3.0) * (0.12 + 1.6 * sq(max(n.y * 0.5 + n.z * 0.75 - n.x * 0.35, 0.0)));
-  return c * t * ao;
-}
-
 // ---- the hanukkiah --------------------------------------------------------
+// Modelled in the round and drawn once per size into uSilver (uMode 5); the
+// live picture only relights it.
 
-// Radius of a cup at height t over its foot.
-float cupR(float t) {
-  return 0.075 + 0.20 * smoothstep(0.02, 0.36, t) * smoothstep(-0.2, 0.36, t) + 0.075 * exp(-sq((t - 0.02) / 0.055))
-       + 0.060 * exp(-sq((t - 0.405) / 0.050));
+vec2 pick(vec2 a, float d, float m) { return d < a.x ? vec2(d, m) : a; }
+
+float box2(vec2 p, vec2 b, float r) {
+  vec2 k = abs(p) - b + r;
+  return length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - r;
 }
 
-// Radius of the stem at height y: a knop where each pair of arms leaves it.
-float stemR(float y) {
-  float k = (YC - y) / K;           // 1..4 at the joints
-  float d = (k - clamp(floor(k + 0.5), 1.0, 4.0)) * K;
-  float r = 0.105 + 0.03 * smoothstep(3.4, 1.0, y);
-  r = max(r, sqrt(max(0.0676 - d * d * 1.6, 0.0)));
-  r += 0.075 * exp(-sq((abs(d) - 0.245) / 0.030));
-  // A longer turned piece between the last arms and the shamash.
-  float u = y - 3.86;
-  r = max(r, 0.105 + 0.13 * exp(-sq(u / 0.20)) + 0.05 * exp(-sq((u - 0.34) / 0.035)) + 0.05 * exp(-sq((u + 0.34) / 0.035)));
-  return y > 4.58 ? cupR(y - 4.60) : r;
+float smin(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
 }
 
-float lathe(float y, float column) { return column > 0.5 ? stemR(y) : cupR(y - YC); }
+// A cup and its drip pan. s: distance from its axis, height over the arm's
+// end; a: angle round it. Kinds: 0 silver, 1 brass, 2 wax.
+vec2 cup(vec2 s, float a) {
+  vec2 r = vec2(max(s.x - 0.080, abs(s.y - 0.02) - 0.20), 0.0);
+  r = pick(r, length((s - vec2(0.0, 0.01)) * vec2(1.0, 1.15)) - 0.158 - 0.014 * cos(a * 10.0) * smoothstep(0.04, 0.13, s.x), 1.0);
+  float y = s.y - 0.165 - 0.90 * s.x * s.x;
+  r = pick(r, max(abs(y) * 0.80 - 0.019, s.x - 0.400), 0.0);
+  r = pick(r, length(s - vec2(0.400, 0.312)) - 0.034 - 0.007 * cos(a * 30.0), 1.0);
+  float wall = 0.212 + 0.035 * smoothstep(0.30, 0.54, s.y);
+  r = pick(r, max(box2(s - vec2(0.0, 0.39), vec2(wall, 0.150), 0.02) - 0.008 * cos(a * 14.0) * smoothstep(0.52, 0.46, s.y), 0.0 - s.y), 0.0);
+  return pick(r, length(s - vec2(0.236, 0.545)) - 0.036, 1.0);
+}
 
-float footR(float y) {
-  float r = 0.135 + 1.02 * exp(-max(y - 0.20, 0.0) * 4.6);
-  r += 0.10 * exp(-sq((y - 0.70) / 0.05));
-  r = max(r, 1.30 * step(y, 0.20) - 0.09 * smoothstep(0.13, 0.20, y));
-  r = max(r, (1.46 - 0.10 * sq(clamp((y - 0.05) / 0.05, -1.0, 1.0))) * step(y, 0.10));
+float tri(vec2 p, float r) { return max(-p.y, 0.8660254 * abs(p.x) + 0.5 * p.y) - r; }
+
+vec2 stem(vec3 p) {
+  float x = length(p.xz), a = atan(p.x, p.z);
+  // The rod, open where the star is set.
+  vec2 r = vec2(max(x - 0.105, max(max(0.55 - p.y, p.y - 3.95), 0.36 - abs(p.y - 3.22))), 0.0);
+  // A gadrooned knop where each pair of arms leaves it, between collars.
+  float k = clamp(floor((YC - p.y) / K + 0.5), 1.0, 4.0);
+  float y = p.y - (YC - k * K);
+  float kn = (length(vec2(x, y * 1.36)) - 0.262 - 0.020 * cos(a * 12.0) * smoothstep(0.08, 0.2, x)) * 0.72;
+  r = pick(r, kn, 1.0);
+  r = pick(r, length(vec2(x - 0.128, abs(y) - 0.225)) - 0.036, 0.0);
+  // Up to the shamash: a collar, the star, a small knop.
+  r = pick(r, length(vec2(x - 0.105, p.y - 2.775)) - 0.042, 1.0);
+  r = pick(r, length(vec2(x, (p.y - 3.76) * 1.2)) - 0.125, 1.0);
+  vec2 q = p.xy - vec2(0.0, 3.22);
+  float c = length(q);
+  r = pick(r, length(vec2(c - 0.405, p.z)) - 0.042 - 0.006 * cos(atan(q.x, q.y) * 40.0), 0.0);
+  if (c < 0.46) {
+    float s1 = abs(tri(q, 0.186)) - 0.024, s2 = abs(tri(vec2(q.x, -q.y), 0.186)) - 0.024;
+    // Over and under, like two woven bands.
+    float s = min(s1, s2);
+    float d = length(max(vec2(s, abs(p.z) - 0.030), 0.0)) + min(max(s, abs(p.z) - 0.030), 0.0) - 0.012;
+    r = pick(r, d, 1.0);
+  }
   return r;
+}
+
+vec2 foot(vec3 p) {
+  float x = length(p.xz), a = atan(p.x, p.z);
+  vec2 s = vec2(x, p.y);
+  vec2 r = vec2(box2(s - vec2(0.0, 0.045), vec2(1.55, 0.055), 0.035), 0.0);
+  r = pick(r, (length(s - vec2(1.455, 0.115)) - 0.050 - 0.014 * cos(a * 64.0)) * 0.8, 1.0);
+  r = pick(r, box2(s - vec2(0.0, 0.13), vec2(1.345, 0.085), 0.045), 0.0);
+  r = pick(r, length(s - vec2(1.215, 0.215)) - 0.026, 1.0);
+  // A cushion, lobed, that sweeps up into the stem.
+  float u = clamp((x - 0.13) / 1.05, 0.0, 1.0);
+  float up = 0.185 + 0.150 * sqrt(max(1.0 - u * u, 0.0)) + 0.40 * pow(1.0 - u, 3.4);
+  float lobe = abs(cos(a * 9.0));
+  up -= 0.050 * (1.0 - lobe) * (1.0 - lobe) * smoothstep(0.98, 0.80, u) * smoothstep(0.22, 0.42, u);
+  r = pick(r, max((p.y - up) * 0.50, x - 1.18), 0.0);
+  return pick(r, length(s - vec2(0.150, 0.665)) - 0.060, 1.0);
+}
+
+vec2 candle(vec3 p, float i) {
+  // p from the middle of the cup's top; the wax is ROW - YC tall over it.
+  float x = length(p.xz), a = atan(p.x, p.z);
+  float hi = ROW - YC - 0.05;
+  float tw = 0.0085 * cos(a * 3.0 + p.y * 17.0) * smoothstep(hi - 0.05, hi - 0.28, p.y);
+  float lip = 0.022 * sin(a * 2.0 + i * 2.1) + 0.014 * sin(a * 5.0 + i);
+  float d = max(max(x - 0.168 - tw, p.y - hi - lip), 0.40 - p.y);
+  // Melted hollow at the top.
+  d = max(d, -(length(vec2(x, (p.y - hi - 0.05) * 0.9)) - 0.140));
+  // Runs of wax down the side.
+  for (int k = 0; k < 3; k++) {
+    float fk = float(k);
+    float g = -1.15 + 1.05 * fk + 0.7 * sin(i * 3.7 + fk * 5.1);
+    float len = 0.14 + 0.34 * fract(sin(i * 12.9 + fk * 4.7) * 43.7);
+    vec3 q = p - vec3(sin(g) * 0.166, 0.0, cos(g) * 0.166);
+    q.y -= clamp(q.y, hi - 0.02 - len, hi - 0.03);
+    float w = 0.026 + 0.018 * smoothstep(hi - len * 0.5, hi - len, p.y);
+    d = smin(d, length(q) - w, 0.045);
+  }
+  return vec2(d * 0.85, 2.0);
+}
+
+vec2 whole(vec3 p) {
+  float ax = abs(p.x);
+  vec2 r = foot(p);
+  if (p.y > 0.4) r = pick(vec2(r.x, r.y), 9.0, 0.0);
+  // The nearest of the four arms.
+  float yy = min(p.y - YC, 0.0);
+  float rho = length(vec2(ax, yy / K));
+  float i = clamp(floor(rho + 0.5), 1.0, 4.0);
+  vec2 g = vec2(ax, yy / (K * K)) / (i * i);
+  float d = rho / i * (rho / i - 1.0) / max(length(g), 1e-3);
+  float along = atan(ax, -yy / K) * i;
+  float ang = atan(p.z, d);
+  float tw = 0.009 * cos(ang * 4.0 + along * 9.5);
+  float arm = max(length(vec2(d, p.z)) - 0.128 + 0.004 * i - tw, p.y - YC - 0.02);
+  r = pick(r, arm * 0.8, 0.0);
+  // A pomegranate half way up each, between silver collars.
+  const float th = 0.84;
+  vec2 at = i * vec2(sin(th), -K * cos(th));
+  vec2 tg = normalize(vec2(cos(th), K * sin(th)));
+  vec2 b = vec2(ax, p.y - YC) - at;
+  vec3 l = vec3(dot(b, tg), dot(b, vec2(tg.y, -tg.x)), p.z);
+  float ac = atan(l.y, l.z), rc = length(l.yz);
+  r = pick(r, (length(vec2(l.x * 1.12, rc)) - 0.212 - 0.016 * cos(ac * 10.0) * smoothstep(0.06, 0.16, rc)) * 0.8, 1.0);
+  r = pick(r, length(vec2(abs(l.x) - 0.215, rc - 0.112)) - 0.040, 0.0);
+  // Cups and candles; the shamash's stand higher.
+  float c = clamp(floor(ax + 0.5), 0.0, 4.0);
+  float lift = c < 0.5 ? TOP - ROW : 0.0;
+  vec3 q = vec3(ax - c, p.y - YC - lift, p.z);
+  if (q.y > -0.4) {
+    vec2 k = cup(vec2(length(q.xz), q.y), atan(q.x, q.z));
+    r = pick(r, k.x, k.y);
+    float side = p.x < 0.0 ? -c : c;
+    k = candle(vec3(p.x - side, q.yz), side + 4.0);
+    r = pick(r, k.x, k.y);
+  }
+  if (ax < 0.55) { vec2 k = stem(p); r = pick(r, k.x, k.y); }
+  return r;
+}
+
+// What the old silver mirrors, apart from the flames themselves (those move,
+// so they are added live): a dark room with tall cool windows behind the
+// viewer, the candlelit table, the wall and the blue night in its arch.
+vec3 mirrored(vec3 P, vec3 r) {
+  float tt = -P.y / min(r.y, -1e-3);
+  if (r.y < -0.015 && P.z + r.z * tt < 7.0) {
+    vec2 g = P.xz + r.xz * tt;
+    float rr = dot(g, g);
+    vec3 c = vec3(0.95, 0.60, 0.30) * (0.46 / (1.0 + 0.055 * rr)) * (0.55 + 0.45 * smoothstep(1.0, 3.4, rr));
+    // Streaks of candlelight on the polish.
+    c += vec3(1.0, 0.62, 0.26) * 0.35 * exp(-rr * 0.03) * sq(sq(0.5 + 0.5 * cos(g.x * 6.28318)));
+    c += vec3(0.05, 0.075, 0.16);
+    return mix(vec3(0.030, 0.036, 0.070), c, smoothstep(-0.015, -0.10, r.y));
+  }
+  if (r.z < -0.02) {
+    vec2 w = P.xy + r.xy * (-4.2 - P.z) / r.z;
+    float d = archD(w) + REVEAL;
+    float y = clamp((w.y - 2.0) / 10.0, 0.0, 1.0);
+    vec3 sky = mix(vec3(0.16, 0.24, 0.58), vec3(0.030, 0.055, 0.20), y);
+    vec3 wall = vec3(0.62, 0.36, 0.16) * 1.1 / (1.0 + 0.02 * dot(w - vec2(0.0, 5.0), w - vec2(0.0, 5.0)));
+    return mix(sky, wall, smoothstep(-0.25, 0.25, d));
+  }
+  // Two tall arched windows high on the left, one low lamp-lit doorway to
+  // the right, and a beamed ceiling.
+  vec2 v = r.xy / max(r.z, 0.12);
+  vec3 c = mix(vec3(0.095, 0.100, 0.140), vec3(0.018, 0.022, 0.046), smoothstep(0.0, 0.9, r.y));
+  for (int k = 0; k < 2; k++) {
+    vec2 q = v - vec2(-0.55 - 0.74 * float(k), 0.62);
+    float top = q.y > 0.18 ? length(vec2(q.x, q.y - 0.18)) - 0.27 : max(abs(q.x) - 0.27, -q.y - 1.35);
+    float pane = smoothstep(0.05, -0.03, top) * (1.0 - 0.75 * smoothstep(0.045, 0.02, abs(q.x))) * (1.0 - 0.75 * smoothstep(0.045, 0.02, abs(fract(q.y * 1.6 + 0.4) - 0.5) / 1.6));
+    c += vec3(0.62, 0.80, 1.15) * pane * (1.15 - 0.3 * float(k));
+  }
+  float door = max(abs(v.x - 0.95) - 0.30, abs(v.y - 0.05) - 0.75);
+  c += vec3(1.0, 0.56, 0.22) * 0.55 * smoothstep(0.08, -0.10, door);
+  c += vec3(0.30, 0.15, 0.06) * smoothstep(0.35, 0.0, r.y) * 0.8;
+  // A long cool strip, high up: it draws the crisp light line of polish.
+  c += vec3(0.50, 0.60, 0.85) * smoothstep(0.80, 0.84, r.y) * smoothstep(0.93, 0.89, r.y) * 0.8;
+  c += vec3(0.60, 0.34, 0.14) * smoothstep(0.90, 1.0, r.y) * 0.9;
+  return c;
+}
+
+vec4 bakeSilver(vec2 frag) {
+  vec2 c = frag / uSize * vec2(3.0, 2.0);
+  vec2 ij = floor(c);
+  c -= ij;
+  vec2 q = vec2((c.x * 2.0 - 1.0) * SHEET.x, SHEET.y - c.y * SHEET.z);
+  float px = uSize.x / (6.0 * SHEET.x);
+  float sg = ij.y < 0.5 ? 1.0 : -1.0;
+  vec3 rd = normalize(vec3(0.0, -0.2917 * sg, -1.0));
+  float deep = q.y < 0.95 ? 1.75 : 0.50;
+  vec3 ro = vec3(q, 0.0) - rd * deep;
+  float t = 0.0, near = 1e3, tn = 0.0;
+  for (int k = 0; k < 90; k++) {
+    vec3 P = ro + rd * t;
+    float d = whole(P).x;
+    if (P.y < -0.012) d = max(d, 0.02);
+    if (d < near) { near = d; tn = t; }
+    if (d < 0.0012 || t > deep * 2.0) break;
+    t += max(d * 0.85, 0.002);
+  }
+  float cov = clamp(1.0 - (near - 0.0012) * px, 0.0, 1.0);
+  if (cov < 0.004) return vec4(0.0);
+  vec3 P = ro + rd * tn;
+  float kind = whole(P).y;
+  vec3 n = vec3(0.0);
+  for (int k = 0; k < 4; k++) {
+    vec3 e = k == 0 ? vec3(1.0, -1.0, -1.0) : (k == 1 ? vec3(-1.0, -1.0, 1.0) : (k == 2 ? vec3(-1.0, 1.0, -1.0) : vec3(1.0)));
+    n += e * whole(P + e * max(0.006, 0.35 / px)).x;
+  }
+  n = normalize(n);
+  if (dot(n, rd) > -0.03) n = normalize(n - rd * (dot(n, rd) + 0.03));
+  float ao = 0.0;
+  for (int k = 1; k < 6; k++) {
+    float a = 0.045 * float(k) * float(k) * 0.6;
+    ao += clamp(1.0 - whole(P + n * a).x / a, 0.0, 1.0) * (1.0 - 0.14 * float(k));
+  }
+  ao = clamp(1.0 - 0.36 * ao, 0.0, 1.0);
+  ao *= 0.35 + 0.65 * smoothstep(-0.02, 0.10, P.y);
+  float wax = step(1.5, kind), brass = step(0.5, kind) * (1.0 - wax);
+  vec3 o;
+  if (ij.x > 1.5) {
+    o = vec3(brass, wax, ao);
+  } else if (ij.x > 0.5) {
+    o = vec3(n.xy * 0.5 + 0.5, (P.z + 0.5) / 2.25);
+  } else if (wax > 0.5) {
+    float i = floor(abs(P.x) + 0.5);
+    o = i < 0.5 ? vec3(0.95, 0.88, 0.76) : (mod(i, 2.0) < 0.5 ? vec3(0.93, 0.91, 0.87) : vec3(0.10, 0.25, 0.92));
+  } else {
+    vec3 r = reflect(rd, n);
+    vec3 env = mirrored(P, r);
+    // The piece mirrors itself, too.
+    float s = 0.05, hit = 1.0;
+    for (int k = 0; k < 22; k++) {
+      float d = whole(P + n * 0.012 + r * s).x;
+      hit = min(hit, 0.35 + 9.0 * d / s);
+      if (d < 0.004 || s > 2.6) break;
+      s += max(d, 0.02);
+    }
+    vec3 self_ = mix(vec3(0.16, 0.16, 0.21), vec3(0.62, 0.50, 0.38), smoothstep(-0.3, 0.6, r.y)) * 0.8;
+    env = mix(self_, env, clamp(hit, 0.0, 1.0));
+    float f = pow(1.0 - clamp(-dot(n, rd), 0.0, 1.0), 4.0);
+    // Old metal: a hint of tarnish in the hollows, wear on the heights.
+    float tar = noise(P.xy * 5.0 + P.z * 3.0) * 0.5 + noise(P.xy * 17.0) * 0.5;
+    env *= 0.86 + 0.24 * tar;
+    env = mix(env * mix(vec3(0.50, 0.43, 0.38), vec3(1.0), smoothstep(0.20, 0.65, ao)), env, f);
+    vec3 tint = brass > 0.5 ? vec3(1.0, 0.72, 0.34) : vec3(0.95, 0.93, 0.92);
+    env *= mix(tint, vec3(1.0), f * 0.7) * (0.30 + 0.70 * ao);
+    o = sqrt(clamp(env * 0.62, 0.0, 1.0));
+  }
+  o += (hash1(frag + ij.x * 3.0) - 0.5) / 255.0;
+  return vec4(clamp(o, 0.0, 1.0) * cov, cov);
 }
 
 void over(inout vec4 c, vec3 top, float a) {
@@ -428,223 +715,131 @@ vec4 flameOf(float i) {
   return i < 3.5 ? a : b;
 }
 
-// The hanukkiah at q (its own picture plane); sg is -1 in the reflection.
-vec4 hanukkiah(vec2 q, float sg) {
+// The hanukkiah at q (its own picture plane); sg is -1 in the reflection,
+// which is blurred over soft (candle gaps) up and down.
+vec4 hanukkiah(vec2 q, float sg, float soft) {
+  vec2 a = vec2(q.x / SHEET.x * 0.5 + 0.5, (SHEET.y - q.y) / SHEET.z);
+  float in_ = step(abs(a.x - 0.5), 0.497) * step(abs(a.y - 0.5), 0.497);
+  a = clamp(a, 0.003, 0.997);
+  if (sg < 0.0) a.y += 1.0;
+  a *= vec2(1.0 / 3.0, 0.5);
+  vec4 M = texture(uSilver, a);
+  vec4 N = texture(uSilver, a + vec2(1.0 / 3.0, 0.0));
+  vec4 T = texture(uSilver, a + vec2(2.0 / 3.0, 0.0));
+  vec2 b = vec2(0.0, soft / SHEET.z * 0.5);
+  float row = sg < 0.0 ? 0.5 : 0.0;
+  M += texture(uSilver, vec2(a.x, clamp(a.y + b.y, row + 0.002, row + 0.498)));
+  M += texture(uSilver, vec2(a.x, clamp(a.y - b.y, row + 0.002, row + 0.498)));
+  float cov = M.a * in_ / 3.0;
   vec4 c = vec4(0.0);
   float px = uMap.z;
-  float ax = abs(q.x), sx = q.x < 0.0 ? -1.0 : 1.0;
-  if (ax > 4.6 || q.y < -0.6 || q.y > TOP + 0.1) return c;
-  float detail = smoothstep(14.0, 30.0, px);
-
-  // Arms: the nearest of the four curves.
-  if (q.y < YC + 0.1) {
-    float yy = min(q.y - YC, 0.0);
-    float rho = length(vec2(ax, yy / K));
-    float i = clamp(floor(rho + 0.5), 1.0, 4.0);
-    vec2 e = vec2(ax, yy);
-    vec2 g = vec2(e.x, e.y / (K * K)) / (i * i);
-    float k0 = rho / i, k1 = max(length(g), 1e-4);
-    float d = k0 * (k0 - 1.0) / k1;
-    vec2 out2 = g / k1;
-    float rt = 0.098 - 0.006 * i;
-    float cov = clamp((rt - abs(d)) * px + 0.5, 0.0, 1.0);
-    if (cov > 0.0) {
-      float u = clamp(d / rt, -1.0, 1.0);
-      float nz = sqrt(max(1.0 - u * u, 0.0));
-      vec3 n = vec3(out2 * u, nz);
-      // A twisted rope: the wire winds round as it runs along the arm.
-      float along = atan(e.x, -e.y / K) * i * 0.86;
-      float tw = along * 17.0 + asin(u) * 1.15;
-      vec2 tang = vec2(-out2.y, out2.x);
-      float groove = 0.5 + 0.5 * cos(tw);
-      n.xy += tang * sin(tw) * 0.55 * detail * nz;
-      n = normalize(n);
-      n.x *= sx;
-      float ao = (0.62 + 0.38 * mix(1.0, groove, detail)) * smoothstep(0.05, 0.30, ax);
-      over(c, metal(vec3(q, nz * rt), n, SILVER, ao), cov);
-    }
-    // A brass bead half way up each arm, between two thin collars.
-    float th = 0.86;
-    vec2 at = i * vec2(sin(th), -K * cos(th));
-    vec2 bd = e - at;
-    vec2 tg = normalize(vec2(cos(th), K * sin(th)));
-    vec2 lb = vec2(dot(bd, tg), dot(bd, vec2(tg.y, -tg.x)));
-    float br = 0.185;
-    float col = length(max(abs(vec2(abs(lb.x) - 0.215, lb.y)) - vec2(0.004, 0.085), 0.0)) - 0.030;
-    float cc = clamp(-col * px + 0.5, 0.0, 1.0);
-    if (cc > 0.0) {
-      float u = clamp(lb.y / 0.135, -1.0, 1.0);
-      vec3 n = normalize(vec3(vec2(tg.y, -tg.x) * u, sqrt(max(1.0 - u * u, 0.05))));
-      n.x *= sx;
-      over(c, metal(vec3(q, 0.1), n, BRASS, 0.9), cc);
-    }
-    float bl = length(lb * vec2(1.12, 1.0));
-    float ba = clamp((br - bl) * px + 0.5, 0.0, 1.0);
-    if (ba > 0.0) {
-      vec2 u = bd / br;
-      float z2 = max(1.0 - dot(u, u), 0.0);
-      vec3 n = vec3(u, sqrt(z2));
-      // Lobed like a pomegranate.
-      float lobe = atan(lb.y, n.z * br) * 6.0;
-      n.xy += vec2(tg.y, -tg.x) * sin(lobe) * 0.20 * detail;
-      n = normalize(n);
-      n.x *= sx;
-      over(c, metal(vec3(q, n.z * br), n, BRASS, 0.8 + 0.2 * cos(lobe) * detail), ba);
-    }
+  if (cov > 0.004) {
+    vec3 m = M.rgb / max(M.a, 0.004);
+    vec3 t = T.rgb / max(T.a, 0.004);
+    vec3 nz = N.rgb / max(N.a, 0.004);
+    vec3 n = vec3(nz.xy * 2.0 - 1.0, 0.0);
+    n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+    vec3 P = vec3(q.x, q.y, nz.z * 2.25 - 0.5);
+    P.y += 0.2917 * sg * P.z;
+    vec3 r = reflect(vec3(0.0, -0.280 * sg, -0.960), n);
+    vec2 l = lamps(P, n, r);
+    // Metal: what it mirrors, warmed as the flames rise, and the flames.
+    float gain = uMode.y;
+    vec3 tint = mix(SILVER, BRASS, t.r);
+    vec3 e = m * m / 0.62 * mix(vec3(1.0), vec3(gain), vec3(0.75, 0.62, 0.22));
+    e += WARM * vec3(1.0, 1.10, 1.30) * tint * (l.x * 0.055 * t.b + l.y * (0.25 + 0.75 * t.b));
+    // Snares send a glint along it.
+    float g = P.x + 0.35 * P.y - uPond.w;
+    e += tint * vec3(1.0, 0.95, 0.86) * uGlint.x * exp(-g * g * 3.0) * (0.10 + 1.6 * sq(max(n.y * 0.5 + n.z * 0.75 - n.x * 0.35, 0.0))) * t.b;
+    // Wax: skin lit by the others, and its own flame's light soaking down.
+    float ci = clamp(floor(abs(q.x) + 0.5), 0.0, 4.0);
+    float base = ci < 0.5 ? TOP : ROW;
+    vec4 F = flameOf(ci < 0.5 ? 0.0 : (q.x < 0.0 ? 5.0 - ci : 4.0 + ci));
+    float lit = F.x * F.z;
+    float down = max(base - 0.05 - P.y, 0.0);
+    vec3 w = m * (WARM * vec3(1.0, 1.32, 2.0) * l.x * 0.46 + vec3(0.075, 0.095, 0.155) * (0.5 + 0.5 * n.z)) * (0.35 + 0.65 * t.b);
+    float blue = smoothstep(0.2, 0.6, m.b - m.r);
+    vec3 deep = mix(vec3(1.0, 0.50, 0.17), vec3(0.16, 0.30, 1.30), blue);
+    vec3 hot = mix(vec3(1.0, 0.68, 0.32), vec3(0.85, 0.62, 0.95), blue);
+    float skin = 0.42 + 0.58 * n.z;
+    w += lit * skin * (0.55 + 0.45 * t.b) * (hot * 1.25 * exp(-down * 11.0) + deep * (0.92 * exp(-down * 3.3) + 0.13));
+    // Wet wax shines.
+    w += vec3(1.0, 0.86, 0.66) * l.y * 0.10;
+    c = vec4(mix(e, w, smoothstep(0.35, 0.65, t.g)), cov);
   }
-
-  // Candles stand behind their cup's rim.
+  // The wick curls over a little, its end glowing.
+  float ax = abs(q.x);
   float ci = clamp(floor(ax + 0.5), 0.0, 4.0);
-  float cx = ax - ci;
   float base = ci < 0.5 ? TOP : ROW;
-  vec4 F = flameOf(ci < 0.5 ? 0.0 : (sx < 0.0 ? 5.0 - ci : 4.0 + ci));
-  float lit = F.x * F.z;
-  const float WR = 0.152;
-  float wy = base - 0.09 - q.y;
-  if (abs(cx) < 0.3 && q.y < base + 0.06 && q.y > base - 1.12) {
-    float xs = cx * sx;
-    float z = sqrt(max(WR * WR - cx * cx, 0.0));
-    float u = clamp(xs / WR, -1.0, 1.0);
-    // The rim is seen from a little above, melted to a shallow bowl.
-    float rimTop = wy + SA * sg * z * 0.55 + 0.018 * sin(u * 4.0 + ci * 2.3);
-    float cov = clamp((WR - abs(cx)) * px + 0.5, 0.0, 1.0) * clamp(rimTop * px + 0.5, 0.0, 1.0);
-    if (cov > 0.0) {
-      float nz = sqrt(max(1.0 - u * u, 0.0));
-      float down = max(wy, 0.0);
-      float tw = q.y * 34.0 + asin(u) * 1.9;
-      float gr = 0.5 + 0.5 * cos(tw);
-      float grooves = detail * smoothstep(0.10, 0.24, down);
-      vec3 n = normalize(vec3(u, 0.42 * sin(tw) * grooves, nz + 0.05));
-      vec3 wax = ci < 0.5 ? vec3(0.95, 0.90, 0.80) : (mod(ci, 2.0) < 0.5 ? vec3(0.90, 0.89, 0.86) : vec3(0.10, 0.27, 0.95));
-      vec2 l = lamps(vec3(q, z), n, vec3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0));
-      vec3 w = wax * (mix(WARM, vec3(1.0, 0.78, 0.62), 0.6) * l.x * 0.46 + vec3(0.050, 0.072, 0.13) * (0.5 + 0.5 * nz));
-      w *= 0.74 + 0.26 * mix(1.0, gr, grooves);
-      w += vec3(1.0, 0.8, 0.55) * l.y * 0.05;
-      // Light soaking down through the wax under the flame.
-      bool blue = ci > 0.5 && mod(ci, 2.0) > 0.5;
-      vec3 deep = blue ? vec3(0.22, 0.40, 1.25) : vec3(1.0, 0.56, 0.22);
-      vec3 hot = blue ? vec3(0.95, 0.62, 0.85) : vec3(1.0, 0.70, 0.34);
-      w += lit * (hot * 1.7 * exp(-down * 9.0) + deep * (0.95 * exp(-down * 3.6) + 0.20)) * (0.50 + 0.50 * nz) * (0.86 + 0.14 * mix(1.0, gr, grooves));
-      // The pool of melted wax.
-      float bowl = smoothstep(0.03, -0.01, rimTop - 2.0 * SA * z * 0.55);
-      w = mix(w, vec3(1.0, 0.72, 0.36) * (0.12 + 1.0 * lit), bowl * 0.7 * step(0.0, sg));
-      over(c, w, cov);
-    }
-    // The wick curls over a little, its end glowing.
-    float wt = clamp((q.y - (base - 0.12)) / 0.17, 0.0, 1.0);
-    float wx = abs(xs - 0.03 * wt * wt * (ci - 1.5) - F.y * 0.03 * wt) - 0.016;
-    float wc = clamp(-wx * px + 0.5, 0.0, 1.0) * step(base - 0.12, q.y) * clamp((base + 0.05 - q.y) * px + 0.5, 0.0, 1.0);
-    float ember = max(F.w, 0.0);
-    over(c, mix(vec3(0.03, 0.02, 0.02), vec3(1.6, 0.42, 0.08), wt * wt * clamp(ember + 0.5 * lit, 0.0, 1.0)), wc);
-  }
-
-  // The cup nearest, or the stem: turned on a lathe.
-  float column = step(ax, 0.5);
-  float lx = column > 0.5 ? ax : ax - clamp(floor(ax + 0.5), 1.0, 4.0);
-  float side = lx * sx < 0.0 ? -1.0 : 1.0;
-  lx = abs(lx);
-  bool inCup = column < 0.5 && q.y > YC - 0.14 && q.y < YC + 0.56;
-  bool inStem = column > 0.5 && q.y > 0.75 && q.y < 5.2;
-  if ((inCup || inStem) && lx < 0.40) {
-    float h = q.y;
-    for (int k = 0; k < 2; k++) {
-      float R = lathe(h, column);
-      h = q.y + SA * sg * sqrt(max(R * R - lx * lx, 0.0));
-    }
-    float R = lathe(h, column);
-    float cov = clamp((R - lx) * px + 0.5, 0.0, 1.0);
-    float topH = column > 0.5 ? 5.07 : YC + 0.47;
-    float botH = column > 0.5 ? 0.80 : YC - 0.09;
-    cov *= clamp((topH - h) * px + 0.5, 0.0, 1.0) * clamp((h - botH) * px + 0.5, 0.0, 1.0);
-    if (cov > 0.0) {
-      float e = max(0.012, 0.5 / px);
-      float slope = clamp((lathe(h + e, column) - lathe(h - e, column)) / (2.0 * e), -3.0, 3.0);
-      float u = clamp(lx / max(R, 1e-3), 0.0, 1.0);
-      float z = sqrt(max(1.0 - u * u, 0.0));
-      vec3 n = normalize(vec3(u * side, -slope, z));
-      // Fluted cups and gadrooned knops.
-      float a = asin(u) * side;
-      float fl = sin(a * 7.0) * detail * smoothstep(0.16, 0.24, R);
-      n = normalize(n + vec3(cos(a), 0.0, -sin(a)) * fl * 0.22);
-      float brass = smoothstep(0.150, 0.175, R);
-      if (inCup) brass = smoothstep(0.31, 0.33, R) + smoothstep(YC + 0.12, YC + 0.06, h);
-      float ao = 0.72 + 0.28 * smoothstep(0.09, 0.2, R);
-      over(c, metal(vec3(q.x, h, z * R), n, mix(SILVER, BRASS, clamp(brass, 0.0, 1.0)), ao), cov);
-    }
-  }
-
-  // The foot: marched, only here.
-  if (ax < 1.55 && q.y < 1.1) {
-    vec3 ro = vec3(q.x, q.y * CA, -q.y * SA * sg) + vec3(0.0, SA * sg, CA) * 1.7;
-    vec3 rd = vec3(0.0, -SA * sg, -CA);
-    float t = 0.15, near = 1e3, tn = 0.0;
-    for (int k = 0; k < 26; k++) {
-      vec3 P = ro + rd * t;
-      float dr = length(P.xz) - footR(P.y);
-      float d = max(dr * 0.42, max(-P.y, P.y - 1.0));
-      if (d < near) { near = d; tn = t; }
-      if (d < 0.003 || t > 3.4) break;
-      t += max(d, 0.004);
-    }
-    float cov = clamp(1.0 - (near - 0.004) * px * 0.9, 0.0, 1.0);
-    if (cov > 0.0) {
-      vec3 P = ro + rd * tn;
-      float slope = clamp((footR(P.y + 0.012) - footR(P.y - 0.012)) / 0.024, -6.0, 3.0);
-      vec2 rad = normalize(P.xz);
-      vec3 n = normalize(vec3(rad.x, -slope, rad.y));
-      float a = atan(P.x, P.z);
-      float band = smoothstep(0.30, 0.38, P.y) * smoothstep(0.66, 0.58, P.y);
-      n = normalize(n + vec3(rad.y, 0.0, -rad.x) * sin(a * 16.0) * 0.30 * band * detail);
-      // Turn it so the camera looks straight down the z axis.
-      vec3 nv = vec3(n.x, CA * n.y - SA * sg * n.z, CA * n.z + SA * sg * n.y);
-      float brass = step(P.y, 0.105) + smoothstep(0.62, 0.66, P.y) * smoothstep(0.80, 0.76, P.y);
-      float ao = (0.55 + 0.45 * smoothstep(0.0, 0.10, abs(P.y - 0.11))) * (0.6 + 0.4 * smoothstep(-0.02, 0.06, P.y));
-      // Two engraved lines round the dome.
-      float rr = length(P.xz);
-      ao *= 1.0 - 0.40 * detail * (exp(-sq((rr - 1.12) * 34.0)) + exp(-sq((rr - 1.02) * 34.0)));
-      over(c, metal(P, normalize(vec3(nv.x, mix(nv.y, n.y, 0.5), max(nv.z, 0.02))), mix(SILVER, BRASS, clamp(brass, 0.0, 1.0)), ao), cov);
-    }
+  if (abs(ax - ci) < 0.12 && q.y > base - 0.20 && q.y < base + 0.12) {
+    vec4 F = flameOf(ci < 0.5 ? 0.0 : (q.x < 0.0 ? 5.0 - ci : 4.0 + ci));
+    float xs = q.x - (q.x < 0.0 ? -ci : ci);
+    float wt = clamp((q.y - (base - 0.14)) / 0.21, 0.0, 1.0);
+    float bend = (mod(ci, 2.0) < 0.5 ? 0.035 : -0.03) * wt * wt + F.y * 0.03 * wt;
+    float wc = clamp(0.5 - (abs(xs - bend) - 0.017) * px, 0.0, 1.0) * step(base - 0.14, q.y) * clamp((base + 0.07 - q.y) * px + 0.5, 0.0, 1.0);
+    float lit = F.x * F.z;
+    over(c, mix(vec3(0.030, 0.020, 0.020), vec3(1.9, 0.50, 0.09), wt * wt * wt * clamp(max(F.w, 0.0) + 0.5 * lit, 0.0, 1.0)), wc);
   }
   return c;
 }
 
 // ---- flames ---------------------------------------------------------------
 
-// Light added by one flame: its soft halo, and the flame itself when near.
+// Light added by one flame near it.
 vec3 flame(vec2 p, float x, float y, vec4 F, float blur) {
   vec2 q = p - vec2(x, y);
-  float b = F.z * F.x;
-  if (b < 0.004) return vec3(0.0);
-  vec2 hq = q - vec2(F.y * 0.35, F.x * 0.42);
-  float d2 = dot(hq, hq);
-  // Halo: a tight bloom and a wide, faint one.
-  vec3 c = vec3(1.0, 0.50, 0.17) * b * (0.21 / (1.0 + 9.0 * d2) + 0.050 / (1.0 + 0.9 * d2)) * smoothstep(40.0, 8.0, d2);
-  if (abs(q.x) > 1.5 || q.y < -0.3 || q.y > F.x * 1.2 + 0.2) return c;
   float h = F.x;
-  float t = q.y / h;
-  float up = max(t, 0.0);
-  // Leans with the breeze, more towards the tip, with a slow snake in it.
-  float sway = F.y * up * up * 0.9 + 0.045 * sin(uTime * 7.0 + x * 2.7 + y - up * 4.5) * up * h;
+  float lo = min(F.y, 0.0) - 0.42, hi = max(F.y, 0.0) + 0.42;
+  if (h * F.z < 0.004 || q.x < lo || q.x > hi || q.y < -0.25 || q.y > h * 1.15 + 0.15) return vec3(0.0);
+  float t = (q.y + 0.045) / (h + 0.045);
+  float up = clamp(t, 0.0, 1.0);
+  // Leans with the breeze, more towards the tip; the air tears at its edges.
+  float a = uTime * 6.3 + x * 2.7 + y;
+  float sway = F.y * up * up * 0.9 + (0.040 * sin(a - up * 4.5) + 0.016 * sin(a * 2.3 - up * 9.0 + x)) * up * up * h;
   float dx = q.x - sway;
-  float w = (0.105 + 0.085 * h) * (1.0 + 0.5 * blur);
-  float body = sqrt(clamp(t + 0.055, 0.0, 1.0)) * pow(clamp(1.0 - t, 0.0, 1.0), 0.82) * 1.85;
+  float w = (0.100 + 0.082 * h) * (1.0 + 0.4 * blur);
+  // Full a quarter of the way up, drawn out to a fine tip.
+  float body = pow(clamp(t, 0.0, 1.0), 0.56) * pow(clamp(1.0 - t, 0.0, 1.0), 1.12) * 2.02;
+  body *= 1.0 + 0.10 * up * sin(dx * 9.0 + a * 1.7 - up * 11.0);
   float e = abs(dx) / max(w * body, 1e-3);
-  float in_ = step(-0.05, t) * step(t, 1.0);
-  float soft = 0.22 + 0.5 * blur + 0.25 * up;
-  float shape = smoothstep(1.0 + 0.15 * soft, 1.0 - soft, e) * in_;
-  float core = exp(-e * e * 3.1) * smoothstep(0.02, 0.30, t) * smoothstep(1.02, 0.45, t) * in_;
-  // Clear and blue where the wax burns, gold above, white in the heart.
-  vec3 fl = mix(vec3(1.0, 0.34, 0.05), vec3(1.0, 0.70, 0.25), clamp(core * 1.5, 0.0, 1.0)) * shape * (0.25 + 1.5 * smoothstep(0.0, 0.32, t));
-  fl += vec3(1.0, 0.86, 0.58) * core * 2.3;
-  // The dark cone round the wick.
-  fl *= 1.0 - 0.62 * exp(-sq(dx / (w * 0.42)) - sq((t - 0.06) / 0.11));
-  float blue = smoothstep(1.25, 0.72, e) * smoothstep(0.30, 0.02, t) * smoothstep(-0.05, 0.0, t);
-  fl += vec3(0.07, 0.22, 1.0) * blue * (0.35 + 0.65 * smoothstep(0.35, 1.0, e)) * 0.95;
-  return c + fl * F.z;
+  float in_ = smoothstep(0.0, 0.03, t) * smoothstep(1.0, 0.97, t);
+  float soft = 0.16 + 0.5 * blur + 0.20 * up;
+  float shape = smoothstep(1.0 + 0.22 * soft, 1.0 - soft, e) * in_;
+  // The mantle: brightest in the upper middle, thin and clear below.
+  float rise = smoothstep(0.03, 0.36, t);
+  float heart = max(1.0 - e * e, 0.0) * in_;
+  float glow = heart * rise * (1.0 - 0.45 * smoothstep(0.62, 1.0, t));
+  vec3 fl = mix(vec3(1.0, 0.26, 0.025), vec3(1.0, 0.58, 0.13), clamp(glow * 1.6, 0.0, 1.0)) * shape * (0.10 + 1.25 * rise);
+  fl += vec3(1.0, 0.72, 0.30) * glow * 1.05 + vec3(1.0, 0.92, 0.72) * glow * glow * glow * 1.25;
+  // The dark, brownish cone of unburnt vapour round the wick.
+  float cone = exp(-sq(dx / (w * 0.46)) - sq((t - 0.13) / 0.13));
+  fl *= 1.0 - 0.86 * cone * vec3(0.78, 0.94, 1.0);
+  // A clear blue cup holds it from below.
+  float cupb = smoothstep(1.22, 0.86, e) * smoothstep(0.34, 0.05, t) * smoothstep(-0.01, 0.05, t);
+  fl += vec3(0.045, 0.17, 0.95) * cupb * (0.22 + 0.78 * smoothstep(0.30, 0.98, e));
+  // And a thin bright veil of heat outside.
+  float veil = exp(-sq(max(abs(dx) - w * body * 0.9, 0.0) * 12.0)) * smoothstep(0.10, 0.45, t) * smoothstep(1.08, 0.86, t);
+  fl += vec3(1.0, 0.36, 0.08) * veil * 0.20;
+  return fl * F.z;
 }
 
+vec4 sq4(vec4 x) { return x * x; }
+
 vec3 flames(vec2 p, float blur) {
-  vec3 c = flame(p, 0.0, TOP, uF0, blur);
+  // Halos, four at a time: a tight bloom and a wide, faint one.
+  vec4 h1 = vec4(uF1.x, uF2.x, uF3.x, uF4.x), h2 = vec4(uF5.x, uF6.x, uF7.x, uF8.x);
+  vec4 l1 = vec4(uF1.y, uF2.y, uF3.y, uF4.y), l2 = vec4(uF5.y, uF6.y, uF7.y, uF8.y);
+  vec4 b1 = vec4(uF1.z, uF2.z, uF3.z, uF4.z) * h1, b2 = vec4(uF5.z, uF6.z, uF7.z, uF8.z) * h2;
+  const vec4 X = vec4(1.0, 2.0, 3.0, 4.0);
+  vec4 d1 = sq4(vec4(p.x) + X.wzyx - l1 * 0.35) + sq4(vec4(p.y - ROW) - h1 * 0.45);
+  vec4 d2 = sq4(vec4(p.x) - X - l2 * 0.35) + sq4(vec4(p.y - ROW) - h2 * 0.45);
+  float d0 = sq(p.x - uF0.y * 0.35) + sq(p.y - TOP - uF0.x * 0.45);
+  float s = dot(b1, 0.17 / (1.0 + 7.0 * d1) + 0.030 / (1.0 + 0.6 * d1)) + dot(b2, 0.17 / (1.0 + 7.0 * d2) + 0.030 / (1.0 + 0.6 * d2));
+  s += uF0.x * uF0.z * (0.17 / (1.0 + 7.0 * d0) + 0.030 / (1.0 + 0.6 * d0));
+  s *= smoothstep(70.0, 6.0, d0);
+  vec3 c = vec3(1.0, 0.50, 0.18) * s;
+  if (p.y < ROW - 0.3 || p.y > TOP + 2.4 || abs(p.x) > 5.6) return c;
+  c += flame(p, 0.0, TOP, uF0, blur);
   c += flame(p, -4.0, ROW, uF1, blur) + flame(p, -3.0, ROW, uF2, blur);
   c += flame(p, -2.0, ROW, uF3, blur) + flame(p, -1.0, ROW, uF4, blur);
   c += flame(p, 1.0, ROW, uF5, blur) + flame(p, 2.0, ROW, uF6, blur);
@@ -876,6 +1071,60 @@ vec4 coins(vec2 frag) {
 
 // ---- the picture ----------------------------------------------------------
 
+// How loud the band b (0..1 for the eight of them) is.
+float bandOf(float b) {
+  vec4 k = max(1.0 - abs(b * 7.0 - vec4(0.0, 1.0, 2.0, 3.0)), 0.0);
+  vec4 l = max(1.0 - abs(b * 7.0 - vec4(4.0, 5.0, 6.0, 7.0)), 0.0);
+  return dot(uBandsLo, k) + dot(uBandsHi, l);
+}
+
+// The wall, or the night outside it, at bg. haze: how softly the table
+// mirrors it (0 when seen directly).
+vec3 scenery(vec2 bg, float haze) {
+  float px = uMap.z;
+  float d = archD(bg) + REVEAL;
+  // Keep clear of the picture's own seam between stone and sky.
+  vec2 away = bg.y < uRoom.z ? vec2(sign(bg.x), 0.0) : normalize(vec2(bg.x, bg.y - uRoom.z));
+  vec2 at = bg + away * (d > 0.0 ? max(1.6 / px - d, 0.0) : min(-0.8 / px - d, 0.0));
+  vec2 uv = vec2(at.x * px + uMap.x, uMap.y - at.y * px) / uSize;
+  vec3 col = texture(uWall, uv).rgb;
+  vec3 rel = texture(uRelief, uv).rgb;
+  vec2 sm = vec2(0.07, 0.34) * haze * px / uSize;
+  vec3 more = texture(uWall, uv + sm).rgb + texture(uWall, uv + vec2(sm.x, -sm.y)).rgb + texture(uWall, uv - sm).rgb;
+  col = mix(col, (col + more) * 0.25, clamp(haze * 3.0, 0.0, 1.0));
+
+  // Outside. (Thin cloud drifts over the stars.)
+  vec3 sky = -log(1.0 - 0.985 * col) * 0.7407;
+  float isWin = step(0.5, rel.b);
+  if (d < 0.1) {
+    float high = smoothstep(uRoom.x + 1.8, uRoom.x + 5.5, bg.y);
+    vec2 c = bg * vec2(0.20, 0.52) + vec2(uTime * 0.018, 0.0);
+    float cl = noise(c * 1.3 + 3.0) * 0.55 + noise(c * 3.1 + vec2(uTime * 0.010, 7.0)) * 0.30 + noise(c * 6.7 + 13.0) * 0.15;
+    cl = smoothstep(0.44, 0.82, cl) * high;
+    float tw = 0.70 + 0.30 * sin(uTime * (1.1 + 2.6 * rel.g) + rel.g * 40.0);
+    float star = rel.r * (1.0 - isWin) * tw * (1.0 - 0.8 * cl);
+    sky = mix(sky, sky * 0.86 + vec3(0.034, 0.048, 0.098), cl * 0.60);
+    sky += vec3(0.80, 0.90, 1.12) * star * (1.1 + 1.6 * uMode.z) + vec3(0.6, 0.7, 1.0) * star * star * uMode.z;
+    // Windows glow a little with their own band of the music.
+    sky += vec3(1.0, 0.56, 0.20) * rel.r * isWin * (0.30 + 1.10 * sq(bandOf(rel.g)) * uMisc.x);
+  }
+
+  // The stone: its hue from the picture, its light from the flames.
+  vec3 w = col * col;
+  float lum = dot(w, vec3(0.30, 0.55, 0.15));
+  vec3 hue = w / max(lum, 0.004);
+  vec3 e = rel * rel;
+  float near = uLeft.z * e.r + uRight.z * e.g + uF0.x * uF0.z * e.b;
+  float l = near * 0.42;
+  // Deeper and redder where the light is failing.
+  vec3 fire = mix(vec3(1.0, 0.56, 0.26), vec3(1.0, 0.74, 0.46), smoothstep(0.0, 0.45, l));
+  vec3 stone = hue * fire * l + w * vec3(0.100, 0.155, 0.340);
+  // The arris, where moonlight and candlelight meet.
+  float line = abs(d - 0.012) * px;
+  stone += (vec3(0.10, 0.16, 0.34) * smoothstep(0.35, -0.2, bg.x / uRoom.y) + vec3(0.9, 0.52, 0.22) * l * 0.45) * exp(-line * line * 0.35);
+  return mix(sky, stone, clamp(d * px + 0.5, 0.0, 1.0));
+}
+
 vec3 picture(vec2 frag, vec2 p) {
   float px = uMap.z;
   float edge = uRoom.x;
@@ -884,7 +1133,9 @@ vec3 picture(vec2 frag, vec2 p) {
   // On the table, look up what stands on it from underneath.
   float sg = 1.0;
   vec2 q = p, bg = p;
-  float fres = 0.0;
+  float fres = 0.0, haze = 0.0, soft = 0.0, dull = 0.0;
+  vec3 slab = texture(uWall, frag / uSize).rgb;
+  vec3 polish = texture(uRelief, frag / uSize).rgb;
   if (table) {
     float z = -p.y / SA;
     // Kicks send a ring out from the foot; an 808 makes the mirror tremble.
@@ -894,11 +1145,19 @@ vec3 picture(vec2 frag, vec2 p) {
     float ring = uPond.y * sin(front * 5.0) * exp(-front * front * 1.1);
     float hum = uPond.z * (sin(p.x * 5.0 + p.y * 23.0 + uTime * 9.0) + sin(p.x * -3.7 + p.y * 31.0 - uTime * 11.0));
     vec2 wob = vec2(ring * p.x / max(r, 0.4), ring) + hum * vec2(0.6, 1.0);
+    // Where the polish has dulled, the mirror goes soft.
+    dull = polish.r;
+    wob += (polish.gb - 0.5) * vec2(0.020, 0.050) * (0.4 + dull);
     bg = vec2(p.x, 2.0 * edge - p.y) + wob;
     bg.y = max(bg.y, edge + 0.02);
-    float rim = -SA * 1.46 * sqrt(max(1.0 - sq(p.x / 1.46), 0.0));
-    if (p.y < rim) { sg = -1.0; q = vec2(p.x, -rim + (rim - p.y) / uRoom.w) + wob; }
-    fres = 0.36 + 0.30 * smoothstep(-3.0, edge, p.y);
+    float rim = -SA * 1.55 * sqrt(max(1.0 - sq(p.x / 1.55), 0.0));
+    if (p.y < rim) {
+      sg = -1.0;
+      q = vec2(p.x, -rim + (rim - p.y) / uRoom.w) + wob;
+      soft = (0.02 + 0.055 * q.y) * (0.45 + dull);
+    }
+    haze = smoothstep(edge - 0.05, edge - 2.6, p.y) * (0.55 + 0.75 * dull);
+    fres = (0.34 + 0.30 * smoothstep(-3.0, edge, p.y)) * (1.06 - 0.34 * dull);
   }
 
   // Hot air over the flames bends what is behind it.
@@ -906,62 +1165,42 @@ vec3 picture(vec2 frag, vec2 p) {
     float hot = smoothstep(ROW, ROW + 1.2, p.y) * smoothstep(ROW + 5.5, ROW + 1.6, p.y) * smoothstep(5.0, 3.5, abs(p.x)) * gain;
     bg += 0.022 * hot * vec2(sin(p.y * 7.0 - uTime * 6.0 + p.x * 2.0), 0.6 * sin(p.y * 5.0 - uTime * 7.3 + p.x * 3.0));
   }
-  vec2 uv = vec2(bg.x * px + uMap.x, uMap.y - bg.y * px) / uSize;
-  vec3 col = texture(uWall, uv).rgb;
-  vec3 rel = texture(uRelief, uv).rgb;
-  // The polish is not perfect: what stands far off is mirrored softly.
-  float haze = table ? smoothstep(edge - 0.1, edge - 2.4, p.y) : 0.0;
-  vec2 sm = vec2(0.10, 0.30) * haze * px / uSize;
-  vec3 more = texture(uWall, uv + sm).rgb + texture(uWall, uv + vec2(sm.x, -sm.y)).rgb + texture(uWall, uv - sm).rgb;
-  col = mix(col, (col + more) * 0.25, haze);
-  float wall = smoothstep(0.06, 0.30, rel.b);
-  {
-    float tw = 0.72 + 0.28 * sin(uTime * (1.2 + 2.5 * rel.g) + rel.g * 40.0);
-    float s = rel.r * tw * step(rel.b, 0.02);
-    vec3 sky = col + vec3(0.80, 0.90, 1.12) * s * (1.0 + 1.6 * uMode.z) + vec3(0.6, 0.7, 1.0) * s * s * uMode.z;
-    vec3 n = vec3(rel.rg * 2.0 - 1.0, 0.0);
-    n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
-    n = normalize(mix(n, vec3(n.xy * 0.3, 1.0), haze * 0.8));
-    float ao = mix(max((rel.b - 0.3) / 0.7, 0.0), 0.72, haze * 0.75);
-    float e = roomLight(vec3(bg, -4.2), n);
-    vec3 moon = vec3(0.050, 0.078, 0.16) * (0.35 + 0.65 * max(dot(n, vec3(-0.4, 0.65, 0.64)), 0.0));
-    vec3 lit = col * (WARM * vec3(1.0, 1.02, 1.12) * e * (0.35 + 0.65 * ao) + moon * ao);
-    col = mix(sky, lit, wall);
-  }
+  vec3 col = scenery(bg, haze);
 
   if (table) {
-    vec3 stone = texture(uWall, vec2(frag.x, frag.y) / uSize).rgb;
     vec2 g = vec2(p.x, -p.y / SA);
     float dark = shade(g, uD0, uB0) * shade(g, uD1, uB1) * shade(g, uD2, uB2) * shade(g, uD3, uB3);
     float rf = length(g);
-    dark *= 1.0 - 0.85 * smoothstep(2.3, 1.35, rf);
+    dark *= 1.0 - 0.90 * smoothstep(2.5, 1.45, rf);
     float e = pool(vec3(g.x, 0.0, g.y), vec3(0.0, 1.0, 0.0));
-    stone *= WARM * vec3(1.0, 1.1, 1.3) * e * 9.0 * dark + vec3(0.10, 0.15, 0.27);
-    // The sheen the light leaves on the polish.
-    stone += WARM * e * e * 0.55 * dark;
-    // Each flame's light drawn out over the polish towards us.
+    vec3 stone = slab * (WARM * vec3(1.0, 1.1, 1.3) * e * 9.0 * dark + vec3(0.10, 0.15, 0.27));
+    // The sheen the light leaves on the polish, more where it is dull.
+    stone += WARM * e * e * (0.30 + 0.75 * dull) * dark;
+    // Each flame's light drawn out over the polish towards us, broken by
+    // the finest scratches.
     vec4 sx = vec4(-4.0, -3.0, -2.0, -1.0), s2 = -sx.wzyx;
-    vec4 dl = p.xxxx - sx - vec4(uF1.y, uF2.y, uF3.y, uF4.y) * 0.5 - bg.xxxx + p.xxxx;
-    vec4 dr = p.xxxx - s2 - vec4(uF5.y, uF6.y, uF7.y, uF8.y) * 0.5 - bg.xxxx + p.xxxx;
+    float at = 2.0 * p.x - bg.x;
+    vec4 dl = at - sx - vec4(uF1.y, uF2.y, uF3.y, uF4.y) * 0.5;
+    vec4 dr = at - s2 - vec4(uF5.y, uF6.y, uF7.y, uF8.y) * 0.5;
     vec4 bl = vec4(uF1.x * uF1.z, uF2.x * uF2.z, uF3.x * uF3.z, uF4.x * uF4.z);
     vec4 br = vec4(uF5.x * uF5.z, uF6.x * uF6.z, uF7.x * uF7.z, uF8.x * uF8.z);
-    float wide = 40.0 / (1.0 + 0.8 * max(edge - p.y, 0.0));
+    float wide = 34.0 / (1.0 + 0.9 * max(edge - p.y, 0.0) + 1.5 * dull);
     float str = dot(exp(-dl * dl * wide), bl) + dot(exp(-dr * dr * wide), br) + exp(-sq(p.x - uF0.y * 0.5) * wide) * uF0.x * uF0.z;
-    stone += vec3(1.0, 0.56, 0.20) * str * 0.060 * smoothstep(edge, edge - 1.4, p.y) * smoothstep(-5.0, -1.0, p.y) * dark;
+    stone += vec3(1.0, 0.56, 0.20) * str * (0.030 + 0.055 * polish.b) * smoothstep(edge, edge - 1.4, p.y) * smoothstep(-5.0, -1.0, p.y) * dark;
     col = stone + col * fres;
     // A bright worn lip along the far edge.
     float lip = edge - p.y;
     col += (WARM * 0.32 * e * 6.0 + vec3(0.02, 0.035, 0.08)) * exp(-lip * lip * 900.0);
   } else {
     // Where the table meets the wall.
-    col *= 0.5 + 0.5 * smoothstep(0.0, 0.5, p.y - edge);
+    col *= 0.45 + 0.55 * smoothstep(0.0, 0.45, p.y - edge);
   }
 
-  vec4 m = hanukkiah(q, sg);
+  vec4 m = hanukkiah(q, sg, soft);
   float k = sg > 0.0 ? 1.0 : fres * smoothstep(-9.0, -1.0, p.y);
   if (sg > 0.0) col = mix(col, m.rgb, m.a);
   else col = mix(col, col * (1.0 - fres) + m.rgb * fres, m.a);
-  col += flames(q, sg > 0.0 ? 0.0 : 0.5) * k;
+  col += flames(q, sg > 0.0 ? 0.0 : 0.5 + 0.5 * dull) * k;
 
   if (table || p.y < edge + 1.5) {
     vec4 d = vec4(0.0);
@@ -977,8 +1216,9 @@ vec3 picture(vec2 frag, vec2 p) {
   // dark blues never band.
   col = 1.0 - exp(-col * 1.35);
   vec2 vig = frag / uSize - 0.5;
-  col *= 1.0 - 0.55 * dot(vig, vig);
-  col += (hash1(frag + fract(uTime) * 61.0) - 0.5) / 190.0;
+  col *= 1.0 - 0.50 * dot(vig, vig);
+  vec2 gr = frag + fract(uTime) * 61.0;
+  col += (hash1(gr) + hash1(gr + 17.3) - 1.0) / 255.0;
   return max(col, 0.0);
 }
 
@@ -988,12 +1228,16 @@ void main() {
   float live = 1e-6 * (uTime + dot(uHits + uLevels + uBandsLo + uBandsHi + uMisc, vec4(1.0)));
   float px = uMap.z;
   vec2 p = vec2(frag.x - uMap.x, uMap.y - frag.y) / px;
-  if (uMode.x > 2.5) {
+  if (uMode.x > 4.5) {
+    fragColor = bakeSilver(frag);
+  } else if (uMode.x > 3.5) {
+    fragColor = bakeHeight(p);
+  } else if (uMode.x > 2.5) {
     fragColor = coins(frag);
   } else if (uMode.x > 1.5) {
-    fragColor = bakeRelief(p);
+    fragColor = bakeRelief(p, frag);
   } else if (uMode.x > 0.5) {
-    fragColor = bakeColour(p);
+    fragColor = bakeColour(p, frag);
   } else {
     fragColor = vec4(picture(frag, p) + live, 1.0);
   }

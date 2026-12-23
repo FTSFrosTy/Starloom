@@ -6,7 +6,7 @@ import 'dart:ui' show Offset, Size;
 const double kTilt = 0.28;
 
 /// Where the flames sit, in candle gaps above the foot (shader: ROW, TOP).
-const double kRow = 5.02, kTop = 6.0;
+const double kRow = 4.42, kTop = 5.3;
 
 /// Candles run 1..8 from left to right; 0 is the shamash in the middle.
 double candleX(int i) => i == 0 ? 0 : (i <= 4 ? i - 5.0 : i - 4.0);
@@ -24,19 +24,19 @@ class MenorahLayout {
     // 0 on a phone held upright, 1 on a PC.
     final t = ((a - 0.8) / 0.6).clamp(0.0, 1.0);
     double mix(double p, double l) => p + (l - p) * t;
-    final s = math.max(0.5, mix(math.min(w * 0.081, h * 0.105), math.min(h * 0.049, w * 0.05)));
+    final s = math.max(0.5, mix(math.min(w * 0.083, h * 0.108), math.min(h * 0.061, w * 0.056)));
     // The open part of the PC's Home page is a touch left of the middle.
-    final foot = Offset(w * mix(0.5, 0.486), h * mix(0.834, 0.838));
-    final archW = mix(5.05, 8.3);
+    final foot = Offset(w * mix(0.5, 0.486), h * mix(0.830, 0.862));
+    final archW = mix(5.05, 7.05);
     final top = (foot.dy - h * mix(0.11, 0.055)) / s;
     final spring = math.max(2.5, top - archW);
     final left = -foot.dx / s, right = (w - foot.dx) / s;
     final spots = t > 0.5
         ? <DreidelSpot>[
-            (x: -6.3, y: -0.35, size: 1.12),
-            (x: 6.35, y: -0.55, size: 1.12),
-            (x: math.min(left + 1.55, -8.6), y: -0.75, size: 1.2),
-            (x: math.max(right - 2.6, 9.0), y: -0.3, size: 1.12),
+            (x: -5.35, y: -0.35, size: 0.95),
+            (x: 5.4, y: -0.50, size: 0.95),
+            (x: math.min(left + 1.3, -7.4), y: -0.65, size: 1.0),
+            (x: math.max(right - 2.2, 7.8), y: -0.3, size: 0.95),
           ]
         : <DreidelSpot>[
             (x: -4.35, y: -0.80, size: 1.05),
