@@ -4,6 +4,7 @@ import '../models/models.dart' show Song;
 import '../services/app_scope.dart';
 import '../services/auto_lyrics.dart';
 import '../services/online_lyrics.dart' show LrcLine, parseLrc;
+import '../services/player_service.dart' show PlayerService;
 import '../theme/palette.dart';
 import 'panels.dart';
 
@@ -123,7 +124,7 @@ class _AutoTimedState extends State<_AutoTimed> {
 }
 
 /// The line being sung, big, with the next one faint below it.
-class _Follow extends StatelessWidget {
+class _Follow extends StatefulWidget {
   const _Follow({super.key, required this.song, required this.lines, required this.size});
 
   final Song song;
@@ -131,13 +132,36 @@ class _Follow extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
+  State<_Follow> createState() => _FollowState();
+}
+
+class _FollowState extends State<_Follow> {
+  /// The lit line (-1 when this song isn't the one playing). The position
+  /// comes many times a second; this only changes when the line does.
+  Stream<int>? _lines;
+  PlayerService? _player;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     final player = AppScope.of(context).player;
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
+    if (identical(player, _player)) return;
+    _player = player;
+    _lines = player.positionStream.map(_lineFor).distinct();
+  }
+
+  int _lineFor(Duration d) => _player?.current?.id == widget.song.id ? lyricLineAt(widget.lines, d.inMilliseconds) : -1;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = _player!;
+    final lines = widget.lines;
+    final size = widget.size;
+    return StreamBuilder<int>(
+      stream: _lines,
+      initialData: _lineFor(player.position),
       builder: (context, snap) {
-        final live = player.current?.id == song.id;
-        final at = live ? lyricLineAt(lines, (snap.data ?? player.position).inMilliseconds) : -1;
+        final at = snap.data ?? -1;
         String text(int i) => i < 0 || i >= lines.length ? '' : (lines[i].text.trim().isEmpty ? '♪' : lines[i].text.trim());
         final now = at < 0 ? '' : text(at);
         final next = text(at + 1);

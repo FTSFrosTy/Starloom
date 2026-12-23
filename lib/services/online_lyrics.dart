@@ -69,8 +69,16 @@ class OnlineLyrics {
   /// its lyrics are ready when the Lyrics tab opens.
   void prefetch(Song s) {
     if (s.title.trim().isEmpty) return;
+    // The sites failed for this song a moment ago (a blocked or broken
+    // lookup fails the same way each time): don't open the hidden browser
+    // again every time it plays. Opening the Lyrics tab still looks.
+    final failed = _troubleAt[keyFor(s)];
+    if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 15)) return;
     unawaited(find(s).then((_) {}, onError: (_) {}));
   }
+
+  /// When a lookup last failed because of the sites (not "no lyrics").
+  final Map<String, DateTime> _troubleAt = {};
 
   /// What is already known about [s]'s lyrics, without looking anything
   /// up: null when it hasn't been looked up yet.
@@ -105,8 +113,10 @@ class OnlineLyrics {
       // A miss because the site couldn't be reached isn't remembered.
       if (r.lyrics == null && r.netTrouble) {
         if (!background) _troubled.add(key);
+        _troubleAt[key] = DateTime.now();
       } else {
         _troubled.remove(key);
+        _troubleAt.remove(key);
       }
       if (r.lyrics != null || !r.netTrouble) {
         _cache[key] = r.lyrics;
@@ -300,6 +310,7 @@ class OnlineLyrics {
   /// Forget a song's result so it's looked up again (Retry).
   void forget(Song s) {
     final key = keyFor(s);
+    _troubleAt.remove(key);
     _cache.remove(key);
     _disk.remove(key);
   }
@@ -545,7 +556,9 @@ class OnlineLyrics {
       req.headers.set(HttpHeaders.acceptHeader, text ? 'text/html' : 'application/json');
       final res = await req.close().timeout(const Duration(seconds: 8));
       final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
-      if (res.statusCode == 404) return null;
+      // LRCLIB answers 400 to a song name it can't take (always the same
+      // way): that's "not found", not the site being down.
+      if (res.statusCode == 404 || (res.statusCode == 400 && host == 'lrclib.net')) return null;
       if (res.statusCode != 200) {
         _trouble = true;
         _note('HTTP ${res.statusCode} for $host$path');
@@ -639,7 +652,7 @@ class OnlineLyrics {
       }
       final status = (v[0] as num?)?.toInt() ?? 0;
       if (genius) _geniusAnswered(status);
-      if (status == 404) return null;
+      if (status == 404 || (status == 400 && uri.host == 'lrclib.net')) return null;
       if (status != 200) {
         _trouble = true;
         _note('browser HTTP $status for ${uri.path}');
