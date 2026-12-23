@@ -42,7 +42,7 @@ class FrostStrip {
         }
 
         Offset spine(double u) => Offset(_fw / 2 + 7 * math.sin(u * 3.1), _fh - 2 - u * (_fh - 8));
-        const n = 34;
+        const n = 27;
         for (var i = 0; i < n; i++) {
           final u = i / n;
           final at = spine(u);
@@ -50,17 +50,17 @@ class FrostStrip {
           for (final s in const [-1.0, 1.0]) {
             final l = reach * (0.8 + 0.3 * rnd.nextDouble());
             final end = at + Offset(s * l * 0.8, -l * 0.62);
-            needle(at, end, 1.7, 0.85);
+            needle(at, end, 2.5, 0.95);
             for (var k = 1; k < 6; k++) {
               final q = Offset.lerp(at, end, k / 6.5)!;
               final sl = l * 0.24 * (1.1 - k / 7);
-              needle(q, q + Offset(s * sl * 0.1, -sl), 0.9, 0.7);
-              needle(q, q + Offset(s * sl, -sl * 0.05), 0.9, 0.6);
+              needle(q, q + Offset(s * sl * 0.1, -sl), 1.4, 0.8);
+              needle(q, q + Offset(s * sl, -sl * 0.05), 1.4, 0.7);
             }
           }
         }
         for (var i = 0; i < 40; i++) {
-          needle(spine(i / 40), spine((i + 1.4) / 40), 2.4 * (1 - i / 44), 1);
+          needle(spine(i / 40), spine((i + 1.4) / 40), 3.4 * (1 - i / 44), 1);
         }
         final pic = rec.endRecording();
         final img = pic.toImageSync(_fw.toInt(), _fh.toInt());
@@ -82,22 +82,24 @@ class FrostStrip {
           ..blendMode = ui.BlendMode.srcOver
           ..shader = ui.Gradient.linear(Offset.zero, Offset(0, h), const [Color(0xFF0A1530), Color(0xFF1B2C52), Color(0xFF33466E)], const [0, 0.65, 1]));
     final slot = w / 8;
-    // The bulbs behind: soft discs that rise and swell with their band.
+    // The street's lights behind, far out of focus: a glow that climbs with
+    // the band, one soft disc riding at its top and two small ones drifting.
     for (var i = 0; i < 8; i++) {
       final l = _h[i], x = slot * (i + 0.5);
-      final y = h * (0.72 - 0.42 * l);
-      final r = math.min(slot * 0.62, h * 0.4) * (0.55 + 0.6 * l) * (1 + 0.2 * _kick);
+      final y = h * (0.8 - 0.62 * l);
       final col = Street.strings[i].$1;
+      final gr = math.max(slot * 0.95, h * 0.5) * (0.6 + 0.6 * l);
       _p.blendMode = ui.BlendMode.plus;
-      _p.shader = ui.Gradient.radial(Offset(x, y), r * 2.1, [col.withValues(alpha: 0.55 * (0.25 + l)), col.withValues(alpha: 0)]);
-      c.drawCircle(Offset(x, y), r * 2.1, _p);
-      _p.shader = ui.Gradient.radial(Offset(x, y), r, [
-        col.withValues(alpha: 0.42 * (0.3 + l)),
-        col.withValues(alpha: 0.5 * (0.3 + l)),
-        Color.lerp(col, const Color(0xFFFFFFFF), 0.4)!.withValues(alpha: 0.75 * (0.3 + l)),
-        col.withValues(alpha: 0)
-      ], const [0, 0.75, 0.92, 1]);
-      c.drawCircle(Offset(x, y), r, _p);
+      _p.shader = ui.Gradient.radial(Offset(x, h * 0.95), gr, [col.withValues(alpha: 0.2 + 0.6 * l), col.withValues(alpha: 0)]);
+      c.drawCircle(Offset(x, h * 0.95), gr, _p);
+      for (var k = 0; k < 3; k++) {
+        final r = math.min(slot * 0.34, h * 0.19) * (k == 0 ? 1.0 : 0.55) * (0.7 + 0.45 * l) * (1 + 0.22 * _kick);
+        final at = k == 0 ? Offset(x, y) : Offset(x + slot * (k == 1 ? -0.36 : 0.33), y + h * (k == 1 ? 0.16 : -0.1) + h * 0.02 * math.sin(time * 0.8 + i * 2 + k));
+        final a = (k == 0 ? 0.55 : 0.34) * (0.25 + 0.9 * l);
+        final cc = k == 0 ? col : Street.strings[i].$2;
+        _p.shader = ui.Gradient.radial(at, r, [cc.withValues(alpha: a * 0.7), cc.withValues(alpha: a * 0.8), cc.withValues(alpha: a), cc.withValues(alpha: 0)], const [0, 0.7, 0.88, 1]);
+        c.drawCircle(at, r, _p);
+      }
     }
     // The feathers in front, tallest in the middle of each slot.
     final plume = _plume;
@@ -114,12 +116,16 @@ class FrostStrip {
 
     for (var i = 0; i < 8; i++) {
       final l = _h[i], x = slot * (i + 0.5);
-      final tint = Color.lerp(Street.strings[i].$2, const Color(0xFFEAF4FF), 0.62)!;
-      final tall = h * (0.16 + 0.8 * l), wide = math.min(slot * 1.25, tall * 0.62 + slot * 0.25);
+      final tint = Color.lerp(Street.strings[i].$2, const Color(0xFFF4F9FF), 0.55)!;
+      final tall = h * (0.22 + 0.76 * math.pow(l, 0.8)), wide = math.min(slot * 1.2, tall * 0.6 + slot * 0.1);
       final sway = 0.03 * math.sin(time * 1.3 + i);
-      feather(x - slot * 0.27, tall * 0.55, wide * 0.6, -0.34 + sway, 0.55, tint);
-      feather(x + slot * 0.27, tall * 0.5, wide * 0.6, 0.36 + sway, 0.55, tint);
-      feather(x, tall, wide, sway, 0.95, tint);
+      // A burst of feathers: side ones fan out as far as the slot is wide.
+      final fan = math.min(1.0, slot / (h * 0.75));
+      feather(x - slot * 0.06, tall * 0.62, wide * 0.7, (-0.95 * fan - 0.12) + sway, 0.6, tint);
+      feather(x + slot * 0.06, tall * 0.58, wide * 0.7, (0.98 * fan + 0.12) + sway, 0.6, tint);
+      feather(x - slot * 0.03, tall * 0.82, wide * 0.8, (-0.46 * fan - 0.1) + sway, 0.8, tint);
+      feather(x + slot * 0.03, tall * 0.78, wide * 0.8, (0.48 * fan + 0.1) + sway, 0.8, tint);
+      feather(x, tall, wide, sway, 1, tint);
       // A hat catches the tips.
       final g = _glint * (0.4 + 0.6 * ((i * 0.618) % 1)) * l;
       if (g > 0.05) {
@@ -132,7 +138,7 @@ class FrostStrip {
     // Frost rim.
     _p
       ..blendMode = ui.BlendMode.srcOver
-      ..shader = ui.Gradient.linear(Offset(0, h), Offset(0, h * 0.72), const [Color(0x66DCEBFF), Color(0x00DCEBFF)]);
+      ..shader = ui.Gradient.linear(Offset(0, h), Offset(0, h * 0.72), const [Color(0x40DCEBFF), Color(0x00DCEBFF)]);
     c.drawRect(Offset.zero & size, _p);
     c.restore();
   }

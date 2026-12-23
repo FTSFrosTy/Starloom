@@ -68,27 +68,148 @@ class _Stage {
   }
 
   Future<void> shoot(String name) async {
-    final out = Platform.environment['STARLOOM_PREVIEW'];
     final rec = ui.PictureRecorder();
     paintSceneStill(Canvas(rec), size, scene, f, kFrostPane, program: program);
     final img = await rec.endRecording().toImage(size.width.toInt(), size.height.toInt());
-    final png = await img.toByteData(format: ui.ImageByteFormat.png);
-    if (out != null) {
-      Directory(out).createSync(recursive: true);
-      File('$out/fp_$name.png').writeAsBytesSync(png!.buffer.asUint8List());
-    }
-    img.dispose();
+    await _save(img, name);
   }
 }
 
+Future<void> _save(ui.Image img, String name) async {
+  final out = Platform.environment['STARLOOM_PREVIEW'];
+  final png = await img.toByteData(format: ui.ImageByteFormat.png);
+  if (out != null) {
+    Directory(out).createSync(recursive: true);
+    File('$out/fp_$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+  }
+  img.dispose();
+}
+
 void main() {
+  bool sane(FrostPaneScene s) =>
+      s.growth.isFinite && s.growth >= 0 && s.growth <= 1.2 && [for (var i = 0; i < PaneWater.maxDrops; i++) if (s.water.mode[i] != 0) ...[s.water.x[i], s.water.y[i], s.water.r[i]]].every((v) => v.isFinite);
+
+  test('frostpane: the first frame already has a wiped swoosh, dew and drops', () {
+    for (final size in const [_phone, _pc, Size(132, 132)]) {
+      final scene = FrostPaneScene()..step(SceneFrame.preview(), size);
+      expect(scene.pendingStrokes, greaterThan(20));
+      expect(scene.water.live, greaterThan(30));
+      expect(scene.water.running, greaterThan(0));
+      expect(sane(scene), isTrue);
+    }
+  });
+
+  test('frostpane: a press wipes and beads, a hover wipes, stillness does not', () {
+    for (final down in [true, false]) {
+      final s = _Stage(_pc)..run(0.1, music: false);
+      final t = s.f.touch;
+      down ? t.press(const Offset(300, 450), free: true) : t.move(const Offset(300, 450));
+      s.run(0.2, music: false);
+      final before = s.scene.pendingStrokes, beads = s.scene.water.live;
+      s.run(0.4, music: false, hand: (u) => t.move(Offset(300 + 600 * u, 450)));
+      expect(s.scene.pendingStrokes, greaterThan(before + 15));
+      expect(s.scene.water.live, greaterThan(beads));
+      if (!down) {
+        final n = s.scene.pendingStrokes, runners = s.scene.water.running;
+        s.run(0.5, music: false);
+        // Only running drops may still clear glass.
+        expect(s.scene.pendingStrokes - n, lessThanOrEqualTo(30 * (runners + 2)));
+      }
+    }
+  });
+
+  test('frostpane: a free tap melts a spot that drips; holding keeps melting', () {
+    final s = _Stage(_phone)..run(0.1, music: false);
+    final t = s.f.touch;
+    final before = s.scene.water.live;
+    t.press(const Offset(200, 600), free: true);
+    s.run(0.05, music: false);
+    t.release(mouse: false);
+    s.run(0.05, music: false);
+    expect(s.scene.water.live, greaterThanOrEqualTo(before + 9));
+    t.press(const Offset(120, 500), free: true);
+    s.run(0.3, music: false);
+    final n = s.scene.pendingStrokes;
+    s.run(1, music: false);
+    expect(s.scene.pendingStrokes, greaterThan(n + 20));
+    expect(sane(s.scene), isTrue);
+  });
+
+  test('frostpane: a drop races the ferns in, blows the pane clear, then it freezes again', () {
+    final s = _Stage(_pc)..run(3, lift: 0.2);
+    expect(s.scene.sinceDrop, greaterThan(50));
+    s.run(1.1, lift: 0.9);
+    expect(s.scene.sinceDrop, lessThan(1.2));
+    expect(s.scene.growth, greaterThan(0.9));
+    s.run(4, lift: 0.9);
+    expect(s.scene.growth, lessThan(0.6));
+    // Staying loud doesn't set it off again.
+    s.run(20, lift: 0.9);
+    expect(s.scene.sinceDrop, greaterThan(20));
+    expect(s.scene.growth, inInclusiveRange(0.35, 0.55));
+    expect(sane(s.scene), isTrue);
+  });
+
+  test('frostpane: odd sizes, resizes, restarted counters and wild values are fine', () {
+    final scene = FrostPaneScene();
+    final f = SceneFrame()..dt = 1 / 60;
+    for (final size in const [Size.zero, Size(1, 1), Size(0, 40), Size(40, 20), _phone, Size(844, 390), _pc, Size(3840, 2160), Size(2, 900)]) {
+      for (var i = 0; i < 30; i++) {
+        if (i == 5) f.kicks += 3;
+        if (i == 9) f.kicks = f.snares = f.hats = 0;
+        if (i == 12) f.touch.press(Offset(size.width * 2, -50), free: true);
+        if (i == 20) f.touch.release(mouse: false);
+        f.touch.advance(f.dt);
+        scene.step(f, size);
+        f.touch.endFrame();
+      }
+      expect(sane(scene), isTrue, reason: '$size');
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec);
+      scene.paintBack(c, size, f, kFrostPane);
+      scene.paintFront(c, size, f, kFrostPane);
+      scene.paintStrip(c, size, f, kFrostPane);
+      rec.endRecording().dispose();
+    }
+  });
+
+  test('frostpane: the street hangs all eight strings and its tree in view', () {
+    for (final size in const [_phone, _pc, Size(132, 132), Size(2560, 1440)]) {
+      final street = Street(size);
+      for (var b = -1; b < 8; b++) {
+        expect(street.bulbs.where((l) => l.band == b && (Offset.zero & const Size(1, 1)).contains(l.at)).length, greaterThan(3), reason: 'band $b at $size');
+      }
+      expect(street.star.dy, inInclusiveRange(0.1, 0.5));
+      expect(street.bulbs.length, lessThan(420));
+    }
+  });
+
+  test('frostpane: the frost stays affordable to grow', () {
+    for (final size in const [Size(1500, 964), Size(693, 1500), Size(132, 132), Size(4, 4), Size(1500, 30)]) {
+      final w = Stopwatch()..start();
+      final ferns = FrostFerns(size);
+      if (Platform.environment['STARLOOM_PREVIEW'] != null) debugPrint('ferns $size: ${ferns.triangles} triangles, ${w.elapsedMilliseconds} ms');
+      expect(ferns.triangles, lessThan(900000));
+      ferns.dispose();
+    }
+  });
+
   final out = Platform.environment['STARLOOM_PREVIEW'];
   final only = Platform.environment['FP_ONLY'];
 
   testWidgets('frostpane: pictures of it in use', skip: out == null, (tester) async {
     await tester.runAsync(() async {
       final program = await ui.FragmentProgram.fromAsset('shaders/frostpane.frag');
-      for (final (name, size) in const [('pc', _pc), ('phone', _phone)]) {
+      for (final size in const [Size(132, 132), Size(264, 264), Size(300, 180)]) {
+        final s = _Stage(size, program);
+        final f = SceneFrame.preview();
+        s.scene.step(f, size);
+        final rec = ui.PictureRecorder();
+        paintSceneStill(Canvas(rec), size, s.scene, f, kFrostPane, program: program);
+        await _save(await rec.endRecording().toImage(size.width.toInt(), size.height.toInt()), 'card_${size.width.toInt()}');
+      }
+      for (final (name, size) in const [('pc', _pc), ('phone', _phone), ('wide', Size(2560, 1440))]) {
+        if (name == 'wide' && only != 'wide') continue;
         if (only != null && only.isNotEmpty && !only.contains(name)) continue;
         final s = _Stage(size, program);
         final t = s.f.touch;

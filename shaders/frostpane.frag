@@ -92,7 +92,7 @@ vec4 pane(vec2 frag) {
   // Ferns stand where they have had time to grow. A wiped place is clear;
   // as it cools a fringe of fresh ferns creeps in from its rim.
   float fringe = smoothstep(0.03, 0.2, w);
-  float grown = mix(uFrost.x, max(uFrost.x, 0.86), fringe) * (1.0 - smoothstep(0.22, 0.6, w));
+  float grown = mix(uFrost.x, max(uFrost.x, 1.02), fringe) * (1.0 - smoothstep(0.22, 0.6, w));
   float ice = smoothstep(0.0, 0.07, grown - fern.g + 0.05 * (h - 0.5));
   // The needles' roots hold on a moment longer than the flesh between.
   ice *= smoothstep(-0.25, 0.25, h + 0.35 - w * 1.4);
@@ -102,15 +102,18 @@ vec4 pane(vec2 frag) {
   vec2 mid = (uv - vec2(0.5, 0.62)) / vec2(0.62, 0.5);
   float open = exp(-dot(mid, mid) * 1.4);
   float fog = mist * (0.95 - 0.3 * open - 0.12 * fogN);
-  fog = max(fog, w0.b * 0.8);
+  fog = max(fog, w0.b * 0.9);
+
+  // Only as solid as it is thick, so no feather ends in a hard shadow.
+  float body = ice * smoothstep(0.08, 0.42, h);
 
   // Through clean glass: sharp, a hair smeared where it is still wet.
   vec2 wet = edge * w0.g;
   vec2 bend = shiver + tall * wet * 0.07;
   vec3 clear = texture(uOut, uv + bend).rgb;
   // Through ice: every facet throws the lights somewhere else.
-  float thick = max(smoothstep(0.0, 0.42, fog), ice);
-  vec3 soft = texture(uHaze, uv + shiver + tall * n * (0.003 + 0.075 * ice)).rgb;
+  float thick = max(smoothstep(0.0, 0.42, fog), body);
+  vec3 soft = texture(uHaze, uv + shiver + tall * n * (0.003 + 0.075 * body)).rgb;
   vec3 col = mix(clear, soft, thick);
 
   // Brighten the lamps: the pictures hold them squeezed.
@@ -120,17 +123,20 @@ vec4 pane(vec2 frag) {
 
   // Milky breath of fog, lit by what is behind it.
   vec3 milk = vec3(0.10, 0.145, 0.235) + soft * 0.62;
+  // Not smooth: a skin of tiny crystals, with ferns only half formed in it.
+  float skin = max(0.0, dot(n, vec2(-0.55, -0.83)));
+  milk = milk * (0.84 + 0.62 * h) + vec3(0.16, 0.20, 0.27) * skin * skin + vec3(0.09, 0.12, 0.16) * w0.b;
   col = mix(col, milk, fog * (0.62 + 0.1 * h));
 
   // The ferns: cold skylight from the top left, warm glow from the tree.
   vec2 toTree = (uTree.xy - uv) / tall;
   vec2 warmDir = toTree / (length(toTree) + 0.05);
   float warm = exp(-dot(toTree, toTree) * 1.6);
-  float cold = max(0.0, dot(n, vec2(-0.55, -0.83)));
+  float cold = skin;
   float back = max(0.0, dot(n, warmDir));
   // Ice scatters: it passes the light's strength more than its colour.
   vec3 pass = mix(vec3(glow), soft, 0.62);
-  vec3 crystal = pass * (0.45 + 0.85 * h) + vec3(0.15, 0.205, 0.325) * (0.22 + 1.45 * h * h);
+  vec3 crystal = pass * (0.45 + 0.85 * h) + vec3(0.20, 0.26, 0.375) * (0.42 + 1.75 * h * h);
   crystal += vec3(0.62, 0.76, 0.98) * cold * cold * (0.25 + 0.9 * h);
   crystal += vec3(1.0, 0.66, 0.36) * back * back * warm * (0.35 + 0.65 * glow) * 0.9;
   // A candle in the hand: the ice near it lights up.
@@ -138,13 +144,13 @@ vec4 pane(vec2 frag) {
   float near = uLight.z * exp(-dot(toHand, toHand) * 22.0);
   float hand = max(0.0, dot(n, toHand / (length(toHand) + 0.03)));
   crystal += vec3(1.0, 0.74, 0.46) * near * (0.10 * h + 0.9 * hand * hand);
-  col = mix(col, crystal, ice * clamp(0.5 + 0.8 * h, 0.0, 1.0));
+  col = mix(col, crystal, body * clamp(0.55 + 0.7 * h, 0.0, 1.0));
 
   // Glints: single facets that catch a light just right, more on a hat.
-  vec2 cell = floor(frag / 3.0);
+  vec2 cell = floor(frag / 2.0);
   float g = hash(cell + 0.5);
   float tw = sin(uTime * (1.2 + 2.0 * fract(g * 57.0)) + g * 400.0);
-  float spark = step(0.982 - 0.012 * uFrost.y, g) * smoothstep(0.55 - 0.5 * uFrost.y, 1.0, tw) * smoothstep(0.35, 0.8, h) * ice;
+  float spark = step(0.988 - 0.008 * uFrost.y, g) * smoothstep(0.55 - 0.5 * uFrost.y, 1.0, tw) * smoothstep(0.35, 0.8, h) * ice;
   col += vec3(0.85, 0.93, 1.0) * spark * (0.35 + 0.9 * uFrost.y) * (0.5 + glow);
 
   // The rim of a fresh wipe: a bead of meltwater, bright on one side.

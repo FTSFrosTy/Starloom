@@ -152,7 +152,7 @@ class PaneWater {
       // Left behind: small beads, paid for from its own water.
       if (_since[i] > r[i] * 3.4 * (0.8 + _rnd.nextDouble())) {
         _since[i] = 0;
-        final br = r[i] * (0.2 + 0.18 * _rnd.nextDouble());
+        final br = r[i] * (0.24 + 0.2 * _rnd.nextDouble());
         bead(Offset(x[i] + (_rnd.nextDouble() - 0.5) * r[i] * 0.7, y[i] - r[i] * 1.5), br, life: 3 + 6 * _rnd.nextDouble());
         r[i] = math.sqrt(math.max(0.0, r[i] * r[i] - br * br * 0.55));
       }

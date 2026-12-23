@@ -121,8 +121,9 @@ class Street {
       wire(pts, 0.02);
     }
     // Bands 2 to 5: strings swung across the street, far to near.
-    const depths = [10.5, 13.2, 19.0, 27.0];
-    const heights = [8.6, 9.6, 8.6, 9.2];
+    final wide = _side > 6.2;
+    final depths = wide ? const [10.5, 13.2, 19.0, 27.0] : const [8.2, 10.6, 14.4, 24.0];
+    final heights = wide ? const [8.6, 9.6, 8.6, 9.2] : const [9.2, 9.6, 10.4, 10.6];
     for (var k = 0; k < 4; k++) {
       final z = depths[k];
       final reach = math.max(_side, 0.56 * size.width / m(z));
@@ -174,7 +175,9 @@ class Street {
       for (final z in const [12.0, 21.0, 33.0]) {
         final zz = z + (s < 0 ? 0 : 3.4);
         final n = _norm(p(s * (_side - 2.5), 4.1, zz));
-        bulbs.add(StreetBulb(n, _coc(zz) * 1.9, -1, const Color(0xFFFFC27A), rnd.nextDouble(), kind: 1));
+        // Not the ones the tree hides.
+        if (zz > treeZ && (n.dx * size.width - _cx).abs() < 1.7 * m(treeZ)) continue;
+        bulbs.add(StreetBulb(n, 0.0205 * math.pow(12 / zz, 0.55), -1, const Color(0xFFFFC27A), rnd.nextDouble(), kind: 1));
       }
     }
   }
@@ -379,6 +382,19 @@ class Street {
     final gable = [p(x0, 0, z0), p(x0, eave, z0), p(xr, ridge, z0), p(x1, eave, z0), p(x1, 0, z0)];
     final dark = Color.lerp(wall, const Color(0xFF040A18), 0.45)!;
     c.drawPath(poly(gable), Paint()..shader = _lin(gable[2], Offset(gable[2].dx, gable[0].dy), [air(dark), air(Color.lerp(dark, wall, 0.7)!)]));
+    // Boards, faintly.
+    final board = Paint()
+      ..color = const Color(0x24000814)
+      ..strokeWidth = math.max(0.5, m(z0) * 0.035);
+    for (var y = 0.45; y < eave; y += 0.45) {
+      c.drawLine(p(x0, y, z0), p(x0, y, z1), board);
+      c.drawLine(p(x0, y, z0), p(x1, y, z0), board);
+    }
+    // Light climbing the wall from the snow and the garlands.
+    c.drawPath(poly([p(x0, 0, z0), p(x0, 1.9, z0), p(x0, 1.9, z1), p(x0, 0, z1)]),
+        Paint()
+          ..blendMode = ui.BlendMode.plus
+          ..shader = _lin(p(x0, 0, z0), p(x0, 1.9, z0), [const Color(0xFFFF8A40).withValues(alpha: 0.26 * (1 - fog)), const Color(0x00FF8A40)]));
     // Snow on the roof: the street slope, then a thick rim along the gable.
     const over = 0.45;
     final slope = [p(x0 - s * over, eave - 0.3, z0 - 0.35), p(xr, ridge + 0.12, z0 - 0.35), p(xr, ridge + 0.12, z1), p(x0 - s * over, eave - 0.3, z1)];
@@ -432,6 +448,23 @@ class Street {
             rnd.nextDouble() < 0.7 ? 1 : 0, m(z0) * 0.9);
       }
     }
+    // A front door in the gable, with a wreath.
+    final dx = _side + 3.65;
+    final door = [p(s * (dx - 0.55), 0.15, z0), p(s * (dx - 0.55), 2.35, z0), p(s * (dx + 0.55), 2.35, z0), p(s * (dx + 0.55), 0.15, z0)];
+    c.drawPath(poly(door), Paint()..color = air(const Color(0xFF5A1E1E)));
+    window([p(s * (dx - 0.55), 2.45, z0), p(s * (dx - 0.55), 2.95, z0), p(s * (dx + 0.55), 2.95, z0), p(s * (dx + 0.55), 2.45, z0)], 1, m(z0) * 0.6);
+    final wreath = p(s * dx, 1.65, z0), wr = m(z0) * 0.3;
+    c.drawCircle(wreath, wr, Paint()..style = ui.PaintingStyle.stroke..strokeWidth = wr * 0.55..color = air(const Color(0xFF1E5A38)));
+    c.drawCircle(wreath + Offset(0, wr), wr * 0.32, Paint()..color = air(const Color(0xFFE04438)));
+    // Icicles along the eave.
+    final ice = <double>[], iceC = <int>[];
+    for (var z = z0; z < math.min(z1, 26); z += 0.22 + 0.2 * rnd.nextDouble()) {
+      final l = 0.18 + 0.5 * rnd.nextDouble() * rnd.nextDouble();
+      final a = p(x0 - s * 0.42, eave - 0.36, z), b = p(x0 - s * 0.42, eave - 0.36 - l, z), wd = m(z) * 0.05;
+      ice.addAll([a.dx - wd, a.dy, a.dx + wd, a.dy, b.dx, b.dy]);
+      iceC.addAll([0xB0C4D6F4, 0xB09DB6E2, 0x50C4D6F4]);
+    }
+    if (ice.isNotEmpty) c.drawVertices(ui.Vertices.raw(ui.VertexMode.triangles, Float32List.fromList(ice), colors: Int32List.fromList(iceC)), ui.BlendMode.dst, Paint());
     // The little attic window.
     window([
       p(xr - s * 0.4, eave + 0.7, z0),

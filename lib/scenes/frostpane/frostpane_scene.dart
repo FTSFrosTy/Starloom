@@ -39,7 +39,7 @@ class FrostPaneScene extends Scene {
   int get maxPixels => 1500;
 
   @override
-  List<double> get scrim => const [0.24, 0.3, 0.46];
+  List<double> get scrim => const [0.28, 0.38, 0.48];
 
   // ---- state moved in [step] ---------------------------------------------
   final math.Random _rnd = math.Random(17);
@@ -83,7 +83,7 @@ class FrostPaneScene extends Scene {
   double get _u => math.max(0.2, math.min(_size.width, _size.height) / 390);
 
   /// Drop scale in pixels: a bit bigger than linear on small windows.
-  double get _drop => 1.0 * math.pow(_u, 0.8);
+  double get _drop => 1.55 * math.pow(_u, 0.8);
 
   /// How wide a press wipes (radius).
   double get _brush => (24 * math.pow(_u, 0.72)).toDouble();
@@ -128,7 +128,7 @@ class FrostPaneScene extends Scene {
       water.run(p + Offset(2 * u, len), _drop * 3.5, grown: true);
     }
     // Standing dew, thickest low on the pane.
-    for (var i = 0; i < 46; i++) {
+    for (var i = 0; i < 34; i++) {
       final y = 1 - math.pow(_rnd.nextDouble(), 1.6) * 0.8;
       water.bead(Offset(_rnd.nextDouble() * w, y * h), _drop * (0.6 + 1.3 * _rnd.nextDouble()), grown: true, life: 5 + 30 * _rnd.nextDouble());
     }
@@ -153,7 +153,14 @@ class FrostPaneScene extends Scene {
     if (size != _size) {
       if (_primed) {
         water.resize(_size, size);
-        _strokeCount = 0;
+        final sx = size.width / _size.width, sy = size.height / _size.height;
+        for (var i = 0; i < _strokeCount * 8; i += 8) {
+          _strokes[i] *= sx;
+          _strokes[i + 1] *= sy;
+          _strokes[i + 2] *= sx;
+          _strokes[i + 3] *= sy;
+          _strokes[i + 4] *= math.min(sx, sy);
+        }
       }
       _size = size;
       _last = null;
@@ -185,7 +192,7 @@ class FrostPaneScene extends Scene {
     if (hatted) _glintTo = 0.6 + 0.4 * f.hat;
     _glintTo = math.max(0, _glintTo - dt * 5);
     _glint += (_glintTo * play - _glint) * math.min(1.0, dt * 30);
-    if (hatted) _flashIce();
+    if (hatted && (_dropAge < _race || _dropAge > 11)) _flashIce();
     for (var i = 0; i < 8; i++) {
       final want = (f.bands[i].isFinite ? f.bands[i].clamp(0.0, 1.0) : 0.0) * play;
       _levels[i] += (want - _levels[i]) * math.min(1.0, dt * (want > _levels[i] ? 20 : 4.5));
@@ -232,10 +239,11 @@ class FrostPaneScene extends Scene {
     final after = _dropAge > _race ? math.max(0.0, 1 - (_dropAge - _race) / 14) : 0.0;
     _bright += ((1.0 + 0.16 * after * after) - _bright) * math.min(1.0, dt * 3);
 
-    // ---- the frost creeping back: ~16 s from clear, a little quicker when
+    // ---- the frost creeping back: ~15 s from clear, a little quicker when
     // the beat drives.
     if (_wiped > 0) {
-      final rate = (1 / 16) * (1 + 0.45 * f.drive * play + 0.5 * _swell);
+      final held = _dropAge > _race && _dropAge < _gustEnds + 3 ? 0.15 : 1.0;
+      final rate = held / 19 * (1 + 0.25 * f.drive * play + 0.3 * _swell);
       _fade += dt * rate * 255;
       _wetFade += dt * 255 / 4.5;
       _breathFade += dt * 255 / 3.6;
@@ -255,7 +263,7 @@ class FrostPaneScene extends Scene {
     if (_rnd.nextDouble() < dt * (0.09 + 0.25 * _shiver)) {
       water.run(Offset(_size.width * (0.06 + 0.88 * _rnd.nextDouble()), _size.height * (0.15 + 0.5 * _rnd.nextDouble())), _drop * (2.4 + 1.6 * _rnd.nextDouble()));
     }
-    water.step(dt, _size, _drop, _shiver, (a, b, r) => _wipe(a, b, r * 1.05, 0.55));
+    water.step(dt, _size, _drop, _shiver, (a, b, r) => _wipe(a, b, r * 0.8, 0.42));
 
     // Left alone, someone breathes on the glass now and then.
     _idle = f.touch.still > 6 && _dropAge > 16 ? _idle + dt : 0;
@@ -460,8 +468,8 @@ class FrostPaneScene extends Scene {
 
   // Sprites: a bokeh disc, a soft glow, a snowflake, the wiping brush.
   static ui.Image? _spriteSheet;
-  static const double _cell = 96;
-  static ui.Image get _sprites => _spriteSheet ??= _picture((_cell * 4).toInt(), _cell.toInt(), (c, s) {
+  static const double _cell = 96; // one sprite
+  static ui.Image get _sprites => _spriteSheet ??= _picture((_cell * 5).toInt(), _cell.toInt(), (c, s) {
         Offset mid(int k) => Offset(_cell * (k + 0.5), _cell / 2);
         void rad(int k, double r, List<double> a, List<double> stops) => c.drawCircle(
             mid(k), r, Paint()..shader = ui.Gradient.radial(mid(k), r, [for (final v in a) Color.fromRGBO(255, 255, 255, v)], stops));
@@ -470,6 +478,13 @@ class FrostPaneScene extends Scene {
         rad(1, 46, const [0.85, 0.36, 0.1, 0.0], const [0, 0.22, 0.55, 1]);
         rad(2, 40, const [1, 0.9, 0.35, 0], const [0, 0.35, 0.7, 1]);
         rad(3, 46, const [1, 1, 0.72, 0.2, 0], const [0, 0.5, 0.7, 0.88, 1]);
+        // Eight soft rays, for the star on the tree.
+        for (var i = 0; i < 8; i++) {
+          final a = i * math.pi / 4, l = i.isEven ? 46.0 : 26.0, w = i.isEven ? 4.6 : 3.4;
+          final d = Offset(math.sin(a), -math.cos(a)), n = Offset(-d.dy, d.dx);
+          c.drawPath(ui.Path()..addPolygon([mid(4) - n * w, mid(4) + d * l, mid(4) + n * w], true),
+              Paint()..shader = ui.Gradient.radial(mid(4), l, const [Color(0xE6FFFFFF), Color(0x73FFFFFF), Color(0x00FFFFFF)], const [0, 0.4, 1]));
+        }
       });
 
   Float32List _rst = Float32List(4 * 1200), _src = Float32List(4 * 1200);
@@ -536,9 +551,11 @@ class FrostPaneScene extends Scene {
         _sprite(0, x, y, r, const Color(0xFFFFD9A0), 0.95);
       } else if (b.kind == 2) {
         final r = b.radius * short * (1 + 0.45 * _swell);
-        _sprite(1, x, y, r * 5.5, b.color, 0.55 + 0.35 * _swell);
-        _sprite(0, x, y, r, b.color, 1);
-        _sprite(2, x, y, r * 0.8, white, 0.8);
+        const gold = Color(0xFFFFC257);
+        _sprite(1, x, y, r * 5.5, gold, 0.5 + 0.35 * _swell);
+        _sprite(4, x, y, r * (3.4 + 1.4 * _swell), const Color(0xFFFFDC96), 0.85);
+        _sprite(0, x, y, r * 0.8, gold, 0.8);
+        _sprite(2, x, y, r * 0.5, white, 0.5);
       } else {
         final tw = 0.62 + 0.25 * math.sin(time * (0.8 + 1.7 * b.seed) + b.seed * 40) + 0.35 * _glint * (b.seed > 0.55 ? 1 : 0) + 0.25 * _swell;
         final r = b.radius * short * (1 + 0.3 * _swell);
@@ -613,8 +630,8 @@ class FrostPaneScene extends Scene {
         final n = Offset(-d.dy, d.dx) / len;
         for (final (o, w) in const [(-1.18, 0.10), (-1.0, 0.16), (0.98, 0.14), (1.13, 0.09), (1.3, 0.07)]) {
           c.drawLine(
-              a + n * o * r,
-              b + n * o * r,
+              a + n * o * r - d * (0.2 * r / len),
+              b + n * o * r + d * (0.2 * r / len),
               Paint()
                 ..strokeWidth = math.max(0.8, w * r)
                 ..strokeCap = ui.StrokeCap.round
@@ -692,14 +709,17 @@ class FrostPaneScene extends Scene {
     final half = _picture(math.max(1, w ~/ 2), math.max(1, h ~/ 2), (c, s) => _blit(c, _live!, s));
     final quarter = _picture(math.max(1, w ~/ 4), math.max(1, h ~/ 4), (c, s) => _blit(c, half, s));
     final sigma = math.max(0.4, math.min(quarter.width, quarter.height) * 0.021);
+    final blurred = _picture(quarter.width, quarter.height,
+        (c, s) => _blit(c, quarter, s, Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp)));
     _haze = _sized(
         _haze,
-        _picture(quarter.width, quarter.height, (c, s) {
-          _blit(c, quarter, s, Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp));
+        _picture(half.width, half.height, (c, s) {
+          _blit(c, blurred, s);
           _paintGlows(c, s, f.time);
         }));
     half.dispose();
     quarter.dispose();
+    blurred.dispose();
 
     // The wipe map: only when a step is due or something new was wiped.
     final dr = _fade.floor(), dg = _wetFade.floor(), db = _breathFade.floor();
@@ -712,7 +732,7 @@ class FrostPaneScene extends Scene {
       _wipeMap = _picture(mw, mh, (c, s) => _paintWipe(c, s, old, dr, dg, db));
       old?.dispose();
     }
-    final (ww, wh) = _fit(_size, math.min(longest, 1100));
+    final (ww, wh) = _fit(_size, math.min(longest, 1000));
     if (_waterMap == null || _waterVersion != water.version || _waterMap!.width != ww || _waterMap!.height != wh) {
       _waterVersion = water.version;
       _waterMap = _sized(_waterMap, _picture(ww, wh, (c, s) => water.paint(c, s.width / _size.width, s.height / _size.height)));
