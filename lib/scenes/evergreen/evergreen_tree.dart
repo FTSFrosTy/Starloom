@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'evergreen_ornaments.dart';
+
 /// Everything in the tree is measured in "tree units": 1 = the square root of
 /// the scene's area, so ornaments and needles keep their size whatever the
 /// window's shape. A scene of size s spans [treeExtent] units.
@@ -239,6 +241,13 @@ class _Grower {
         fronds.add([x, y + _r(-0.03, 0.03), math.pi / 2 - fan + _r(-0.32, 0.32), _r(0.23, 0.32), 0.38 + 0.18 * rnd.nextDouble()]);
       }
     }
+    // A branch under every ornament's knot, near the top of the pile.
+    for (final (kx, ky) in Ornaments.knots(e)) {
+      final fan = (kx / w - 0.5) * 1.5;
+      final a = math.pi / 2 - fan + _r(-0.2, 0.2), l = _r(0.24, 0.29);
+      const u = 0.74;
+      fronds.add([kx - math.cos(a) * l * u, ky - math.sin(a) * l * u, a, l, 0.55]);
+    }
     // Each bulb is drawn after about three quarters of the fronds round it,
     // so a few needles always cross in front.
     final after = List<List<FairyLight>>.generate(fronds.length + 1, (_) => []);
@@ -461,9 +470,9 @@ class _Grower {
     for (final l in t.lights) {
       if (l.family ~/ 3 != which - 1) continue;
       final at = ui.Offset(l.x, l.y);
-      const r = 0.042;
+      const r = 0.05;
       p.shader = ui.Gradient.radial(at, r, [
-        for (final v in const [0.42, 0.24, 0.12, 0.05, 0.0]) _channel(l.family, v),
+        for (final v in const [0.55, 0.30, 0.15, 0.06, 0.0]) _channel(l.family, v),
       ], const [0, 0.16, 0.36, 0.65, 1]);
       c.drawCircle(at, r, p);
     }

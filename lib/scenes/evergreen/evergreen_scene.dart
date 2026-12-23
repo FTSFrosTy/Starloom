@@ -8,6 +8,7 @@ import '../../theme/palette.dart';
 import '../scene.dart';
 import 'evergreen_dust.dart';
 import 'evergreen_ornaments.dart';
+import 'evergreen_props.dart';
 import 'evergreen_strip.dart';
 import 'evergreen_tree.dart';
 
@@ -142,9 +143,9 @@ class EvergreenScene extends Scene {
     // ---- the lights ----
     for (var i = 0; i < 8; i++) {
       // At rest they breathe slowly, each family in its own time.
-      final idle = 0.50 + 0.14 * math.sin(f.time * (0.5 + 0.06 * i) + i * 2.4);
+      final idle = 0.62 + 0.16 * math.sin(f.time * (0.5 + 0.06 * i) + i * 2.4);
       final b = f.bands[i].clamp(0.0, 1.0);
-      final on = 0.17 + 1.15 * b * b * (1.6 - 0.6 * b) + 0.18 * f.lift;
+      final on = 0.26 + 1.65 * b * b * (1.6 - 0.6 * b) + 0.18 * f.lift;
       final want = idle + (on - idle) * play;
       _fam[i] = first ? want : _ease(_fam[i], want, 22, 5, dt);
     }
@@ -414,7 +415,7 @@ class EvergreenScene extends Scene {
     // (uFx2: the fire flickers.)
     final fire = 0.82 + 0.10 * math.sin(f.time * 7.1) + 0.08 * math.sin(f.time * 11.7 + 1.3) + 0.06 * math.sin(f.time * 3.3);
     i = 52;
-    for (final o in ornaments.all) {
+    for (final o in ornaments.all.take(Ornaments.count)) {
       final (r, g, b) = o.colour;
       four(o.x, o.y, o.r, o.tilt);
       four(r, g, b, o.glow);
@@ -465,8 +466,81 @@ class EvergreenScene extends Scene {
       final a = _twA[i] * (age < 0.03 ? age / 0.03 : math.pow(1 - (age - 0.03) / 0.37, 2).toDouble());
       dust.put(l.x * unit, l.y * unit, unit * (0.022 + 0.030 * a), 0.15, a, _famRgb[l.family], true);
     }
+    for (final o in ornaments.all.skip(Ornaments.count)) {
+      _prop(canvas, o, unit);
+    }
     dust.queue(unit, f.time);
     dust.flush(canvas);
+    _edges(canvas, size, unit, f);
+  }
+
+  final ui.Paint _img = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+  final ui.Paint _lit = ui.Paint()
+    ..filterQuality = ui.FilterQuality.medium
+    ..blendMode = ui.BlendMode.plus;
+  final ui.Paint _thread = ui.Paint()..color = const ui.Color(0xD98A6A3C);
+
+  /// The cane and the bell on their threads.
+  void _prop(ui.Canvas canvas, Ornament o, double unit) {
+    final cane = o.kind == Glass.cane;
+    const span = EvergreenProps.propSpan, side = EvergreenProps.propSize;
+    final k = o.r * 2.5 * unit / span; // sprite pixels to scene pixels
+    canvas.save();
+    canvas.translate(o.ax * unit, o.ay * unit);
+    canvas.rotate(-o.tilt);
+    final top = (o.thread - o.r * 1.25) * unit;
+    _thread.strokeWidth = math.max(0.8, 0.0019 * unit);
+    canvas.drawLine(ui.Offset.zero, ui.Offset(0, top + (cane ? 3 : 8) * k), _thread);
+    canvas.translate(0, top);
+    if (cane) {
+      // Turning on its thread, never quite edge on (it is round).
+      final c = math.cos(o.spin);
+      canvas.scale(c.abs() < 0.22 ? (c < 0 ? -0.22 : 0.22) : c, 1);
+    }
+    final dst = ui.Rect.fromLTWH(-side / 2 * k, -EvergreenProps.propTop * k, side * k, side * k);
+    const src = ui.Rect.fromLTWH(0, 0, side, side);
+    final img = cane ? EvergreenProps.cane : EvergreenProps.bell;
+    canvas.drawImageRect(img, src, dst, _img);
+    final near = _tz <= 0 ? 0.0 : _tz / (1 + 60 * ((o.x - _tx) * (o.x - _tx) + (o.y - _ty) * (o.y - _ty)));
+    final a = (o.glow * 0.75 + near * 0.45 + 0.35 * _ignite).clamp(0.0, 1.0);
+    if (a > 0.01) {
+      _lit.colorFilter = null;
+      _lit.color = ui.Color.fromRGBO(255, 255, 255, a);
+      canvas.drawImageRect(img, src, dst, _lit);
+    }
+    canvas.restore();
+  }
+
+  /// Branches right in front of us, out of focus, framing the view: place
+  /// (fractions), direction, size (tree units), families that light them.
+  static const _wideEdges = [(-0.02, -0.04, 0.75, 0.40, 2), (1.02, -0.06, 2.45, 0.42, 5), (-0.03, 1.02, -0.55, 0.40, 1), (1.02, 1.04, -2.45, 0.44, 4)];
+  static const _tallEdges = [(-0.06, -0.015, 0.95, 0.30, 2), (1.06, 0.15, 2.75, 0.24, 5), (-0.06, 1.01, -0.75, 0.32, 4), (1.06, 1.01, -2.35, 0.32, 1)];
+
+  void _edges(ui.Canvas canvas, ui.Size size, double unit, SceneFrame f) {
+    final list = size.width >= size.height ? _wideEdges : _tallEdges;
+    final img = EvergreenProps.branch;
+    const src = ui.Rect.fromLTWH(0, 0, EvergreenProps.branchW, EvergreenProps.branchH);
+    for (var i = 0; i < list.length; i++) {
+      final (x, y, a, l, fam) = list[i];
+      final k = l * unit / EvergreenProps.branchW;
+      // They sway a little more than the tree (they are nearer) and give way
+      // to a finger close by.
+      final dx = x * _ext.width - _px, dy = y * _ext.height - _py;
+      final give = (_pdx * -math.sin(a) + _pdy * math.cos(a)) * 5 / (1 + 14 * (dx * dx + dy * dy));
+      final turn = 0.018 * _sway * math.sin(_swayClock * 0.8 + i * 1.7) + give;
+      canvas.save();
+      canvas.translate(x * size.width, y * size.height);
+      canvas.rotate(a + turn);
+      final dst = ui.Rect.fromLTWH(0, -EvergreenProps.branchH / 2 * k, EvergreenProps.branchW * k, EvergreenProps.branchH * k);
+      _img.color = const ui.Color(0xFFFFFFFF);
+      canvas.drawImageRect(img, src, dst, _img);
+      final c = kFamilies[fam];
+      final v = (0.15 + 0.85 * _fam[fam]).clamp(0.0, 1.0);
+      _lit.color = const ui.Color(0xFFFFFFFF);
+      _lit.colorFilter = ui.ColorFilter.mode(ui.Color.fromRGBO((c.r * 255 * v).round(), (c.g * 255 * v).round(), (c.b * 255 * v).round(), 1), ui.BlendMode.modulate);
+      canvas.drawImageRect(img, src, dst, _lit);
+      canvas.restore();
+    }
   }
 
   final EvergreenStrip _strip = EvergreenStrip();

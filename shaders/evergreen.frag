@@ -100,18 +100,22 @@ float ring(vec2 p) {
 }
 
 // The golden spiral at p: how brightly its trail glows there.
-float spiral(vec2 p, vec2 e) {
-  if (uSpiral.y < 0.004) return 0.0;
+// x: on the needles round it, y: the ribbon of light itself.
+vec2 spiral(vec2 p, vec2 e) {
+  if (uSpiral.y < 0.004) return vec2(0.0);
   float x = p.x / e.x;
   float row = p.y / uSpiral.z - uSpiral.w * (x - 0.5);
   float k = floor(row);
-  float trail = 0.0;
+  vec2 trail = vec2(0.0);
   // This turn of the spiral and the next (its glow reaches over).
   for (int i = 0; i < 2; i++) {
     float c = k + float(i);
     float behind = uSpiral.x - (c + x);
-    float on = smoothstep(-0.02, 0.05, behind) * exp(-max(behind, 0.0) * 0.85);
-    trail += on * exp(-sq((row - c) * uSpiral.z * 17.0));
+    float on = smoothstep(-0.02, 0.05, behind) * exp(-max(behind, 0.0) * 0.55);
+    // It waves a little, like a ribbon in the air.
+    float d = (row - c) * uSpiral.z + 0.010 * sin(x * 9.0 + c * 2.0 - uTime * 1.6);
+    float fine = d + 0.006 * sin(x * 31.0 + c + uTime * 2.3);
+    trail += on * vec2(exp(-sq(d * 20.0)), exp(-sq(fine * 190.0)) + 0.40 * exp(-sq(fine * 62.0)) + 1.5 * exp(-sq(behind * 14.0) - sq(d * 34.0)));
   }
   return trail * uSpiral.y;
 }
@@ -261,7 +265,7 @@ vec3 through(vec2 p, vec2 e) {
   a *= a;
   b *= b;
   vec3 l = F0 * a.x * uFamLo.x + F1 * a.y * uFamLo.y + F2 * a.z * uFamLo.z + F3 * b.x * uFamLo.w + F4 * b.y * uFamHi.x + F5 * b.z * uFamHi.y;
-  return l * 1.5 + g * g * 0.35 + vec3(0.004, 0.012, 0.007);
+  return l * 2.6 + g * g * 0.30 + vec3(0.003, 0.010, 0.006);
 }
 
 // One ornament at p: colour and coverage. d: from its centre.
@@ -321,14 +325,14 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
       vec3 in0 = through(P.xy - d * lens * 1.25, e);
       vec3 m = room(rf, P.xy, e, 0.0);
       float edge = smoothstep(0.62, 1.0, rho);
-      col = in0 * mix(vec3(1.0), tint, 0.35) * (1.0 - 0.72 * edge) + m * (fres * 0.9 + 0.10);
+      col = in0 * mix(vec3(1.0), tint, 0.35) * (1.0 - 0.72 * edge) + m * (fres * 0.9 + 0.16);
       col += tint * edge * (soft * 0.5 + 0.018);
       // The far wall of the ball mirrors the room once more, upside down.
       vec3 bk = vec3(-rf.x * 0.8, -rf.y * 0.8, rf.z);
-      col += room(normalize(bk), P.xy, e, 0.15) * 0.07 * (1.0 - edge);
+      col += room(normalize(bk), P.xy, e, 0.15) * 0.05 * (1.0 - edge);
       // A little drift of snow and gold inside.
       float drift = -0.46 + 0.05 * sin(o.x * 5.0 + 1.0) + 0.03 * sin(o.x * 11.0) + 0.16 * st * q.x;
-      float sn = smoothstep(0.03, -0.03, q.y - drift) * smoothstep(0.93, 0.86, rho);
+      float sn = (1.0 - smoothstep(-0.03, 0.03, q.y - drift)) * (1.0 - smoothstep(0.86, 0.93, rho));
       if (sn > 0.0) {
         float fl = flakes(o * 0.9, rf, 34.0, uTime);
         vec3 sc = vec3(0.86, 0.90, 1.0) * (soft * 1.5 + lamp + vec3(0.10, 0.105, 0.13) * (0.45 + 0.9 * smoothstep(-0.9, -0.4, q.y))) * (0.75 + 0.9 * fl);
@@ -348,10 +352,13 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
     }
     // Light from within: the 808, a tap.
     float core = 0.30 + 0.70 * nz * nz;
-    col += (tint * 1.15 + vec3(0.05, 0.03, 0.015)) * glow * core;
-    col += mix(tint, vec3(1.0, 0.85, 0.6), 0.55) * glow * glow * 0.35 * sq(nz * nz);
+    vec3 pure = tint * tint / max(max(max(tint.r, tint.g), tint.b), 0.05);
+    col += mix(pure, tint, 0.45) * glow * core * 1.25;
+    // A hot filament low in the middle.
+    float fil = exp(-dot(q - vec2(0.0, -0.10), q - vec2(0.0, -0.10)) * 9.0);
+    col += mix(tint, vec3(1.0, 0.80, 0.50), 0.4) * glow * glow * fil * 0.9;
     // Under the cap.
-    col *= 1.0 - 0.45 * smoothstep(0.42, 0.18, length(q - vec2(0.0, 1.0)));
+    col *= 1.0 - 0.45 * (1.0 - smoothstep(0.18, 0.42, length(q - vec2(0.0, 1.0))));
   }
   // The brass cap: a crimped cup, a ring and the thread.
   float ax = abs(q.x);
@@ -367,8 +374,8 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
       vec3 m = room(cr, P.xy, e, 0.35);
       vec3 b = vec3(1.0, 0.70, 0.32) * (m * 1.3 + 0.05 + 0.10 * (0.5 - 0.5 * x));
       // Ribs round the skirt, a bright lip on top.
-      b *= 0.70 + 0.45 * smoothstep(-0.4, 0.8, sin(x * 24.0)) * smoothstep(1.08, 1.02, q.y) + 0.25 * smoothstep(1.08, 1.09, q.y);
-      b += vec3(1.0, 0.74, 0.38) * (0.22 * exp(-sq((q.y - 1.135) * 60.0)) + 0.35 * glow * smoothstep(1.1, 0.95, q.y));
+      b *= 0.70 + 0.45 * smoothstep(-0.4, 0.8, sin(x * 24.0)) * (1.0 - smoothstep(1.02, 1.08, q.y)) + 0.25 * smoothstep(1.08, 1.09, q.y);
+      b += vec3(1.0, 0.74, 0.38) * (0.22 * exp(-sq((q.y - 1.135) * 60.0)) + 0.35 * glow * (1.0 - smoothstep(0.95, 1.1, q.y)));
       col = mix(col * cov, b, cc);
       cov = max(cov, cc);
     }
@@ -377,16 +384,20 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
     float lo = abs(length(lp) - 0.095) - 0.024;
     float lc = clamp(0.5 - lo / w, 0.0, 1.0) * step(1.14, q.y);
     if (lc > 0.0) {
-      vec3 b = vec3(1.0, 0.70, 0.32) * (0.16 + 0.55 * smoothstep(0.02, -0.02, lo + 0.012) * smoothstep(-0.12, 0.10, lp.y - lp.x) + 0.10 * uTouch.z);
+      vec3 b = vec3(1.0, 0.70, 0.32) * (0.16 + 0.55 * (1.0 - smoothstep(-0.02, 0.02, lo + 0.012)) * smoothstep(-0.12, 0.10, lp.y - lp.x) + 0.10 * uTouch.z);
       col = mix(col, b, lc);
       cov = max(cov, lc);
     }
   }
   float up = q.y * r;
-  if (up > r * 1.34 && up < K.z && cov < 1.0) {
+  if (up > r * 1.34 && up < K.z + 0.004 && cov < 1.0) {
     float hw = max(0.00105, 0.6 * px);
     float tc = clamp(0.5 + (hw - abs(q.x * r)) / px, 0.0, 1.0) * 0.85;
     vec3 tcol = vec3(0.42, 0.30, 0.15) * (0.35 + 0.9 * texture(uGlow, clamp(p / e, 0.0, 1.0)).rgb);
+    // Looped over its twig.
+    vec2 kn = vec2(q.x * r, up - K.z + 0.0045);
+    float lk = abs(length(kn * vec2(1.0, 0.8)) - 0.0040) - 0.0006;
+    tc = max(tc * step(up, K.z - 0.008), clamp(0.5 - lk / px, 0.0, 1.0));
     col = mix(tcol, col, cov);
     cov = max(cov, tc);
   }
@@ -401,7 +412,7 @@ void pick(vec4 P, vec4 C, vec4 K, vec2 p, float px, inout vec4 aP, inout vec4 aC
   float x = abs(d.x * ct - d.y * st);
   float y = -d.x * st - d.y * ct;
   bool ball = dot(d, d) < sq(P.z + px);
-  bool top = y > 0.0 && ((x < P.z * 0.32 && y < P.z * 1.42) || (x < 0.002 + px && y < K.z));
+  bool top = y > 0.0 && ((x < P.z * 0.32 && y < P.z * 1.42) || (x < 0.006 + px && y < K.z + 0.004));
   if (!ball && !top) return;
   bP = aP; bC = aC; bK = aK;
   aP = P; aC = C; aK = K;
@@ -413,7 +424,7 @@ vec4 thrown(vec4 P, vec4 C, vec2 p) {
   vec2 s = d - vec2(0.012, 0.030);
   float q = dot(s, s) / (P.z * P.z);
   float g = dot(d, d) / (P.z * P.z);
-  return vec4(smoothstep(2.3, 0.7, q), C.rgb * C.a / (1.0 + 0.55 * g * g));
+  return vec4(1.0 - smoothstep(0.7, 2.3, q), C.rgb * C.a / (1.0 + 0.55 * g * g));
 }
 
 // ---- the star -------------------------------------------------------------
@@ -509,7 +520,7 @@ void main() {
   float bulb = max(max(max(lo.x, lo.y), max(lo.z, lo.w)), max(max(hi.x, hi.y), max(hi.z, hi.w))) * up;
   float hot = smoothstep(0.62, 1.0, white) * smoothstep(0.28, 0.75, bulb);
 
-  vec3 fir = mix(vec3(0.20, 0.52, 0.20), vec3(0.34, 0.60, 0.22), base.r);
+  vec3 fir = mix(vec3(0.21, 0.46, 0.20), vec3(0.42, 0.54, 0.25), base.r);
   vec3 skin = mix(fir, vec3(0.92, 0.95, 1.0), white);
   // Colour stays readable on green needles: they are waxy and mirror a bit.
   skin = mix(skin, vec3(0.55), 0.10);
@@ -524,7 +535,7 @@ void main() {
   // Between the branches: the dark room, a warm haze.
   col += mix(vec3(0.010, 0.007, 0.008), vec3(0.022, 0.010, 0.005), p.y / e.y) * (1.0 - 0.9 * needle);
   // The air glows.
-  col += glow * glow * (0.022 + 0.05 * uLevels.y) * (1.0 + wv + 2.0 * rg);
+  col += glow * glow * (0.13 + 0.17 * uLevels.y) * (1.0 + wv + 2.0 * rg);
 
   // ---- lights that move: the finger, a ringing ornament, spiral, star ------
   float ang = base.g * PI;
@@ -539,14 +550,15 @@ void main() {
     col += vec3(1.0, 0.62, 0.30) * uTouch.z * 0.035 / (1.0 + l2 * uTouch.w * 1.6);
   }
   col += skin * uRingC.rgb * rg * gloss * 1.6 + uRingC.rgb * rg * 0.03;
-  float sp = spiral(p, e);
-  col += (skin * gloss * 2.4 + 0.06 + 0.5 * white) * GOLD * sp;
+  vec2 sp = spiral(p, e);
+  col += (skin * gloss * 2.2 + 0.035 + 0.3 * white) * vec3(1.0, 0.52, 0.13) * sp.x;
+  col += vec3(1.0, 0.60, 0.20) * sp.y * (0.45 + 0.55 * gloss);
   {
     vec2 l = uStar.xy - p;
     float l2 = dot(l, l);
     float cy = 1.0 - sq(dot(l, dir)) / (l2 + 0.004);
-    float f = (0.16 + uStar2.y + 2.4 * uStar2.x) / (1.0 + l2 * 26.0);
-    col += skin * vec3(1.0, 0.72, 0.36) * gloss * f * (0.35 + cy);
+    float f = (0.16 + uStar2.y + 2.0 * uStar2.x) / (1.0 + l2 * 42.0);
+    col += skin * vec3(1.0, 0.62, 0.24) * gloss * f * (0.35 + cy);
   }
 
   // ---- shade and colour the ornaments throw on the needles ---------------
@@ -572,7 +584,7 @@ void main() {
     float r = length(d) / uStar.z;
     float a = atan(d.y, d.x) + uStar2.z;
     float rays = 0.45 + 0.35 * sin(a * 7.0) * sin(a * 3.0 + 1.0) + 0.25 * sin(a * 17.0 + 2.0 * sin(a * 2.0));
-    col += vec3(1.0, 0.70, 0.32) * blaze * (0.42 * exp(-r * 0.75) + 0.30 * max(rays, 0.0) * exp(-r * 0.42) * smoothstep(0.2, 1.2, r));
+    col += vec3(1.0, 0.62, 0.24) * blaze * (0.45 * exp(-r * 1.25) + 0.26 * max(rays, 0.0) * exp(-r * 0.42) * smoothstep(0.2, 1.2, r));
   }
 
   vec4 aP = vec4(0.0), aC = vec4(0.0), aK = vec4(0.0);
@@ -598,7 +610,7 @@ void main() {
   vec2 vg = p / e - vec2(0.5, 0.52);
   col *= 1.0 - 0.55 * dot(vg, vg);
   col = 1.0 - exp(-max(col, 0.0) * 1.9);
-  col = pow(col, vec3(0.4545 * 1.30));
+  col = pow(col, vec3(0.4545 * 1.36));
   col += (hash21(frag + fract(uTime) * 7.0) - 0.5) / 255.0 + live;
   fragColor = vec4(col, 1.0);
 }

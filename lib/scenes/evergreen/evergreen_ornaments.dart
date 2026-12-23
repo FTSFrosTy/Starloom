@@ -6,6 +6,9 @@ import '../scene.dart';
 /// What an ornament is made of (the shader's K.x).
 abstract final class Glass {
   static const double mirror = 0, clear = 1, satin = 2, glitter = 3, painted = 4;
+
+  /// Not glass: drawn on the canvas (evergreen_props.dart).
+  static const double cane = 5, bell = 6;
 }
 
 /// Glass colours, in the shader's light (linear) space. A tap moves an
@@ -32,14 +35,17 @@ class _Spot {
 
 // Far to near.
 const List<_Spot> _spots = [
-  _Spot((0.512, 0.235, 0.050, 0.15), (0.17, 0.150, 0.060, 0.16), Glass.satin, 1, 0),
-  _Spot((0.050, 0.455, 0.064, 0.20), (0.875, 0.285, 0.058, 0.18), Glass.painted, 0, 2),
-  _Spot((0.935, 0.30, 0.060, 0.18), (0.10, 0.400, 0.052, 0.18), Glass.glitter, 2, 0),
-  _Spot((0.742, 0.545, 0.058, 0.19), (0.905, 0.480, 0.050, 0.17), Glass.mirror, 3, 0),
-  _Spot((0.527, 0.815, 0.047, 0.17), (0.500, 0.560, 0.050, 0.17), Glass.glitter, 1, 0),
-  _Spot((0.445, 0.600, 0.070, 0.22), (0.440, 0.905, 0.075, 0.22), Glass.painted, 6, 1),
-  _Spot((0.292, 0.690, 0.084, 0.25), (0.235, 0.670, 0.090, 0.25), Glass.mirror, 0, 0),
-  _Spot((0.640, 0.715, 0.082, 0.24), (0.760, 0.700, 0.086, 0.25), Glass.clear, 7, 0),
+  _Spot((0.512, 0.235, 0.056, 0.15), (0.17, 0.150, 0.068, 0.16), Glass.satin, 1, 0),
+  _Spot((0.050, 0.455, 0.072, 0.20), (0.875, 0.285, 0.066, 0.18), Glass.painted, 0, 2),
+  _Spot((0.935, 0.30, 0.068, 0.18), (0.10, 0.400, 0.059, 0.18), Glass.glitter, 2, 0),
+  _Spot((0.742, 0.545, 0.066, 0.19), (0.905, 0.480, 0.056, 0.17), Glass.mirror, 3, 0),
+  _Spot((0.527, 0.815, 0.053, 0.17), (0.500, 0.560, 0.056, 0.17), Glass.glitter, 1, 0),
+  _Spot((0.445, 0.600, 0.079, 0.22), (0.440, 0.905, 0.085, 0.22), Glass.painted, 6, 1),
+  _Spot((0.292, 0.690, 0.095, 0.25), (0.235, 0.670, 0.102, 0.25), Glass.mirror, 0, 0),
+  _Spot((0.640, 0.715, 0.093, 0.24), (0.760, 0.700, 0.097, 0.25), Glass.clear, 7, 0),
+  // In front of the glass, on the canvas.
+  _Spot((0.383, 0.850, 0.062, 0.14), (0.505, 0.745, 0.060, 0.14), Glass.cane, 7, 0),
+  _Spot((0.850, 0.640, 0.050, 0.15), (0.840, 0.865, 0.050, 0.15), Glass.bell, 1, 0),
 ];
 
 /// One hanging ornament: a damped pendulum that can also spin on its thread.
@@ -82,8 +88,9 @@ typedef Knock = void Function(double x, double y, double force);
 
 /// All the ornaments: gravity, the finger, the music and each other.
 class Ornaments {
+  /// The first [count] are glass, drawn by the shader; the rest on the canvas.
   static const int count = 8;
-  final List<Ornament> all = List.generate(count, Ornament.new);
+  final List<Ornament> all = List.generate(_spots.length, Ornament.new);
   double _w = 0, _h = 0;
 
   Ornaments() {
@@ -94,10 +101,17 @@ class Ornaments {
         ..seed = s.seed
         ..from = s.hue
         ..to = s.hue
-        ..spin = s.kind == Glass.painted ? 0.2 : o.index * 1.3
+        ..spin = s.kind >= Glass.painted ? 0.2 : o.index * 1.3
         ..tilt = 0.03 * math.sin(o.index * 2.4);
     }
   }
+
+  /// The knots on the branches for a scene [e] tree units big, so the tree can
+  /// grow a branch under each.
+  static List<(double, double)> knots(ui.Size e) => [
+        for (final s in _spots)
+          if (e.width >= e.height) (s.wide.$1 * e.width, s.wide.$2 * e.height - s.wide.$4) else (s.tall.$1 * e.width, s.tall.$2 * e.height - s.tall.$4),
+      ];
 
   /// Hangs them for a scene [e] tree units big (keeps swings and spins).
   void layout(ui.Size e) {
@@ -166,6 +180,8 @@ class Ornaments {
         final air = 0.10 * math.sin(f.time * (0.7 + 0.05 * i) + i * 1.9) + 0.34 * play * f.sub * math.sin(f.time * 3.1 + i * 0.8);
         var a = -o._w2 * math.sin(o.tilt) - 0.55 * o.tiltV + air;
         var twist = -0.65 * o.spinV + 0.12 * math.sin(f.time * 0.45 + i * 2.1);
+        // A cane hangs flat and swings back that way.
+        if (o.kind == Glass.cane) twist -= 5 * math.sin(o.spin - 0.25);
         if (presence > 0.05 && speed > 0.02) {
           final dx = o.x - tx, dy = o.y - ty;
           final d = math.sqrt(dx * dx + dy * dy);
@@ -203,8 +219,8 @@ class Ornaments {
   }
 
   void _collide(Knock? onKnock) {
-    for (var i = 0; i < count; i++) {
-      for (var j = i + 1; j < count; j++) {
+    for (var i = 0; i < all.length; i++) {
+      for (var j = i + 1; j < all.length; j++) {
         final a = all[i], b = all[j];
         final dx = b.x - a.x, dy = b.y - a.y, min = a.r + b.r;
         final d2 = dx * dx + dy * dy;
