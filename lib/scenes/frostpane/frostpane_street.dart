@@ -77,8 +77,8 @@ class Street {
   double _coc(double z) => 0.0062 + 0.19 * (1 / z - 1 / 17).abs();
 
   /// The moon's place (0…1) and radius (share of the shorter side).
-  Offset get moon => size.width > size.height ? const Offset(0.735, 0.135) : const Offset(0.775, 0.112);
-  double get moonRadius => size.width > size.height ? 0.047 : 0.082;
+  Offset get moon => size.width > size.height ? const Offset(0.655, 0.255) : const Offset(0.70, 0.272);
+  double get moonRadius => size.width > size.height ? 0.045 : 0.074;
 
   Offset get star => _norm(p(0, treeH + 0.35, treeZ));
   Offset get treeMiddle => _norm(p(0, treeH * 0.42, treeZ));

@@ -86,9 +86,8 @@ vec4 pane(vec2 frag) {
 
   // The wipe: how clear, how wet, the shavings, and which way they slope.
   vec3 w0 = texture(uWipe, uv).rgb;
-  vec2 px = uTexel.zw * 1.2;
-  vec3 wx = texture(uWipe, uv + vec2(px.x, 0.0)).rgb - texture(uWipe, uv - vec2(px.x, 0.0)).rgb;
-  vec3 wy = texture(uWipe, uv + vec2(0.0, px.y)).rgb - texture(uWipe, uv - vec2(0.0, px.y)).rgb;
+  vec3 wx = (texture(uWipe, uv + vec2(uTexel.z * 1.5, 0.0)).rgb - w0) * 1.6;
+  vec3 wy = (texture(uWipe, uv + vec2(0.0, uTexel.w * 1.5)).rgb - w0) * 1.6;
   vec2 edge = 0.5 * vec2(wx.r, wy.r);
   vec2 heap = vec2(wx.b, wy.b);
 
@@ -102,7 +101,11 @@ vec4 pane(vec2 frag) {
   float w = w0.r;
   float clean = smoothstep(0.30, 0.40, w + (h - 0.35) * 0.10);
   float slow = 0.5 + 0.5 * sin(uv.x / tall.x * 5.0 + 1.7 * sin(uv.y / tall.y * 4.0 + 1.0)) * sin(uv.y / tall.y * 6.0 - uv.x / tall.x * 2.0);
-  float breath = max(puff(uPuffA, uv, 0.10 * slow - 0.10 * h), puff(uPuffB, uv, 0.10 * slow - 0.10 * h));
+  float breath = 0.0;
+  if (uPuffA.w + uPuffB.w > 0.001) {
+    float ragged = 0.10 * slow - 0.10 * h;
+    breath = max(puff(uPuffA, uv, ragged), puff(uPuffB, uv, ragged));
+  }
 
   // Ferns stand where they have had time to grow. As a wiped place cools,
   // fresh ones creep in from its rim, then thin out to mist again.
@@ -178,19 +181,22 @@ vec4 pane(vec2 frag) {
 
   // Wet glass has a sheen: the room's window light, faint, in the wipe, and
   // a bright line of water along its lower rim.
-  float slab = smoothstep(0.35, 0.5, fract((uv.x / tall.x + uv.y / tall.y * 0.55) * 0.9)) * (1.0 - smoothstep(0.5, 0.95, fract((uv.x / tall.x + uv.y / tall.y * 0.55) * 0.9)));
-  col += vec3(0.035, 0.050, 0.075) * clean * w0.g * (0.35 + slab);
-  float rim = clamp(length(edge) * 3.2, 0.0, 1.0) * w0.g * clean * smoothstep(0.55, 0.8, w);
-  col += rim * (soft * 0.75 + vec3(0.10, 0.15, 0.22)) * (0.45 + 0.55 * dot(normalize(edge + 1e-5), vec2(-0.5, -0.85)));
+  if (clean * w0.g > 0.004) {
+    float stripe = fract((uv.x / tall.x + uv.y / tall.y * 0.55) * 0.9);
+    float slab = smoothstep(0.35, 0.5, stripe) * (1.0 - smoothstep(0.5, 0.95, stripe));
+    col += vec3(0.035, 0.050, 0.075) * clean * w0.g * (0.35 + slab);
+    float rim = clamp(length(edge) * 3.2, 0.0, 1.0) * w0.g * clean * smoothstep(0.55, 0.8, w);
+    col += rim * (soft * 0.75 + vec3(0.10, 0.15, 0.22)) * (0.45 + 0.55 * dot(normalize(edge + 1e-5), vec2(-0.5, -0.85)));
+  }
 
   // Ice shavings pushed up along the stroke: a grainy little snow bank.
   if (w0.b > 0.02) {
     vec2 gp = frag * (1500.0 / max(uSize.x, uSize.y));
-    float a = vnoise(gp * 0.42), b = vnoise(gp * 0.42 + vec2(0.9, 1.2)), c = hash(floor(gp * 0.8));
+    float a = vnoise(gp * 0.42), c = hash(floor(gp * 0.8));
     float pile = w0.b * (0.50 + 0.70 * a + 0.22 * c);
     float on = smoothstep(0.14, 0.42, pile);
-    vec2 sl = heap * 1.3 + (b - a) * vec2(0.40, 0.55);
-    float lit = clamp(0.62 + dot(sl, vec2(0.42, 0.80)), 0.0, 1.2);
+    vec2 sl = heap * 1.3 + n * 0.45 + (c - a) * vec2(0.12, 0.2);
+    float lit = clamp(0.80 + dot(sl, vec2(0.42, 0.80)), 0.0, 1.2);
     vec3 slush = mix(vec3(0.27, 0.35, 0.53), vec3(0.80, 0.88, 1.0), lit) * (0.80 + 0.2 * c) + soft * 0.30;
     slush += vec3(1.0, 0.66, 0.36) * warm * clamp(dot(sl, -toTree) * 0.5, 0.0, 0.3);
     // It throws a small shadow on the glass below.

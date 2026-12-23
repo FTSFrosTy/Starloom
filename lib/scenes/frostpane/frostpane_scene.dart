@@ -41,7 +41,7 @@ class FrostPaneScene extends Scene {
   bool get interactive => true;
 
   @override
-  int get maxPixels => 1500;
+  int get maxPixels => 1440;
 
   @override
   List<double> get scrim => const [0.30, 0.39, 0.42];
@@ -120,7 +120,7 @@ class FrostPaneScene extends Scene {
     for (final s in const [-1.0, 1.0]) {
       final off = n * (s * radius * 1.09);
       // Longer than its stretch, to close the gaps outside a bend.
-      _mark(a + off - d * 0.2, b + off + d * 0.2, radius * 0.05, amount * 0.42, 0, _isPile);
+      _mark(a + off - d * 0.2, b + off + d * 0.2, radius * 0.05, amount * 0.66, 0, _isPile);
     }
     final lumps = (len / (radius * 0.12)).ceil().clamp(1, 11);
     for (var k = 0; k < lumps; k++) {
