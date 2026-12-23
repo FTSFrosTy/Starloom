@@ -18,15 +18,17 @@ import '../scene.dart';
 /// trains, the wiper), and paints the crisp wiper blade, the downpour and
 /// the strip visualizer.
 ///
-/// * Kick: the bokeh blooms, the heart pulses, and the heartbeat line's
-///   spike lands right on it (the trace sweeps once per beat).
+/// * Kick: the bokeh blooms, the heart swells, and the heartbeat monitor
+///   writes a spike right under its trace (which sweeps once a bar), so
+///   every spike lands on its kick.
 /// * 808 sub: a warm glow swells low in the city.
 /// * Snare: the heart sign stutters like real neon, the blade sign's
 ///   rings chase along.
 /// * Hi-hats / energy: how hard it rains.
 /// * Drops (lift jumps past ~0.6): the wiper sweeps the glass clear, the
 ///   rain turns into a downpour with water sheeting down the glass, the
-///   giant heart breaks in two, and the city's blocks surge one after
+///   giant heart breaks in two for a few seconds (the halves breathing
+///   with the 808) and mends, and the city's blocks surge one after
 ///   another on every kick.
 /// * The drive: lights slide past while music plays; every minute or two
 ///   the car goes through a tunnel (rain stops, sodium lamps sweep across
@@ -66,6 +68,25 @@ class NeonRainScene extends Scene {
   double _story = 0, _nextTunnel = 45, _nextTrain = 16;
   double _tunnelT = -1, _tunnelLen = 9, _tunnelExit = -1;
   double _trainP = -1;
+
+  // The heart sign's break: seconds since it broke (-1 = whole). It
+  // breaks on a drop's onset, holds apart a few seconds (the halves
+  // breathing with the 808) and mends, so it never sits broken through a
+  // long loud stretch.
+  double _breakT = -1;
+
+  /// Seconds the heart stays broken before it mends.
+  static const breakHold = 5.0;
+
+  // The heartbeat monitor: the trace sweeps the line once a bar (4 beats)
+  // and every kick writes a spike right where the trace is at that moment
+  // (so each spike lands exactly on its kick). Four spikes at most.
+  final _ecgX = Float64List(4), _ecgAmp = Float64List(4), _ecgAt = Float64List(4);
+  int _ecgI = 0, _ecgCount = 0;
+  double _lastHead = 0;
+
+  /// The trace head's place on the line (-1.75 … 1.75).
+  double get _ecgHead => -1.75 + 3.5 * ((_beats / 4) % 1.0);
 
   // The wiper: seconds since the sweep started (99 = resting).
   double _wipeT = 99, _wipeCool = 0;
@@ -149,6 +170,32 @@ class NeonRainScene extends Scene {
     final onset = _inDrop && !wasDrop;
     _drop += ((_inDrop ? 1.0 : 0.0) - _drop) * math.min(1.0, dt * (_inDrop ? 1.6 : 0.3));
     if (_drop < 1e-4) _drop = 0;
+
+    // The heart breaks on the drop's onset, then mends on its own.
+    if (onset && (_breakT < 0 || _breakT > breakHold + 2)) _breakT = 0;
+    // The onset already has the wipe and the break: lightning waits a bar
+    // or two, so the big moments come one after another.
+    if (onset) _lightCool = math.max(_lightCool, 2.0 + 1.5 * _rnd.nextDouble());
+    if (_breakT >= 0) {
+      _breakT += dt;
+      if (_breakT > breakHold + 2.5) _breakT = -1;
+    }
+
+    // The heartbeat: a spike on every kick, at the trace head. Without
+    // music the heart rests: a small, slow beat each time the trace
+    // crosses the middle.
+    final head = _ecgHead;
+    var spike = 0.0;
+    if (newKick && play > 0.3) spike = (0.6 + 0.4 * f.kick.clamp(0.0, 1.0)) * play;
+    if (play < 0.3 && _lastHead < 0 && head >= 0 && head - _lastHead < 1) spike = 0.4 * (1 - play);
+    _lastHead = head;
+    if (spike > 0) {
+      _ecgCount++;
+      _ecgI = (_ecgI + 1) % 4;
+      _ecgX[_ecgI] = head;
+      _ecgAmp[_ecgI] = spike;
+      _ecgAt[_ecgI] = _beats;
+    }
 
     // The story: tunnels and trains, on a clock that only runs with music.
     if (play > 0.5) _story += dt;
@@ -336,6 +383,25 @@ class NeonRainScene extends Scene {
   /// The downpour / drop level (0…1), for tests.
   double get drop => _drop;
 
+  /// How far the heart sign is broken apart (0 whole … ~1).
+  double get heartSplit {
+    if (_breakT < 0) return 0;
+    final t = _breakT;
+    final env = t < breakHold ? _ease(t / 0.5) : 1 - _ease((t - breakHold) / 1.8);
+    return env * (0.78 + 0.22 * _glow.clamp(0.0, 1.0));
+  }
+
+  /// How many heartbeat spikes have been written (tests).
+  int get ecgSpikes => _ecgCount;
+
+  /// The spike heights the heartbeat line shows now (they fade out just
+  /// before the trace comes round again), for the shader and tests.
+  double ecgAmp(int i) {
+    var age = _beats - _ecgAt[i];
+    if (age < 0) age += 4096;
+    return _ecgAmp[i] * _ease(age / 0.12) * (1 - _ease((age - 3.5) / 0.45));
+  }
+
   /// Seconds since the wiper started its sweep (large when resting).
   double get wipe => _wipeT;
 
@@ -389,8 +455,14 @@ class NeonRainScene extends Scene {
     put(math.min(_wipeT, 99));
     put(_surge % 8);
     put(_speed);
+    put(heartSplit);
     put(0);
-    put(0);
+    for (var j = 0; j < 4; j++) {
+      put(_ecgX[j]);
+    }
+    for (var j = 0; j < 4; j++) {
+      put(ecgAmp(j));
+    }
   }
 
   @override
@@ -444,7 +516,14 @@ class NeonRainScene extends Scene {
     canvas.drawPath(
       sector(ta, trail),
       ui.Paint()
-        ..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [dry, mid, wet] : const [wet, mid, dry], ahead > 0 ? const [0.0, 0.75, 1.0] : const [0.0, 0.25, 1.0], ui.TileMode.clamp, ta, ta + trail),
+        ..shader = ui.Gradient.sweep(
+          ui.Offset.zero,
+          ahead > 0 ? const [dry, mid, wet] : const [wet, mid, dry],
+          ahead > 0 ? const [0.0, 0.75, 1.0] : const [0.0, 0.25, 1.0],
+          ui.TileMode.clamp,
+          ta,
+          ta + trail,
+        ),
     );
     // Fine streaks the rubber leaves in the film (a few concentric arcs).
     final streak = ui.Paint()
@@ -462,8 +541,7 @@ class NeonRainScene extends Scene {
     const pile = ui.Color(0x38E6F0FF), none = ui.Color(0x00E6F0FF);
     canvas.drawPath(
       sector(ba, bulge),
-      ui.Paint()
-        ..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [pile, none] : const [none, pile], null, ui.TileMode.clamp, ba, ba + bulge),
+      ui.Paint()..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [pile, none] : const [none, pile], null, ui.TileMode.clamp, ba, ba + bulge),
     );
     // The ridge of water riding along the rubber's leading edge.
     final rx = ahead * bw * 0.72;
@@ -600,11 +678,12 @@ class NeonRainScene extends Scene {
     canvas.drawRect(
       ui.Rect.fromLTWH(0, 0, w, h),
       ui.Paint()
-        ..shader = ui.Gradient.linear(ui.Offset(0, 0), ui.Offset(0, h), [
-          const ui.Color(0x00000000),
-          ui.Color.fromARGB((40 + 50 * _glow).round().clamp(0, 255), 120, 30, 110),
-          const ui.Color(0x10000000),
-        ], const [0, 0.78, 1]),
+        ..shader = ui.Gradient.linear(
+          ui.Offset(0, 0),
+          ui.Offset(0, h),
+          [const ui.Color(0x00000000), ui.Color.fromARGB((40 + 50 * _glow).round().clamp(0, 255), 120, 30, 110), const ui.Color(0x10000000)],
+          const [0, 0.78, 1],
+        ),
     );
     final bokeh = ui.Paint()..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, h * 0.05);
     final bokehCount = small ? 4 : (w / 70).round().clamp(5, 12);
