@@ -9,6 +9,7 @@ import '../widgets/nav.dart';
 import '../widgets/scenery.dart';
 import 'collection_screens.dart';
 import 'home_shell.dart';
+import 'spotify_screen.dart';
 
 /// Paste a Spotify playlist (open it in Spotify desktop, Ctrl+A, Ctrl+C) and
 /// match every line to a file in the library.
@@ -146,6 +147,7 @@ class _ImportScreenState extends State<ImportScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
+              ClayButton(label: 'Link Spotify (exact copies)', icon: Icons.link_rounded, color: Clay.candle, onTap: () => Nav.push(const SpotifyScreen()), seed: 59),
               ClayButton(label: 'From a link', icon: Icons.link_rounded, color: Clay.moss, onTap: _busy != null ? null : () => _fromLink(), seed: 60),
               ClayButton(label: 'Paste', icon: Icons.content_paste_rounded, onTap: _busy != null ? null : _paste, seed: 61),
               ClayButton(label: 'Match songs', icon: Icons.manage_search_rounded, onTap: _busy != null ? null : _match, seed: 62),

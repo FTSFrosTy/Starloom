@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../models/models.dart' show Song;
 import 'youtube_account.dart' show starloomWebEnvironment;
 import 'genius_lyrics.dart';
+import 'storage.dart' show AppendLog, decodeJsonFileOffThread, encodeJsonOffThread;
 import 'scanner.dart' show looksLikeUploader;
 import 'youtube_search.dart' show guessSong, normSong;
 
@@ -51,7 +52,7 @@ class OnlineLyrics {
     _file = File('$dir${Platform.pathSeparator}lyrics_cache.json');
     try {
       if (await _file!.exists()) {
-        final raw = jsonDecode(await _file!.readAsString());
+        final raw = await decodeJsonFileOffThread(_file!.path);
         if (raw is Map) _disk = raw.cast<String, Object?>();
       }
     } catch (_) {}
@@ -357,16 +358,12 @@ class OnlineLyrics {
   void _note(String text) {
     final f = _file;
     if (f == null) return;
-    try {
-      final log = File('${f.parent.path}${Platform.pathSeparator}lyrics.log');
-      if (_notes++ % 200 == 0 && log.existsSync() && log.lengthSync() > 1024 * 1024) {
-        log.renameSync('${f.parent.path}${Platform.pathSeparator}lyrics.old.log');
-      }
-      log.writeAsStringSync('${DateTime.now()}  $text\n', mode: FileMode.append);
-    } catch (_) {}
+    (_log ??= AppendLog('${f.parent.path}${Platform.pathSeparator}lyrics.log',
+            maxBytes: 1024 * 1024, oldPath: '${f.parent.path}${Platform.pathSeparator}lyrics.old.log'))
+        .add('${DateTime.now()}  $text');
   }
 
-  int _notes = 0;
+  AppendLog? _log;
 
   ({FoundLyrics? lyrics})? _fromDisk(String key) {
     final e = _disk[key];
@@ -390,7 +387,7 @@ class OnlineLyrics {
       if (f == null) return;
       try {
         final tmp = File('${f.path}.part');
-        await tmp.writeAsString(jsonEncode(_disk), flush: true);
+        await tmp.writeAsString(await encodeJsonOffThread(_disk), flush: true);
         if (await f.exists()) await f.delete();
         await tmp.rename(f.path);
       } catch (_) {}

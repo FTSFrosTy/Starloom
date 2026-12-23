@@ -13,17 +13,21 @@ import 'services/beat.dart';
 import 'services/cover_finder.dart';
 import 'services/eq.dart';
 import 'services/library.dart';
+import 'services/music_videos.dart';
 import 'services/player_service.dart';
 import 'services/party.dart';
 import 'services/playlists.dart';
 import 'services/storage.dart';
 import 'services/connect.dart';
 import 'services/session.dart';
+import 'services/spotify_api.dart';
+import 'services/spotify_tracks.dart';
 import 'services/sync.dart';
 import 'services/watch_bridge.dart';
 import 'services/updater.dart';
 import 'services/user_data.dart';
 import 'services/online_lyrics.dart';
+import 'services/perf_log.dart';
 import 'services/auto_lyrics.dart';
 import 'services/youtube_search.dart';
 import 'services/youtube_tracks.dart';
@@ -109,7 +113,7 @@ Future<void> _start() async {
 
   await prefs.init();
   Squish.haptics = prefs.haptics;
-  await Future.wait([playlists.init(), player.init(), user.init(), YouTubeSearch.instance.init(storage)]);
+  await Future.wait([playlists.init(), player.init(), user.init(), YouTubeSearch.instance.init(storage), SpotifyAccount.instance.init(storage)]);
   await eq.init(player.player);
   await player.setVolume(prefs.volume);
   await player.restoreModes(
@@ -151,14 +155,25 @@ Future<void> _start() async {
   final session = SessionKeeper(storage, library, player);
   unawaited(library.init().then((_) async {
     await YouTubeTracks.instance.init(storage, library, player);
+    await SpotifyTracks.instance.init(storage, library, player, playlists);
+    await MusicVideos.instance.init(storage, player);
     unawaited(OnlineLyrics.instance.init(File(library.artDir).parent.path));
+    // Slow frames go in perf.log (PC), with what was going on.
+    PerfLog.instance.describe = () => [
+          'theme ${prefs.themeId}',
+          if (prefs.reduceMotion) 'reduce motion',
+          if (AutoLyrics.instance.workingOn != null) 'timing lyrics',
+          if (library.scanning) 'scanning',
+          if (player.playing) 'playing',
+        ].join(', ');
+    PerfLog.instance.start(File(library.artDir).parent.path);
     // Lyrics are looked up as a song starts (and the next one), so the
     // Lyrics tab shows them straight away.
     void prefetchLyrics() {
       final i = player.index;
       for (final s in [player.current, if (i + 1 < player.queue.length && i >= 0) player.queue[i + 1]]) {
         if (s == null) continue;
-        final local = !s.id.startsWith('yt:') && !s.path.startsWith('http');
+        final local = !s.id.startsWith('yt:') && !s.id.startsWith('sp:') && !s.path.startsWith('http');
         if (!local) {
           OnlineLyrics.instance.prefetch(s);
           continue;

@@ -26,6 +26,8 @@ dependencies:
   flutter_inappwebview: ^6.1.5
   # Opens YouTube / Google Cloud in your browser (Open YouTube, setting up search).
   url_launcher: ^6.3.1
+  # SHA-256 for Spotify's sign-in (PKCE).
+  crypto: ^3.0.6
   starloom_folders:
     path: packages/starloom_folders
 

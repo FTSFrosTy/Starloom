@@ -18,6 +18,7 @@ import '../theme/palette.dart';
 import 'clay.dart';
 import 'context_menu.dart';
 import 'cover.dart';
+import 'music_video.dart';
 import 'nav.dart';
 import 'scenery.dart';
 import 'song_swipe.dart';
@@ -35,6 +36,13 @@ class Panels {
   static final ValueNotifier<bool> leftCollapsed = ValueNotifier(false);
   static final ValueNotifier<bool> rightOpen = ValueNotifier(true);
   static final ValueNotifier<RightTab> rightTab = ValueNotifier(RightTab.nowPlaying);
+
+  /// Full player on PC: the Up next / Lyrics column beside it.
+  static final ValueNotifier<bool> playerSide = ValueNotifier(true);
+
+  /// A couple of slim lyric lines over the visuals (full player, Focus
+  /// and the full-screen visualizer) instead of a lyrics panel.
+  static final ValueNotifier<bool> lyricLines = ValueNotifier(false);
 
   /// Player-bar buttons: open the panel on [tab], or close it if it's
   /// already showing that tab (Spotify does the same).
@@ -245,10 +253,29 @@ class LyricsView extends StatefulWidget {
   State<LyricsView> createState() => _LyricsViewState();
 }
 
-typedef _Lyrics = ({String text, List<LrcLine> lines, String? source});
+/// A song's lyrics: the plain text, its timed lines (empty when untimed)
+/// and where they came from (null = the file itself).
+typedef SongLyrics = ({String text, List<LrcLine> lines, String? source});
+
+/// Looks up [s]'s lyrics like the Lyrics view does: the file's own (a
+/// matching .lrc or its tags), else online (LRCLIB, then Genius).
+Future<SongLyrics?> loadSongLyrics(Song s) async {
+  if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
+    final own = await loadLyrics(s.path).timeout(const Duration(seconds: 6), onTimeout: () => null);
+    if (own != null) {
+      final text = plainLyrics(own);
+      if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
+    }
+  }
+  // No timeout here: the lookup itself gives up in time, and giving up
+  // early showed "No lyrics" for songs that were found a moment later.
+  final found = await OnlineLyrics.instance.find(s);
+  if (found == null) return null;
+  return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
+}
 
 class _LyricsViewState extends State<LyricsView> {
-  late Future<_Lyrics?> _text = _load(widget.song);
+  late Future<SongLyrics?> _text = _load(widget.song);
   Timer? _retry;
 
   @override
@@ -257,20 +284,7 @@ class _LyricsViewState extends State<LyricsView> {
     super.dispose();
   }
 
-  static Future<_Lyrics?> _load(Song s) async {
-    if (!s.id.startsWith('yt:') && !s.path.startsWith('http')) {
-      final own = await loadLyrics(s.path).timeout(const Duration(seconds: 6), onTimeout: () => null);
-      if (own != null) {
-        final text = plainLyrics(own);
-        if (text.isNotEmpty) return (text: text, lines: parseLrc(own), source: null);
-      }
-    }
-    // No timeout here: the lookup itself gives up in time, and giving up
-    // early showed "No lyrics" for songs that were found a moment later.
-    final found = await OnlineLyrics.instance.find(s);
-    if (found == null) return null;
-    return (text: found.text, lines: found.synced == null ? const <LrcLine>[] : parseLrc(found.synced!), source: found.source);
-  }
+  static Future<SongLyrics?> _load(Song s) => loadSongLyrics(s);
 
   @override
   void didUpdateWidget(LyricsView old) {
@@ -284,7 +298,7 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_Lyrics?>(
+    return FutureBuilder<SongLyrics?>(
       future: _text,
       builder: (context, snap) {
         final waiting = snap.connectionState != ConnectionState.done;
@@ -464,8 +478,45 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
   late final List<GlobalKey> _keys = List.generate(widget.lines.length, (_) => GlobalKey());
   int _shown = -1;
 
+  /// The lit line and whether this song is the one playing. The song's
+  /// position comes many times a second, but the lines only need building
+  /// again when the lit line changes.
+  int _at = -1;
+  bool _live = false;
+  PlayerService? _player;
+  StreamSubscription<Duration>? _pos;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final player = AppScope.of(context).player;
+    if (identical(player, _player)) return;
+    _player?.removeListener(_onPlayer);
+    _pos?.cancel();
+    _player = player;
+    player.addListener(_onPlayer);
+    _pos = player.positionStream.listen(_onPosition);
+    _onPosition(player.position);
+  }
+
+  void _onPlayer() => _onPosition(_player!.position);
+
+  void _onPosition(Duration d) {
+    final player = _player;
+    if (player == null || !mounted) return;
+    final live = player.current?.id == widget.song.id;
+    final at = live ? _lineAt(d.inMilliseconds) : -1;
+    if (at == _at && live == _live) return;
+    setState(() {
+      _at = at;
+      _live = live;
+    });
+  }
+
   @override
   void dispose() {
+    _player?.removeListener(_onPlayer);
+    _pos?.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -494,41 +545,36 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
 
   @override
   Widget build(BuildContext context) {
-    final player = AppScope.of(context).player;
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
-      builder: (context, snap) {
-        final live = player.current?.id == widget.song.id;
-        final at = live ? _lineAt((snap.data ?? player.position).inMilliseconds) : -1;
-        if (live) _follow(at);
-        return SingleChildScrollView(
-          controller: _scroll,
-          padding: const EdgeInsets.symmetric(vertical: 24),
-          child: Column(children: [
-            for (var i = 0; i < widget.lines.length; i++)
-              GestureDetector(
-                key: _keys[i],
-                behavior: HitTestBehavior.opaque,
-                onTap: live ? () => player.seek(Duration(milliseconds: widget.lines[i].ms)) : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 200),
-                    style: TextStyle(
-                      color: !live || i == at ? Clay.bone : Clay.bone.withValues(alpha: i < at ? 0.38 : 0.55),
-                      fontSize: i == at ? 19 : 17,
-                      height: 1.45,
-                      fontWeight: i == at ? FontWeight.w800 : FontWeight.w600,
-                    ),
-                    child: Text(widget.lines[i].text.isEmpty ? '♪' : widget.lines[i].text, textAlign: TextAlign.center),
-                  ),
+    final player = _player ?? AppScope.of(context).player;
+    final live = _live;
+    final at = _at;
+    if (live) _follow(at);
+    return SingleChildScrollView(
+      controller: _scroll,
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(children: [
+        for (var i = 0; i < widget.lines.length; i++)
+          GestureDetector(
+            key: _keys[i],
+            behavior: HitTestBehavior.opaque,
+            onTap: live ? () => player.seek(Duration(milliseconds: widget.lines[i].ms)) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 200),
+                style: TextStyle(
+                  color: !live || i == at ? Clay.bone : Clay.bone.withValues(alpha: i < at ? 0.38 : 0.55),
+                  fontSize: i == at ? 19 : 17,
+                  height: 1.45,
+                  fontWeight: i == at ? FontWeight.w800 : FontWeight.w600,
                 ),
+                child: Text(widget.lines[i].text.isEmpty ? '♪' : widget.lines[i].text, textAlign: TextAlign.center),
               ),
-            if (widget.source != null) _credit(widget.source!),
-            ?widget.footer,
-          ]),
-        );
-      },
+            ),
+          ),
+        if (widget.source != null) _credit(widget.source!),
+        ?widget.footer,
+      ]),
     );
   }
 }
@@ -1230,6 +1276,9 @@ class _NowPlayingTab extends StatelessWidget {
                     player: player,
                     onNext: player.next,
                     onPrevious: player.previousSong,
+                    // The song's music video in place of the record, when it has one.
+                    child: MusicVideoStage(
+                    compact: true,
                     child: Center(
                       child: song == null
                           ? StageCover(player: player, child: _record(scope, null, false, null))
@@ -1243,6 +1292,7 @@ class _NowPlayingTab extends StatelessWidget {
                                 ),
                               ),
                             ),
+                    ),
                     ),
                   ),
                 ),

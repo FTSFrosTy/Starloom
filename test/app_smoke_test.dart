@@ -1,14 +1,20 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/main.dart';
+import 'package:starloom/models/models.dart' show Song;
 import 'package:starloom/screens/collection_screens.dart';
+import 'package:starloom/screens/guess_screen.dart';
 import 'package:starloom/screens/home_shell.dart';
 import 'package:starloom/screens/import_screen.dart';
 import 'package:starloom/screens/share_screen.dart';
+import 'package:starloom/screens/spotify_screen.dart';
 import 'package:starloom/screens/sync_screen.dart';
 import 'package:starloom/screens/watch_screen.dart';
 import 'package:starloom/screens/now_playing_screen.dart';
@@ -16,7 +22,10 @@ import 'package:starloom/services/app_scope.dart';
 import 'package:starloom/services/connect.dart';
 import 'package:starloom/services/cover_finder.dart';
 import 'package:starloom/services/eq.dart';
+import 'package:starloom/services/guess_audio.dart';
+import 'package:starloom/services/guess_game.dart';
 import 'package:starloom/services/library.dart';
+import 'package:starloom/services/music_videos.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/playlists.dart';
@@ -27,6 +36,10 @@ import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
 import 'package:starloom/widgets/context_menu.dart';
 import 'package:starloom/widgets/devices.dart';
+import 'package:starloom/widgets/focus_mode.dart';
+import 'package:starloom/widgets/lyric_lines.dart';
+import 'package:starloom/services/online_lyrics.dart';
+import 'package:starloom/widgets/music_video.dart';
 import 'package:starloom/widgets/nav.dart';
 import 'package:starloom/widgets/panels.dart';
 import 'package:starloom/widgets/party.dart';
@@ -220,6 +233,78 @@ void main() {
     });
   }
 
+  for (final (name, size) in [
+    ('phone', const Size(390, 844)),
+    ('small phone', const Size(320, 568)),
+    ('PC', const Size(1400, 900)),
+    ('small PC window', const Size(900, 600)),
+  ]) {
+    testWidgets('a music video in place of the record draws on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      MusicVideoPlayer.debugStub = true;
+      addTearDown(() {
+        MusicVideoPlayer.debugStub = false;
+        MusicVideos.instance.debugShow(null);
+        MusicVideos.instance.preferVideo = true;
+      });
+      final app = await tester.runAsync(scope);
+      final player = app!.player;
+      player.queue = [app.library.byId('m::s2')!];
+      player.index = 0;
+      player.duration = const Duration(minutes: 3);
+      player.currentId.value = 'm::s2';
+      MusicVideos.instance.debugShow(const MusicVideo(v: 'aaaaaaaaaaa', title: 'Juice WRLD - Song 2 (Official Music Video)', channel: 'JuiceWrldVEVO', durationMs: 215000));
+      await tester.pumpWidget(app);
+      await tester.pump(const Duration(milliseconds: 500));
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+      if (size.width >= 1100) {
+        expect(find.byType(MusicVideoFrame), findsOneWidget, reason: 'PC right panel shows the video');
+        ok('right panel video');
+      }
+      openNowPlaying(tester.element(find.byType(HomeShell)));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byType(MusicVideoFrame), findsWidgets);
+      ok('Now Playing video');
+
+      // The options menu opens and a sync nudge sticks.
+      await tester.tap(find.byTooltip('Music video options').last);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      ok('options menu');
+      await tester.tap(find.textContaining('Video is behind the song').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(MusicVideos.instance.video!.offsetMs, 100);
+
+      // Spotlight: opens, draws, closes with Esc.
+      await tester.tap(find.byTooltip('Spotlight: the video big, with the visuals around it').last);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.text('Close (Esc)', skipOffstage: false), findsNothing);
+      expect(find.byTooltip('Close (Esc)'), findsOneWidget);
+      ok('spotlight');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byTooltip('Close (Esc)'), findsNothing);
+
+      // Back to the record: the chip offers the video again.
+      await tester.tap(find.byTooltip('Show the record instead of the video').last);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Music video'), findsWidgets);
+      ok('record with the video chip');
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+
   testWidgets('every theme draws Home and Now Playing', skip: noFonts, (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -297,6 +382,7 @@ void main() {
       await page('artist', ArtistScreen(name: s3.mainArtist));
       await page('liked songs', const LikedScreen());
       await page('import', const ImportScreen());
+      await page('spotify (set up)', const SpotifyScreen());
       await page('sync', const SyncScreen());
       await page('device to device', const ShareScreen());
       app.sync.share
@@ -320,7 +406,101 @@ void main() {
       await check('devices', () => showDevices(ctx()));
       await check('party', () => showParty(ctx()));
       await check('queue', () => showQueue(ctx()));
+      await check('guessing game', () => openGuessGame());
+      await check('guessing game from a playlist', () => openGuessGame(songs: app.library.songs.take(5).toList(), from: 'Trip 3'));
 
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+
+  for (final (name, size, text) in [
+    ('phone', const Size(390, 844), 1.0),
+    ('small phone with big text', const Size(320, 568), 1.3),
+    ('phone with the largest text', const Size(393, 852), 2.0),
+    ('PC', const Size(1400, 900), 1.0),
+  ]) {
+    testWidgets('the guessing game plays through on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = text;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.reset);
+      _FakeGuessAudio? audio;
+      GuessScreen.debugAudio = (scope) => audio = _FakeGuessAudio(scope.player);
+      GuessScreen.debugFileExists = (_) => true;
+      addTearDown(() {
+        GuessScreen.debugAudio = null;
+        GuessScreen.debugFileExists = null;
+      });
+      final app = await tester.runAsync(scope);
+      await tester.pumpWidget(app!);
+      await tester.pump(const Duration(milliseconds: 500));
+      Future<void> settle() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+      Future<void> tap(String label) async {
+        // Long pages build lazily: scroll down until the button exists.
+        for (var i = 0; i < 20 && find.text(label).evaluate().isEmpty; i++) {
+          await tester.drag(find.byType(Scrollable).last, const Offset(0, -200));
+          await settle();
+        }
+        final f = find.text(label).last;
+        await tester.ensureVisible(f);
+        await settle();
+        await tester.tap(f);
+        await settle();
+        ok('tapping $label');
+      }
+
+      openGuessGame();
+      await settle();
+      ok('the game\'s setup');
+      await tap('5 songs');
+      await tap('Start');
+      expect(audio!.played.last.$3, 500, reason: 'the first clip is half a second');
+      expect(find.text('Name the song…'), findsOneWidget);
+
+      await tap('Skip · hear 1 s');
+      expect(audio!.played.last.$3, 1000);
+
+      // A wrong guess, then the right one.
+      final cat = GuessCatalog(app.library.songs);
+      final answer = cat.of(app.library.byId(audio!.played.last.$1)!)!;
+      final wrong = cat.all.firstWhere((g) => g.key != answer.key);
+      await tester.enterText(find.byType(TextField), wrong.title);
+      await settle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle();
+      ok('a wrong guess');
+      expect(audio!.played.last.$3, 2000, reason: 'a miss unlocks the next length');
+      await tester.enterText(find.byType(TextField), answer.title);
+      await settle();
+      ok('typing a guess');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle();
+      ok('the reveal');
+      expect(find.textContaining('Named it in 2 s'), findsOneWidget);
+
+      for (var i = 0; i < 4; i++) {
+        await tap('Next song');
+        await tap('Give up');
+        ok('giving up');
+      }
+      await tap('See how you did');
+      ok('the results');
+      expect(find.text('points'), findsOneWidget);
+      expect(find.text('60'), findsWidgets);
+
+      await tap('Play again');
+      ok('playing again');
+      Nav.root.currentState!.pop();
+      await settle();
+      ok('closing the game');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 5));
     });
@@ -503,4 +683,136 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
     semantics.dispose();
   });
+
+  // PC: lyrics must not cover the visuals. The full player's side column is
+  // slim and can be hidden, lyric lines float over the visuals, and Focus
+  // mode shows just the visuals. STARLOOM_PREVIEW=dir saves screenshots.
+  // Kept small: shader themes are slow to draw in tests (CI has 15 min).
+  for (final (name, size, themes) in [
+    ('PC', const Size(1400, 900), ['moonlit', 'lightshow', 'haze', 'snow']),
+    ('small PC window', const Size(1000, 640), ['moonlit', 'lightshow']),
+    ('phone', const Size(390, 844), ['lightshow']),
+  ]) {
+    testWidgets('lyric lines and Focus mode on a $name', skip: noFonts, (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final app = await tester.runAsync(scope);
+      final player = app!.player;
+      player.queue = [for (final id in ['m::s3', 'm::s1']) app.library.byId(id)!];
+      player.index = 0;
+      player.duration = const Duration(minutes: 3);
+      player.currentId.value = 'm::s3';
+      OnlineLyrics.instance.saveOwn(app.library.byId('m::s3')!, [
+        '[00:00.00]Lucid dreams, I can\'t find you anywhere',
+        '[00:04.00]Starlight running through the window',
+        '[00:08.00]Third line',
+        '[00:12.00]Fourth line',
+      ].join('\n'));
+      await tester.pumpWidget(app);
+      await tester.pump(const Duration(milliseconds: 500));
+      void ok(String what) => expect(tester.takeException(), isNull, reason: '$what on a $name');
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+        // The lyric lookup reads the (missing) file first, off the test clock.
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+        await tester.pump(const Duration(seconds: 7));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      final wide = size.width >= 1000;
+      for (final themeId in themes) {
+        if (!kThemes.any((t) => t.id == themeId)) continue;
+        await tester.runAsync(() => app.prefs.setTheme(themeId));
+        Panels.playerSide.value = true;
+        Panels.lyricLines.value = true;
+        openNowPlaying(tester.element(find.byType(HomeShell)));
+        await settle();
+        expect(find.byType(NowPlayingScreen), findsOneWidget);
+        ok('Now Playing with lyric lines in $themeId');
+        if (wide) {
+          expect(find.byType(LyricLines), findsOneWidget, reason: 'lyric lines in the full player on a $name');
+          expect(find.text('Starlight running through the window'), findsOneWidget, reason: 'next line shows ($themeId)');
+          // The side column stays slim: well under half the window.
+          final side = find.byTooltip('Hide this panel');
+          expect(side, findsOneWidget);
+          await _preview(tester, '$name-$themeId-player');
+          await tester.tap(side);
+          await settle();
+          ok('side panel hidden in $themeId');
+          expect(find.byTooltip('Show Up next and Lyrics'), findsOneWidget);
+          await _preview(tester, '$name-$themeId-player-noside');
+        }
+        await tester.tap(find.byTooltip('Focus mode (F)'));
+        await settle();
+        expect(find.byType(FocusModeScreen), findsOneWidget);
+        ok('Focus mode in $themeId');
+        expect(find.byType(LyricLines), findsWidgets);
+        // Mouse moved: the controls show.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset(size.width / 2, size.height / 3));
+        await mouse.moveTo(Offset(size.width / 2 + 5, size.height / 3));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byTooltip('Leave focus (Esc)'), findsOneWidget);
+        await _preview(tester, '$name-$themeId-focus');
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(Panels.lyricLines.value, isFalse, reason: 'L turns lyric lines off');
+        ok('Focus without lines in $themeId');
+        await tester.pump(const Duration(seconds: 4)); // controls fade away
+        await tester.pump(const Duration(milliseconds: 400));
+        await _preview(tester, '$name-$themeId-focus-clean');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await mouse.removePointer();
+        await settle();
+        expect(find.byType(FocusModeScreen), findsNothing, reason: 'Esc leaves Focus');
+        Nav.root.currentState!.pop();
+        await settle();
+        ok('closing in $themeId');
+      }
+      Panels.playerSide.value = true;
+      Panels.lyricLines.value = false;
+      await tester.runAsync(() => app.prefs.setTheme(kThemes.first.id));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+}
+
+/// Saves the screen to `STARLOOM_PREVIEW/name.png` when that is set.
+Future<void> _preview(WidgetTester tester, String name) async {
+  final out = Platform.environment['STARLOOM_PREVIEW'];
+  if (out == null) return;
+  final view = tester.binding.renderViews.first;
+  final layer = view.debugLayer! as OffsetLayer;
+  await tester.runAsync(() async {
+    final img = await layer.toImage(Offset.zero & view.size);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    Directory(out).createSync(recursive: true);
+    File('$out/${name.replaceAll(' ', '-')}.png').writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
+/// The game's player without sound: notes what it was asked to play.
+class _FakeGuessAudio extends GuessAudio {
+  _FakeGuessAudio(super.main);
+
+  final List<(String, int, int)> played = [];
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<({int durationMs, List<double>? rms})> study(Song s) async => (durationMs: s.durationMs, rms: null);
+
+  @override
+  Future<void> play(Song s, int startMs, int lengthMs) async => played.add((s.id, startMs, lengthMs));
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {}
 }

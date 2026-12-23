@@ -1,8 +1,75 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+/// Files bigger than this are turned into JSON on a helper isolate, so a
+/// save never stalls a frame (the lyrics caches are megabytes: ~30 ms of
+/// encoding on the main thread each time). Small ones aren't worth the
+/// hop.
+const int _offThreadOver = 64 * 1024;
+
+/// [jsonEncode] that runs on a helper isolate for big data (a list or map
+/// with hundreds of entries). Copying the data over costs a few ms at
+/// most; encoding megabytes costs tens.
+Future<String> encodeJsonOffThread(Object? data, {bool? big}) {
+  big ??= (data is List && data.length > 200) || (data is Map && data.length > 200);
+  if (!big) return Future.value(jsonEncode(data));
+  return Isolate.run(() => jsonEncode(data), debugName: 'json encode');
+}
+
+/// Reads and decodes a JSON file on a helper isolate when it's big (the
+/// result comes back without a copy).
+Future<Object?> decodeJsonFileOffThread(String path) async {
+  final f = File(path);
+  if (await f.length() < _offThreadOver) return jsonDecode(await f.readAsString());
+  return Isolate.run(() => jsonDecode(File(path).readAsStringSync()), debugName: 'json decode');
+}
+
+/// A text log that's appended to without blocking: lines are queued and
+/// written by one async write at a time (the old way, a synchronous write
+/// per line, waited on the disk on the main thread). Past [maxBytes] the
+/// file is moved to [oldPath] (or emptied when there is none).
+class AppendLog {
+  AppendLog(this.path, {required this.maxBytes, this.oldPath});
+
+  final String path;
+  final int maxBytes;
+  final String? oldPath;
+
+  final StringBuffer _queue = StringBuffer();
+  Future<void>? _writing;
+
+  void add(String line) {
+    _queue.writeln(line);
+    _writing ??= _drain();
+  }
+
+  Future<void> _drain() async {
+    try {
+      while (_queue.isNotEmpty) {
+        final text = _queue.toString();
+        _queue.clear();
+        final f = File(path);
+        try {
+          if (await f.exists() && await f.length() > maxBytes) {
+            final old = oldPath;
+            if (old != null) {
+              await f.rename(old);
+            } else {
+              await f.writeAsString('');
+            }
+          }
+          await f.writeAsString(text, mode: FileMode.append);
+        } catch (_) {}
+      }
+    } finally {
+      _writing = null;
+    }
+  }
+}
 
 /// Small JSON-file store in the app's private support folder.
 class Storage {
@@ -23,7 +90,7 @@ class Storage {
     final f = _file(name);
     if (!await f.exists()) return null;
     try {
-      return jsonDecode(await f.readAsString());
+      return await decodeJsonFileOffThread(f.path);
     } catch (_) {
       return null; // corrupt file: start fresh rather than crash
     }
@@ -55,7 +122,7 @@ class Storage {
 
   Future<void> _writeNow(String name, Object? data) async {
     final f = _file(name);
-    final text = jsonEncode(data);
+    final text = await encodeJsonOffThread(data);
     for (var attempt = 0; attempt < 4; attempt++) {
       final tmp = File('${f.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
       try {

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Starloom · Music video</title>
+<!--
+  Starloom's music video page. While one of your own songs plays, the app
+  shows the song's official music video here, MUTED, in step with the song
+  (your own file stays the sound). It only uses YouTube's own embedded
+  player (IFrame Player API): the app tells it which video and where the
+  song is (window.starloom.sync), and it hears back the video's state.
+  Nothing here downloads, records or blocks anything.
+
+  Kept separate from player.html (YouTube songs with sound) so neither
+  can break the other.
+-->
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#wrap{position:fixed;inset:0}
+#wrap iframe,#wrap>div{width:100%;height:100%;border:0;display:block;pointer-events:none}
+</style></head><body>
+<div id="wrap"><div id="ytp"></div></div>
+<script>
+(function(){
+// --- talking to the app -------------------------------------------------
+const outbox=[];let bridge=false;
+function canTell(){return !!(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler)}
+function send(o){try{window.flutter_inappwebview.callHandler('starloomMv',o)}catch(e){}}
+function flush(){if(!canTell())return;bridge=true;while(outbox.length)send(outbox.shift())}
+window.addEventListener('flutterInAppWebViewPlatformReady',flush);
+setInterval(()=>{if(!bridge&&outbox.length)flush()},500);
+function tell(o){if(bridge||canTell()){flush();send(o)}else{outbox.push(o);if(outbox.length>50)outbox.shift()}}
+
+// --- state ----------------------------------------------------------------
+// L: the app's last word: {v, pos (ms of the song), at (Date.now() when the
+// song was at pos), playing, off (ms the video runs ahead of the song)}.
+let P=null,ready=false,cur=null,err=null,L=null,shown=null;
+let seekAt=0,learning=false,lead=0.15,rate=1,up=1.25,down=0.75,custom=false;
+let ct=0,ctAt=0;          // the player's last reported time, and when it changed
+const sentDur={};
+
+function make(v){
+ const f=document.createElement('iframe');
+ const p=new URLSearchParams({enablejsapi:'1',playsinline:'1',controls:'0',disablekb:'1',rel:'0',modestbranding:'1',iv_load_policy:'3',fs:'0',mute:'1',origin:location.origin,widget_referrer:location.origin+location.pathname});
+ f.src='https://www.youtube.com/embed/'+v+'?'+p.toString();
+ f.setAttribute('referrerpolicy','strict-origin-when-cross-origin');
+ f.setAttribute('allow','autoplay; encrypted-media');
+ f.setAttribute('title','YouTube video player');f.id='ytp';
+ document.getElementById('ytp').replaceWith(f);
+ cur=v;
+ P=new YT.Player('ytp',{events:{
+  onReady:()=>{ready=true;try{P.mute()}catch(e){}rates();tell({type:'ready',v:cur});loop()},
+  onStateChange:e=>{if(e.data===1)learn();dur();tell({type:'state',v:cur,state:e.data})},
+  onError:e=>{err=cur;tell({type:'error',v:cur,code:Number(e.data)})},
+  onPlaybackRateChange:e=>{rate=Number(e.data)||1}}});
+}
+
+// Speeds for small catch-ups: the closest ones to 1 this player allows.
+function rates(){
+ try{const r=P.getAvailablePlaybackRates()||[];
+  const a=r.filter(x=>x>1).sort((x,y)=>x-y),b=r.filter(x=>x<1).sort((x,y)=>y-x);
+  if(a.length)up=a[0];if(b.length)down=b[0];
+  // Newer players take any speed: then nudge gently.
+  P.setPlaybackRate(1.05);setTimeout(()=>{try{if(Math.abs(P.getPlaybackRate()-1.05)<0.001){custom=true;up=1.05;down=0.95}P.setPlaybackRate(1);rate=1}catch(e){}},400);
+ }catch(e){}
+}
+function setRate(r){if(r===rate)return;rate=r;try{P.setPlaybackRate(r)}catch(e){}}
+function dur(){if(!ready||!cur||err===cur||sentDur[cur])return;let d=0;try{d=P.getDuration()||0}catch(e){}if(d>0){sentDur[cur]=1;tell({type:'duration',v:cur,ms:Math.round(d*1000)})}}
+
+// Where the video should be now, in seconds.
+function want(){return ((L.pos||0)+(L.playing?Date.now()-(L.at||Date.now()):0)+(L.off||0))/1000}
+// Where it is now: YouTube reports its time a few times a second, so move
+// the last report on by the time since.
+function now(ps){
+ let t=0;try{t=P.getCurrentTime()||0}catch(e){}
+ const n=Date.now();
+ if(t!==ct){ct=t;ctAt=n}
+ return ps===1?ct+(n-ctAt)/1000*rate:ct}
+// After a seek: how far off it landed, so the next one aims better.
+function learn(){if(!learning||!L||!L.playing)return;setTimeout(()=>{if(!learning)return;let ps=-1;try{ps=P.getPlayerState()}catch(e){}if(ps!==1)return;const miss=want()-now(1);if(Math.abs(miss)<2)lead=Math.max(0,Math.min(1.5,lead+miss*0.6));learning=false},350)}
+function seek(t){learning=L&&L.playing;try{P.seekTo(Math.max(0,t),true)}catch(e){}seekAt=Date.now();setRate(1)}
+
+function loop(){
+ if(!ready||!L)return;
+ if(!L.v){try{P.pauseVideo()}catch(e){}return}
+ if(L.v!==cur){cur=L.v;err=null;shown=null;seekAt=Date.now();learning=false;ct=0;ctAt=Date.now();
+  const t=Math.max(0,want());
+  try{if(L.playing)P.loadVideoById({videoId:L.v,startSeconds:t});else P.cueVideoById({videoId:L.v,startSeconds:t});P.mute()}catch(e){}return}
+ if(err===cur)return;
+ dur();
+ let ps=-1;try{ps=P.getPlayerState()}catch(e){}
+ const t=want(),d=(()=>{try{return P.getDuration()||0}catch(e){return 0}})();
+ // Before the video starts (the song has an intro the video doesn't) or
+ // after it ends: hold the first / last frame.
+ if(t<0){if(ps===1||ps===3)P.pauseVideo();if(now(ps)>0.4&&Date.now()-seekAt>800)seek(0);return}
+ if(d>0&&t>=d-0.25){if(ps===1)P.pauseVideo();return}
+ if(!L.playing){
+  setRate(1);if(ps===1||ps===3)P.pauseVideo();
+  if(ps===2||ps===5||ps===-1){const c=now(ps);if(Math.abs(c-t)>0.3&&Date.now()-seekAt>700)seek(t);else if(ps===2&&shown!==cur&&Math.abs(c-t)<0.3){shown=cur;tell({type:'aligned',v:cur})}}
+  return}
+ if(ps!==1){if(ps!==3){try{P.mute();P.playVideo()}catch(e){}}return}
+ const c=now(ps),diff=t-c; // > 0: the video is behind the song
+ if(Math.abs(diff)>(custom?1.0:0.6)){if(Date.now()-seekAt>1500)seek(t+lead);return}
+ if(Math.abs(diff)>(custom?0.06:0.08))setRate(diff>0?up:down);
+ else if(Math.abs(diff)<(custom?0.02:0.03))setRate(1);
+ if(shown!==cur&&Math.abs(diff)<0.3){shown=cur;tell({type:'aligned',v:cur})}
+}
+setInterval(loop,120);
+// Notice YouTube's time reports soon after they come, so the guess of
+// where the video is stays within a few hundredths of a second.
+setInterval(()=>{if(ready&&P&&!err){let ps=-1;try{ps=P.getPlayerState()}catch(e){}now(ps)}},25);
+
+function sync(st){
+ const first=!L;L=st||{};
+ if(!L.v)return;
+ if(!P&&window.YT&&YT.Player)make(L.v);
+ if(!first)loop();
+}
+window.starloom={sync:sync,version:1,mv:true};
+window.onYouTubeIframeAPIReady=()=>{if(L&&L.v&&!P)make(L.v);tell({type:'api'})};
+const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>tell({type:'error',v:null,code:-1});document.head.appendChild(s);
+tell({type:'page',version:1});
+})();
+</script></body></html>

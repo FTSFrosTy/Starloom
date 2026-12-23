@@ -7,7 +7,9 @@ import '../models/models.dart';
 import '../services/auto_lyrics.dart';
 import '../services/online_lyrics.dart';
 import '../services/app_scope.dart';
+import '../services/spotify_api.dart';
 import '../services/updater.dart';
+import '../services/music_videos.dart';
 import '../services/youtube_account.dart';
 import '../services/youtube_search.dart';
 import '../scenes/scene.dart';
@@ -21,6 +23,7 @@ import '../widgets/visualizer.dart';
 import '../widgets/youtube_panel.dart';
 import '../widgets/youtube_picker.dart';
 import 'home_shell.dart';
+import 'spotify_screen.dart';
 import 'sync_screen.dart';
 import 'watch_screen.dart';
 import '../widgets/likes_backups.dart';
@@ -279,6 +282,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 10),
                       const _YouTubeAccountRow(),
+                      const _MusicVideosRow(),
                       const SizedBox(height: 10),
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         ClayButton(
@@ -305,6 +309,34 @@ class SettingsScreen extends StatelessWidget {
                       Text(
                         'No ads needs YouTube Premium: sign in with a Premium account and YouTube songs play ad-free. Without it, YouTube plays its usual ads.',
                         style: TextStyle(color: Clay.ash, fontSize: 12.5),
+                      ),
+                    ]);
+                  },
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Spotify',
+              seed: 1012,
+              children: [
+                ListenableBuilder(
+                  listenable: SpotifyAccount.instance,
+                  builder: (context, _) {
+                    final a = SpotifyAccount.instance;
+                    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(
+                        a.signedIn
+                            ? 'Linked as ${a.name ?? 'you'}. Copy your playlists exactly and play their Spotify songs through your Spotify app.'
+                            : 'Link your Spotify to copy your playlists exactly (local files included) and play the Spotify songs in them here. Needs Spotify Premium.',
+                        style: Clay.book(14),
+                      ),
+                      const SizedBox(height: 10),
+                      ClayButton(
+                        label: a.signedIn ? 'Spotify playlists' : 'Link Spotify',
+                        icon: Icons.link_rounded,
+                        color: a.signedIn ? Clay.plum : Clay.moss,
+                        seed: 36,
+                        onTap: () => Nav.push(const SpotifyScreen()),
                       ),
                     ]);
                   },
@@ -775,6 +807,33 @@ class ThemePicker extends StatelessWidget {
           ]),
         ],
       ],
+    );
+  }
+}
+
+/// Music videos with your own songs (muted, in step; your file is the sound).
+class _MusicVideosRow extends StatelessWidget {
+  const _MusicVideosRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final mv = MusicVideos.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([mv, YouTubeSearch.instance]),
+      builder: (context, _) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        activeThumbColor: Clay.candle,
+        title: Text('Music videos with songs', style: TextStyle(color: Clay.bone)),
+        subtitle: Text(
+          YouTubeSearch.instance.hasKey
+              ? 'When a song has an official music video (from the artist\'s own YouTube channel), it plays muted in place of the record, '
+                  'in step with your song. Leaks and other versions never get one. Tap the video for the big spotlight view.'
+              : 'Needs YouTube search turned on (below) to find the videos. You can still pick a video for a song yourself.',
+          style: TextStyle(color: Clay.ash, fontSize: 12.5),
+        ),
+        value: mv.enabled,
+        onChanged: (v) => mv.setEnabled(v),
+      ),
     );
   }
 }

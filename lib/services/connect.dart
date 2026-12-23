@@ -12,6 +12,7 @@ import 'library.dart';
 import 'player_service.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'spotify_tracks.dart';
 import 'youtube_tracks.dart';
 
 /// What the other Starloom device (PC <-> phone) is up to.
@@ -503,7 +504,7 @@ class ConnectService extends ChangeNotifier {
   Map<String, Object?> _describe(Song s) {
     // Your own YouTube songs go over as the video, not the silent track
     // they play against.
-    if (YouTubeTracks.videoOf(s) != null) {
+    if (YouTubeTracks.videoOf(s) != null || spTrackOf(s.id) != null) {
       return RemoteSong(s.id, s.title, s.artist, s.album, s.durationMs, 0, '').toJson();
     }
     final sep = s.id.indexOf('::');
@@ -529,7 +530,9 @@ class ConnectService extends ChangeNotifier {
     final kept = <bool>[];
     for (final e in (j['songs'] as List?) ?? const []) {
       final r = RemoteSong.fromJson((e as Map).cast<String, Object?>());
-      final mine = byKey[r.key] ?? await YouTubeTracks.instance.songFromHandoff(r.key, r.title, r.artist, r.durationMs);
+      final mine = byKey[r.key] ??
+          await YouTubeTracks.instance.songFromHandoff(r.key, r.title, r.artist, r.durationMs) ??
+          await SpotifyTracks.instance.songFromHandoff(r.key, r.title, r.artist, r.durationMs);
       if (mine != null) {
         list.add(mine);
         kept.add(true);
