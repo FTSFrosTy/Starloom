@@ -18,7 +18,9 @@ jobs:
   test:
     name: Unit tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The scene/theme tests draw shaders in software and take ~12-14 min
+    # with every feature together.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
