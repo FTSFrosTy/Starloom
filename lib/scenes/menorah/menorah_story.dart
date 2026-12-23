@@ -526,7 +526,7 @@ class MenorahStory {
     for (var i = 0; i < starPoints; i++) {
       final o = i * _w;
       final from = _star[o + 2].toInt(), late = _star[o + 3], sway = _star[o + 4], tip = _star[o + 5];
-      final u = ((t - 0.07 * candleX(from).abs() - 0.40 * late) / 1.45).clamp(0.0, 1.0);
+      final u = ((t - 0.07 * candleX(from).abs() - 0.30 * late) / 1.40).clamp(0.0, 1.0);
       if (u <= 0) continue;
       final e = u * u * (3 - 2 * u);
       final sx = candleX(from), sy = candleY(from) + 0.7;
@@ -544,7 +544,7 @@ class MenorahStory {
       final a = math.min(1.0, u * 9) * (1 - gone) * tw;
       final near = _smooth(0.7, 1.0, u);
       // Gold on the way, whiter as it becomes a star.
-      _put(p.dx, p.dy, unit * (0.115 + 0.03 * sway.abs() + 0.10 * tip) * (1.25 - 0.25 * near), near > 0.5 ? 0xFFEFD2 : 0xFFCB82, a * (0.80 + 0.2 * f.kick * f.play));
+      _put(p.dx, p.dy, unit * (0.085 + 0.07 * sway * sway + 0.12 * tip) * (1.25 - 0.25 * near), near > 0.5 ? 0xFFEFD2 : 0xFFCB82, a * (0.80 + 0.2 * f.kick * f.play));
       if (tip > 0) {
         _put(p.dx, p.dy, unit * 0.95, 0xFFC27A, 0.50 * shine * (0.85 + 0.15 * tw));
       } else if (i % 3 == 0) {
