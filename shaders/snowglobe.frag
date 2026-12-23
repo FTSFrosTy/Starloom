@@ -28,6 +28,7 @@ uniform vec4 uFx;      // tap glint age, its strength, pointer presence, fire
 uniform vec4 uBake;    // village picture's top; the stand's half width, top, bottom
 
 uniform vec4 uDust;    // drift x, y of the finest snow, how much, streaking
+uniform float uHere;   // 0 ... 1: the village and the stand fade in
 
 uniform sampler2D uBase;  // moonlit colours
 uniform sampler2D uLa;    // light amounts of houses 0..2
@@ -223,6 +224,7 @@ void main() {
     c = mix(c, sky, inside);
     if (tc.y > 0.0 && tc.y < 1.0) {
       vec4 bs = texture(uBase, tc);
+      bs *= uHere;
       vec4 ex = texture(uExtra, tc);
       vec3 la = texture(uLa, tc).rgb, lb = texture(uLb, tc).rgb, lc = texture(uLc, tc).rgb;
       la *= la * 4.0;
@@ -320,7 +322,7 @@ void main() {
   // The stand in front, its foot on the table, the globe resting in it.
   vec2 ft = vec2((p.x + uBake.y) / (2.0 * uBake.y), (uBake.z - p.y) / (uBake.z - uBake.w));
   if (ft.x > 0.0 && ft.x < 1.0 && ft.y > 0.0 && ft.y < 1.0) {
-    vec4 f = texture(uFoot, ft);
+    vec4 f = texture(uFoot, ft) * uHere;
     if (f.a > 0.0) {
       vec3 w = toLin(f.rgb / max(f.a, 0.02));
       // Firelight breathes on it; the village glows on the collar.

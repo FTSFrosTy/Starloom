@@ -19,6 +19,20 @@ abstract final class EvergreenProps {
   static ui.Image get bell => _bell ??= _drawBell();
   static ui.Image get branch => _branch ??= _drawBranch();
 
+  /// Makes one that is missing (or [all]). True when nothing is.
+  static bool next({bool all = false}) {
+    if (_branch == null) {
+      branch;
+    } else if (_cane == null) {
+      cane;
+    } else if (_bell == null) {
+      bell;
+    } else {
+      return true;
+    }
+    return all ? next(all: true) : _bell != null;
+  }
+
   static (double, double, double) _norm(double x, double y, double z) {
     final l = math.sqrt(x * x + y * y + z * z) + 1e-9;
     return (x / l, y / l, z / l);

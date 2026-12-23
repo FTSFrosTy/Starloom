@@ -126,7 +126,7 @@ class SnowGlobeScene extends Scene {
   // ---- every frame -----------------------------------------------------------
   void _begin(SceneFrame f) {
     _begun = true;
-    snow.ground(GlobeArt.now.data);
+    snow.ground(GlobeArt.best!.data);
     snow.prime(0.55);
     _kicks = f.kicks;
     _snares = f.snares;
@@ -162,11 +162,65 @@ class SnowGlobeScene extends Scene {
     snow.count = (_g.r * 7.6).round().clamp(420, SnowSim.max);
   }
 
+  // ---- its pictures ----------------------------------------------------------
+  bool _held = false;
+  GlobeArt? _art, _artWas; // shown now; fading out
+  final SoftStart _in = SoftStart(0.9), _swap = SoftStart(0.8);
+  List<ui.Image>? _mix;
+  static ui.Image? _clear;
+
+  @override
+  bool prepare(ui.Size size, ui.Size target) {
+    if (!_held) {
+      _held = true;
+      GlobeArt.hold();
+    }
+    GlobeArt.start();
+    if (size.width > 0) GlobeArt.want(GlobePlace.of(size).r * target.width / size.width);
+    final best = GlobeArt.best;
+    if (!identical(best, _art)) {
+      if (_art == null) {
+        _in.begin();
+      } else {
+        // From the coarse village to the sharp one.
+        _artWas = _art;
+        _swap.begin();
+      }
+      _art = best;
+    }
+    if (_artWas != null && _swap.done) {
+      _artWas = null;
+      _dropMix();
+    }
+    if (scenesAtOnce) return true;
+    return _begun && _in.done && _artWas == null && !GlobeArt.coming && !StreetArt.coming;
+  }
+
+  void _dropMix() {
+    _mix?.forEach((i) => i.dispose());
+    _mix = null;
+  }
+
+  @override
+  void release() {
+    if (!_held) return;
+    _held = false;
+    _art = _artWas = null;
+    _dropMix();
+    _in.reset();
+    _strip.release();
+    GlobeArt.letGo();
+  }
+
   @override
   void step(SceneFrame f, ui.Size size) {
     if (size.isEmpty || !size.width.isFinite || !size.height.isFinite) return;
     if (size != _size) _layout(size);
-    if (!_begun) _begin(f);
+    if (!_begun) {
+      // An empty globe until the village is there.
+      if (GlobeArt.best == null) return;
+      _begin(f);
+    }
     final dt = f.dt.isFinite ? f.dt.clamp(0.0, 0.05) : 0.0, play = f.play.clamp(0.0, 1.0);
     _touch(f, dt);
 
@@ -280,7 +334,7 @@ class SnowGlobeScene extends Scene {
   static double _ramp(double a, double b, double v) => ((v - a) / (b - a)).clamp(0.0, 1.0);
 
   void _puff(int house, {double age = 0}) {
-    final spots = GlobeArt.now.data.houses;
+    final spots = GlobeArt.best!.data.houses;
     final h = spots.firstWhere((s) => s.group == house);
     final i = _nextPuff;
     _nextPuff = (_nextPuff + 1) % _puffs;
@@ -328,7 +382,7 @@ class SnowGlobeScene extends Scene {
   }
 
   void _tapAt(ui.Offset pos) {
-    final d = GlobeArt.now.data;
+    final d = GlobeArt.best!.data;
     final (gx, gy) = toGlobe(pos);
     // Houses: nearest first, never a smaller target than a fingertip.
     HouseSpot? hit;
@@ -398,8 +452,8 @@ class SnowGlobeScene extends Scene {
     if (!size.isEmpty && (size.width / size.height - _size.width / math.max(1, _size.height)).abs() > 0.03 * size.width / size.height) _layout(size);
     final k = _size.width > 0 ? size.width / _size.width : 1.0;
     void put(double v) => shader.setFloat(i++, v.isFinite ? v : 0);
-    GlobeArt.want(_g.r * k);
-    final art = GlobeArt.now;
+    if (scenesAtOnce) prepare(_size, size);
+    final here = _in.value;
     put(_g.x * k);
     put((_g.y - bob * _g.r) * k);
     put(_g.r * k);
@@ -409,12 +463,12 @@ class SnowGlobeScene extends Scene {
     put(_px);
     put(_py);
     for (var h = 0; h < 8; h++) {
-      put(lit[h]);
+      put(lit[h] * here);
     }
-    put(tree);
-    put(lamps);
-    put(aurora);
-    put(glow);
+    put(tree * here);
+    put(lamps * here);
+    put(aurora * here);
+    put(glow * here);
     put(_glintA);
     put(_glint);
     put(_tapX);
@@ -431,14 +485,25 @@ class SnowGlobeScene extends Scene {
     put(_dustY);
     put(0.28 + 0.52 * snow.wild);
     put(((snow.spin.abs() - 0.7) * 0.4).clamp(0.0, 1.0));
-    const q = ui.FilterQuality.low;
-    shader
-      ..setImageSampler(0, art.base, filterQuality: q)
-      ..setImageSampler(1, art.lightA, filterQuality: q)
-      ..setImageSampler(2, art.lightB, filterQuality: q)
-      ..setImageSampler(3, art.lightC, filterQuality: q)
-      ..setImageSampler(4, art.extra, filterQuality: q)
-      ..setImageSampler(5, art.foot, filterQuality: q);
+    put(here);
+    var im = _art?.images;
+    final was = _artWas;
+    if (im != null && was != null) {
+      _dropMix();
+      im = _mix = was.mixed(_art!, _swap.value);
+    }
+    for (var k = 0; k < 6; k++) {
+      shader.setImageSampler(k, im?[k] ?? (_clear ??= _nothing()), filterQuality: ui.FilterQuality.low);
+    }
+  }
+
+  static ui.Image _nothing() {
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec);
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(1, 1);
+    pic.dispose();
+    return img;
   }
 
   @override
@@ -452,6 +517,7 @@ class SnowGlobeScene extends Scene {
   // Streaks of the quick flakes: line ends, how many numbers are used.
   final Float32List _streaks = Float32List(SnowSim.max * 4);
   int _lines = 0;
+  final ui.Paint _streak = ui.Paint()..strokeCap = ui.StrokeCap.round;
 
   static const List<int> _bulbColors = [0xFFC566, 0xFF5A48, 0x6FD48A, 0xFFB04A, 0x7FB4FF, 0xFFD98A];
 
@@ -459,7 +525,10 @@ class SnowGlobeScene extends Scene {
   void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
     if (!_begun || size.isEmpty) return;
     if (size != _size) _layout(size);
-    final d = GlobeArt.now.data, r = _g.r, a = _snowBatch..clear(), b = _lightBatch..clear();
+    final art = _art ?? (scenesAtOnce ? GlobeArt.best : null), here = _in.value;
+    if (art == null || here <= 0) return;
+    final d = art.data, r = _g.r, a = _snowBatch..clear(), b = _lightBatch..clear();
+    a.strength = b.strength = here;
     final cr = math.cos(rock), sr = math.sin(rock), oy = _g.y - (_pivot + bob) * r;
     final dw = d.w, dh = d.h, dr = d.r;
 
@@ -579,10 +648,9 @@ class SnowGlobeScene extends Scene {
       canvas.drawRawPoints(
         ui.PointMode.lines,
         Float32List.sublistView(_streaks, 0, _lines),
-        ui.Paint()
-          ..color = const ui.Color(0x3DCFE0FF)
-          ..strokeWidth = math.max(0.9, r * 0.0040)
-          ..strokeCap = ui.StrokeCap.round,
+        _streak
+          ..color = ui.Color.fromRGBO(0xCF, 0xE0, 0xFF, 0x3D / 255 * here)
+          ..strokeWidth = math.max(0.9, r * 0.0040),
       );
     }
     b.draw(canvas, ui.BlendMode.plus);

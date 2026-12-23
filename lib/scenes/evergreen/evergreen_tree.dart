@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
+import '../scene.dart' show scenesAtOnce;
 import 'evergreen_ornaments.dart';
 
 /// Everything in the tree is measured in "tree units": 1 = the square root of
@@ -72,30 +77,61 @@ class _Mesh {
 
 /// The fir tree, drawn once per size into images the shader lights live:
 ///
-/// * [base]: how much room light each needle catches, which way it points
+/// * base: how much room light each needle catches, which way it points
 ///   (its angle, 0 … pi) and how white it is (snow, bulbs).
-/// * [lightA], [lightB], [lightC]: how much light every needle gets from each
+/// * lightA, lightB, lightC: how much light every needle gets from each
 ///   of the 8 families of fairy lights (square root, one family a channel),
 ///   worked out needle by needle, and in the last channel its depth
 ///   (0 the room, 1 nearest).
-/// * [glow]: a tiny, soft, full-colour picture of the lights, for bloom and
+/// * glow: a tiny, soft, full-colour picture of the lights, for bloom and
 ///   for what the ornaments mirror.
 class EvergreenTree {
-  EvergreenTree._(this.width, this.height, this.extent);
+  EvergreenTree._(this.width, this.height, this.images);
 
-  /// Pixels the images were made for, and the scene's span in tree units.
+  /// Pixels the images were made for.
   final int width, height;
-  final ui.Size extent;
-  late final ui.Image base, lightA, lightB, lightC, glow;
-  final List<FairyLight> lights = [];
-  int needles = 0;
 
-  List<ui.Image> get images => [base, lightA, lightB, lightC, glow];
+  /// base, lightA, lightB, lightC, glow.
+  final List<ui.Image> images;
+
+  List<ui.Image>? _small;
+
+  /// The images for a shader [w] pixels wide. When that is much less than
+  /// they were made for (a slow machine, see quality.dart), smaller copies,
+  /// so fine needles don't flicker.
+  List<ui.Image> at(int w) {
+    final k = w / width;
+    if (k > 0.8) {
+      _dropSmall();
+      return images;
+    }
+    final want = math.max(1, w), had = _small;
+    if (had != null && had.first.width == want) return had;
+    _dropSmall();
+    final h = math.max(1, (height * k).round());
+    return _small = [for (final i in images.take(4)) _shrink(i, want, h, ui.FilterQuality.low), images[4]];
+  }
+
+  void _dropSmall() {
+    _small?.take(4).forEach((i) => i.dispose());
+    _small = null;
+  }
 
   void dispose() {
+    _dropSmall();
     for (final i in images) {
       i.dispose();
     }
+  }
+
+  static ui.Image _shrink(ui.Image from, int w, int h, ui.FilterQuality q) {
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawImageRect(
+        from, ui.Rect.fromLTWH(0, 0, from.width * 1.0, from.height * 1.0), ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0), ui.Paint()..filterQuality = q);
+    final pic = rec.endRecording();
+    final out = pic.toImageSync(w, h);
+    pic.dispose();
+    return out;
   }
 
   static int _b(double v) => v <= 0 ? 0 : (v >= 1 ? 255 : (v * 255).round());
@@ -122,52 +158,92 @@ class EvergreenTree {
     return out;
   }
 
-  static EvergreenTree build(int w, int h) {
-    w = math.max(1, w);
-    h = math.max(1, h);
-    final e = treeExtent(ui.Size(w.toDouble(), h.toDouble()));
-    final t = EvergreenTree._(w, h, e);
-    t.lights.addAll(placeLights(e));
+}
+
+/// Makes an [EvergreenTree] without holding up the app: the needles are grown
+/// in an isolate, then the images are drawn one a frame. [glow] is there at
+/// once, and with it a soft picture of the lights.
+class TreeMaker {
+  TreeMaker(int w, int h)
+      : width = math.max(1, w),
+        height = math.max(1, h) {
+    extent = treeExtent(ui.Size(width.toDouble(), height.toDouble()));
+    lights = EvergreenTree.placeLights(extent);
+    glow = _glowImage();
     // Little pictures (the settings card) get fewer, thicker needles.
-    final small = math.max(w, h) < 420;
-    final detail = small ? 0.5 : 1.0;
-    final px = 1 / math.sqrt(w * h.toDouble()); // one pixel in tree units
-    final g = _Grower(t, detail, math.max(0.0021, px * 0.9));
-    g.grow();
-    t.needles = g.count;
-
-    final ss = small ? 3 : 2;
-    final k = w * ss / e.width, ky = h * ss / e.height;
-    final paint = ui.Paint();
-    ui.Image image(int which) {
-      final rec = ui.PictureRecorder();
-      final c = ui.Canvas(rec);
-      c.drawColor(const ui.Color(0xFF000000), ui.BlendMode.src);
-      c.scale(k, ky);
-      if (which > 0) g.bokeh(c, which);
-      for (final m in g.meshes) {
-        m.draw(c, which, paint);
-      }
-      if (which > 0) g.halos(c, which);
-      final pic = rec.endRecording();
-      final big = pic.toImageSync(w * ss, h * ss);
-      pic.dispose();
-      final rec2 = ui.PictureRecorder();
-      ui.Canvas(rec2).drawImageRect(big, ui.Rect.fromLTWH(0, 0, w * ss * 1.0, h * ss * 1.0), ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
-          ui.Paint()..filterQuality = small ? ui.FilterQuality.medium : ui.FilterQuality.low);
-      final pic2 = rec2.endRecording();
-      final out = pic2.toImageSync(w, h);
-      pic2.dispose();
-      big.dispose();
-      return out;
+    final px = 1 / math.sqrt(width * height.toDouble()); // one pixel in tree units
+    final detail = _small ? 0.5 : 1.0, needle = math.max(0.0021, px * 0.9);
+    if (scenesAtOnce) {
+      _meshes = _grow(extent.width, extent.height, lights, detail, needle);
+    } else {
+      unawaited(_growAway(extent.width, extent.height, lights, detail, needle).then((m) {
+        if (!_dropped) _meshes = m;
+      }));
     }
+  }
 
-    t.base = image(0);
-    t.lightA = image(1);
-    t.lightB = image(2);
-    t.lightC = image(3);
-    t.glow = t._glowImage();
-    return t;
+  final int width, height;
+  late final ui.Size extent;
+  late final List<FairyLight> lights;
+  late final ui.Image glow;
+  List<_Mesh>? _meshes;
+  final List<ui.Image> _images = [];
+  bool _dropped = false;
+
+  bool get _small => math.max(width, height) < 420;
+
+  static List<_Mesh> _grow(double w, double h, List<FairyLight> lights, double detail, double needle) =>
+      (_Grower(ui.Size(w, h), lights, detail, needle)..grow()).meshes;
+
+  static Future<List<_Mesh>> _growAway(double w, double h, List<FairyLight> lights, double detail, double needle) async {
+    try {
+      return await Isolate.run(() => _grow(w, h, lights, detail, needle));
+    } catch (e) {
+      debugPrint('Under the Tree: growing it here instead: $e');
+      return _grow(w, h, lights, detail, needle);
+    }
+  }
+
+  /// Draws the next image; the tree once all are there.
+  EvergreenTree? next() {
+    final m = _meshes;
+    if (m == null || _dropped) return null;
+    _images.add(_image(m, _images.length));
+    if (_images.length < 4) return null;
+    _dropped = true;
+    _meshes = null;
+    return EvergreenTree._(width, height, [..._images, glow]);
+  }
+
+  /// Not wanted any more (does nothing once the tree is made).
+  void drop() {
+    if (_dropped) return;
+    _dropped = true;
+    _meshes = null;
+    glow.dispose();
+    for (final i in _images) {
+      i.dispose();
+    }
+  }
+
+  ui.Image _image(List<_Mesh> meshes, int which) {
+    final ss = _small ? 3 : 2;
+    final rec = ui.PictureRecorder();
+    final c = ui.Canvas(rec);
+    c.drawColor(const ui.Color(0xFF000000), ui.BlendMode.src);
+    c.scale(width * ss / extent.width, height * ss / extent.height);
+    if (which > 0) _bokeh(c, which);
+    final paint = ui.Paint();
+    for (final m in meshes) {
+      m.draw(c, which, paint);
+    }
+    if (which > 0) _halos(c, which);
+    final pic = rec.endRecording();
+    final big = pic.toImageSync(width * ss, height * ss);
+    pic.dispose();
+    final out = EvergreenTree._shrink(big, width, height, _small ? ui.FilterQuality.medium : ui.FilterQuality.low);
+    big.dispose();
+    return out;
   }
 
   ui.Image _glowImage() {
@@ -189,17 +265,52 @@ class EvergreenTree {
     pic.dispose();
     return img;
   }
+  static ui.Color _channel(int family, double v) => switch (family % 3) {
+        0 => ui.Color.from(alpha: 1, red: v, green: 0, blue: 0),
+        1 => ui.Color.from(alpha: 1, red: 0, green: v, blue: 0),
+        _ => ui.Color.from(alpha: 1, red: 0, green: 0, blue: v),
+      };
+
+  /// The air glowing round every bulb.
+  void _halos(ui.Canvas c, int which) {
+    final p = ui.Paint()..blendMode = ui.BlendMode.plus;
+    for (final l in lights) {
+      if (l.family ~/ 3 != which - 1) continue;
+      final at = ui.Offset(l.x, l.y);
+      const r = 0.05;
+      p.shader = ui.Gradient.radial(at, r, [
+        for (final v in const [0.55, 0.30, 0.15, 0.06, 0.0]) _channel(l.family, v),
+      ], const [0, 0.16, 0.36, 0.65, 1]);
+      c.drawCircle(at, r, p);
+    }
+  }
+
+  /// Far lights in the room behind, out of focus.
+  void _bokeh(ui.Canvas c, int which) {
+    final e = extent;
+    final r = math.Random(23);
+    final p = ui.Paint()..blendMode = ui.BlendMode.plus;
+    for (var i = 0; i < 26; i++) {
+      final at = ui.Offset(r.nextDouble() * e.width, r.nextDouble() * e.height);
+      final rad = 0.018 + 0.03 * r.nextDouble();
+      final v = 0.14 + 0.18 * r.nextDouble();
+      final fam = const [0, 2, 4, 6, 0, 1, 4, 5][i % 8];
+      if (fam ~/ 3 != which - 1) continue;
+      p.shader = ui.Gradient.radial(at, rad, [_channel(fam, v * 0.8), _channel(fam, v), _channel(fam, v * 1.15), _channel(fam, 0)], const [0, 0.75, 0.9, 1]);
+      c.drawCircle(at, rad, p);
+    }
+  }
 }
 
 /// Grows the branches: fronds of twigs, each twig a comb of needles.
 class _Grower {
-  _Grower(this.t, this.detail, this.width);
+  _Grower(this.extent, this.lights, this.detail, this.width);
 
-  final EvergreenTree t;
+  final ui.Size extent;
+  final List<FairyLight> lights;
   final double detail, width;
   final List<_Mesh> meshes = [];
   final math.Random rnd = math.Random(7);
-  int count = 0;
   final List<FairyLight> _near = [];
 
   _Mesh get _m {
@@ -214,7 +325,7 @@ class _Grower {
       0.5 + 0.25 * math.sin(x * 7.1 + 1.3 * math.sin(y * 5.3)) + 0.25 * math.sin(y * 9.7 + 1.7 * math.sin(x * 6.1 + 2));
 
   void grow() {
-    final e = t.extent;
+    final e = extent;
     final w = e.width, h = e.height;
     // Deep inside: dim, bluish branches at all angles, with gaps where the
     // room shows.
@@ -251,7 +362,7 @@ class _Grower {
     // Each bulb is drawn after about three quarters of the fronds round it,
     // so a few needles always cross in front.
     final after = List<List<FairyLight>>.generate(fronds.length + 1, (_) => []);
-    for (final l in t.lights) {
+    for (final l in lights) {
       final hits = <int>[];
       for (var i = 0; i < fronds.length; i++) {
         final f = fronds[i];
@@ -318,7 +429,7 @@ class _Grower {
     _near.clear();
     final mx = x + math.cos(ang) * len / 2, my = y + math.sin(ang) * len / 2;
     final reach = len / 2 + 0.2;
-    for (final l in t.lights) {
+    for (final l in lights) {
       final dx = l.x - mx, dy = l.y - my;
       if (dx * dx + dy * dy < reach * reach) _near.add(l);
     }
@@ -394,9 +505,8 @@ class _Grower {
   }
 
   void _needle(double x, double y, double a, double l, double z, double shade, double snow) {
-    final e = t.extent;
+    final e = extent;
     if (x < -0.03 || y < -0.03 || x > e.width + 0.03 || y > e.height + 0.03) return;
-    count++;
     final dx = math.cos(a), dy = math.sin(a);
     final hw = width * (0.55 + 0.25 * rnd.nextDouble()) * (1 + 0.5 * snow);
     final ex = x + dx * l, ey = y + dy * l;
@@ -455,42 +565,6 @@ class _Grower {
     }
     for (var i = 0; i < n; i++) {
       m.tri(o, o + 1 + i, o + 1 + (i + 1) % n);
-    }
-  }
-
-  static ui.Color _channel(int family, double v) => switch (family % 3) {
-        0 => ui.Color.from(alpha: 1, red: v, green: 0, blue: 0),
-        1 => ui.Color.from(alpha: 1, red: 0, green: v, blue: 0),
-        _ => ui.Color.from(alpha: 1, red: 0, green: 0, blue: v),
-      };
-
-  /// The air glowing round every bulb.
-  void halos(ui.Canvas c, int which) {
-    final p = ui.Paint()..blendMode = ui.BlendMode.plus;
-    for (final l in t.lights) {
-      if (l.family ~/ 3 != which - 1) continue;
-      final at = ui.Offset(l.x, l.y);
-      const r = 0.05;
-      p.shader = ui.Gradient.radial(at, r, [
-        for (final v in const [0.55, 0.30, 0.15, 0.06, 0.0]) _channel(l.family, v),
-      ], const [0, 0.16, 0.36, 0.65, 1]);
-      c.drawCircle(at, r, p);
-    }
-  }
-
-  /// Far lights in the room behind, out of focus.
-  void bokeh(ui.Canvas c, int which) {
-    final e = t.extent;
-    final r = math.Random(23);
-    final p = ui.Paint()..blendMode = ui.BlendMode.plus;
-    for (var i = 0; i < 26; i++) {
-      final at = ui.Offset(r.nextDouble() * e.width, r.nextDouble() * e.height);
-      final rad = 0.018 + 0.03 * r.nextDouble();
-      final v = 0.14 + 0.18 * r.nextDouble();
-      final fam = const [0, 2, 4, 6, 0, 1, 4, 5][i % 8];
-      if (fam ~/ 3 != which - 1) continue;
-      p.shader = ui.Gradient.radial(at, rad, [_channel(fam, v * 0.8), _channel(fam, v), _channel(fam, v * 1.15), _channel(fam, 0)], const [0, 0.75, 0.9, 1]);
-      c.drawCircle(at, rad, p);
     }
   }
 }

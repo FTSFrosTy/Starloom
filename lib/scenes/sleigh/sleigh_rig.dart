@@ -23,6 +23,12 @@ class SpriteSheet {
   Image? image;
   double _px = 0;
 
+  void dispose() {
+    image?.dispose();
+    image = null;
+    _px = 0;
+  }
+
   void bake(double px) {
     if (_px == px && image != null) return;
     _px = px;

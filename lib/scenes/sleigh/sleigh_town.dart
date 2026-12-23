@@ -102,29 +102,66 @@ class TownRow {
 
   /// Renders the images for [px] pixels per unit.
   void bake(double px) {
-    if (_px == px && base != null) return;
-    _px = px;
+    while (!bakeSome(px, whole: true)) {}
+  }
+
+  // A row on its way: the picture so far, and which step comes next.
+  Image? _part;
+  double _partPx = 0;
+  int _partStep = 0;
+
+  /// Does a few milliseconds of the baking, or the [whole] of it. True once
+  /// the images for [px] are in use; until then the old ones stay.
+  bool bakeSome(double px, {bool whole = false}) {
+    if (_px == px && base != null) return true;
+    if (_partPx != px) {
+      _part?.dispose();
+      _part = null;
+      _partPx = px;
+      _partStep = 0;
+    }
+    if (_partStep > _steps.length) {
+      _bakeLights(px);
+      return true;
+    }
     final w = (width * px).round().clamp(1, 8192), h = ((above + below) * px).round().clamp(1, 4096);
+    final clock = Stopwatch()..start();
     final rec = PictureRecorder();
     final c = Canvas(rec);
+    // The next steps go on top of the picture so far.
+    if (_part case final had?) c.drawImage(had, Offset.zero, Paint()..blendMode = BlendMode.src);
     c.scale(w / width, h / (above + below));
     c.translate(0, above);
-    for (final s in _steps) {
-      s(c);
+    while (_partStep < _steps.length && (whole || clock.elapsedMicroseconds < 3000)) {
+      _steps[_partStep++](c);
     }
-    // The night lies over it: bluer towards the street, darkest away from
-    // the moon, and the further row sinks into the air.
-    if (_veil > 0) {
-      c.drawRect(
-          Rect.fromLTWH(0, -above, width, above + below),
-          Paint()
-            ..blendMode = BlendMode.srcATop
-            ..shader = Gradient.linear(Offset(0, -1.5), const Offset(0, 0.1), [const Color(0xFF39598F).withValues(alpha: _veil * 0.45), const Color(0xFF274478).withValues(alpha: _veil)]));
+    if (_partStep == _steps.length) {
+      _partStep++;
+      // The night lies over it: bluer towards the street, darkest away from
+      // the moon, and the further row sinks into the air.
+      if (_veil > 0) {
+        c.drawRect(
+            Rect.fromLTWH(0, -above, width, above + below),
+            Paint()
+              ..blendMode = BlendMode.srcATop
+              ..shader = Gradient.linear(Offset(0, -1.5), const Offset(0, 0.1), [const Color(0xFF39598F).withValues(alpha: _veil * 0.45), const Color(0xFF274478).withValues(alpha: _veil)]));
+      }
     }
     final pic = rec.endRecording();
-    base?.dispose();
-    base = pic.toImageSync(w, h);
+    final next = pic.toImageSync(w, h);
     pic.dispose();
+    _part?.dispose();
+    _part = next;
+    return false;
+  }
+
+  /// The last piece: the windows, then everything is swapped in.
+  void _bakeLights(double px) {
+    base?.dispose();
+    base = _part;
+    _part = null;
+    _partPx = 0;
+    _px = px;
     _baseShader = ImageShader(base!, TileMode.repeated, TileMode.clamp, Matrix4Identity.storage, filterQuality: FilterQuality.medium);
 
     // Shelf packing for the lights.
@@ -169,8 +206,10 @@ class TownRow {
   void dispose() {
     base?.dispose();
     lights?.dispose();
-    base = lights = null;
-    _px = 0;
+    _part?.dispose();
+    base = lights = _part = null;
+    _baseShader = null;
+    _px = _partPx = 0;
   }
 
   final _paint = Paint()..filterQuality = FilterQuality.medium;
@@ -179,7 +218,7 @@ class TownRow {
 
   /// Paints the buildings: [unit] pixels per unit, street at [y], scrolled by
   /// [off] units.
-  void paintBase(Canvas canvas, double viewW, double y, double unit, double off) {
+  void paintBase(Canvas canvas, double viewW, double y, double unit, double off, [double alpha = 1]) {
     final img = base;
     if (img == null) return;
     final k = unit * width / img.width;
@@ -187,20 +226,22 @@ class TownRow {
     canvas.translate(-(off % width) * unit, y - above * unit);
     canvas.scale(k, unit * (above + below) / img.height);
     final x0 = (off % width) * unit / k;
-    _paint.shader = _baseShader;
+    _paint
+      ..shader = _baseShader
+      ..color = Color.fromRGBO(255, 255, 255, alpha);
     canvas.drawRect(Rect.fromLTWH(x0, 0, viewW / k, img.height.toDouble()), _paint);
     canvas.restore();
   }
 
   /// Paints the lit windows, brightness per cell from [glow].
-  void paintLights(Canvas canvas, double viewW, double y, double unit, double off, Float64List glow) {
+  void paintLights(Canvas canvas, double viewW, double y, double unit, double off, Float64List glow, [double alpha = 1]) {
     final img = lights;
     if (img == null) return;
     final view = viewW / unit, o = off % width;
     final s = unit / _px;
     var n = 0;
     for (var i = 0; i < _cells.length; i++) {
-      final g = glow[i];
+      final g = glow[i] * alpha;
       if (g < 0.01) continue;
       final k = _cells[i];
       for (var x = k.box.left - o; x < view; x += width) {

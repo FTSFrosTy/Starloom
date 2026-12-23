@@ -17,6 +17,9 @@ class GlobeStrip {
   int _kicks = 0;
   ui.Picture? _ground;
   ui.Size _groundSize = ui.Size.zero;
+  final SoftStart _in = SoftStart();
+
+  void release() => _in.reset();
 
   void paint(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme, double glow) {
     final w = size.width, h = size.height;
@@ -53,10 +56,14 @@ class GlobeStrip {
     // Pixels per globe unit: as wide as the cell, no taller than the strip.
     final s = math.min(cell * 1.04 / kStreetStep, h * 0.70 / 0.40);
     StreetArt.want(s * 1.6);
-    final art = StreetArt.now;
+    final art = StreetArt.best;
+    if (art != null && _in.value == 0) _in.begin();
+    final here = art == null ? 0.0 : _in.value; // the houses fade in
     final squeeze = cell / (kStreetStep * s);
     _snow.clear();
-    _light.clear();
+    _light
+      ..clear()
+      ..strength = here;
     // Snow in the air: quicker when it plays, blown up by the kicks.
     final n = (w * h / 420).clamp(18, 130).toInt();
     for (var i = 0; i < n; i++) {
@@ -68,21 +75,22 @@ class GlobeStrip {
     final base = ui.Paint()..filterQuality = ui.FilterQuality.medium, lights = ui.Paint()
       ..filterQuality = ui.FilterQuality.medium
       ..blendMode = ui.BlendMode.plus;
+    if (art == null || here <= 0) return _front(canvas, size, ground);
     final srcH = art.h.toDouble();
     // The picture's perspective pulls the outer houses in a little.
     ui.Rect of(int i) => ui.Rect.fromCenter(center: ui.Offset(art.w / 2 + (i - 3.5) * kStreetStep * art.r * 0.985, srcH / 2), width: kStreetStep * art.r * 0.955, height: srcH);
     if (squeeze > 1.35) {
       // Room to spare: the next street over, sunk in the night.
-      base.color = const ui.Color(0x8CFFFFFF);
+      base.color = ui.Color.fromRGBO(255, 255, 255, 0x8C / 255 * here);
       for (var i = 0; i < 9; i++) {
         final k = (i * 5 + 3) % 8, src = of(k == 0 ? 4 : k), hh = (StreetArt.top - StreetArt.bottom) * s * (0.58 + 0.05 * (i % 3));
         final dst = ui.Rect.fromLTWH(cell * i - hh * src.width / srcH / 2, ground - hh * 0.95, hh * src.width / srcH, hh);
         canvas.drawImageRect(art.base, src, dst, base);
-        lights.color = ui.Color.fromRGBO(255, 255, 255, 0.28 + 0.10 * math.sin(f.time * 0.7 + i * 2));
+        lights.color = ui.Color.fromRGBO(255, 255, 255, (0.28 + 0.10 * math.sin(f.time * 0.7 + i * 2)) * here);
         canvas.drawImageRect(art.glow, src, dst, lights);
       }
-      base.color = const ui.Color(0xFFFFFFFF);
     }
+    base.color = ui.Color.fromRGBO(255, 255, 255, here);
     for (var i = 0; i < 8; i++) {
       final level = _h[i], cx = cell * (i + 0.5), src = of(i);
       final stretch = 0.80 + 0.42 * level, wide = 1 - 0.07 * level;
@@ -91,11 +99,16 @@ class GlobeStrip {
       final dst = ui.Rect.fromLTWH(cx - dw / 2, foot - dh, dw, dh);
       canvas.drawImageRect(art.base, src, dst, base);
       final lit = (0.42 * (1 - f.play) + level * 1.05 + 0.10).clamp(0.0, 1.0);
-      lights.color = ui.Color.fromRGBO(255, 255, 255, lit);
+      lights.color = ui.Color.fromRGBO(255, 255, 255, lit * here);
       canvas.drawImageRect(art.glow, src, dst, lights);
       _light.add(Sprite.halo, cx, foot - dh * 0.28, dw * (0.72 + 0.35 * level), 0, 0xFF9B42, 0.05 + 0.34 * lit);
     }
-    // Drifts in front, lit where a house glows.
+    _front(canvas, size, ground);
+  }
+
+  /// Drifts in front, lit where a house glows, and what a kick throws up.
+  void _front(ui.Canvas canvas, ui.Size size, double ground) {
+    final w = size.width, h = size.height, cell = w / 8;
     if (_ground == null || _groundSize != size) {
       _ground?.dispose();
       _ground = _drift(size, ground);

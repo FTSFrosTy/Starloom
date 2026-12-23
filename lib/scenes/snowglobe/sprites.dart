@@ -93,10 +93,15 @@ class SpriteBatch {
   final Int32List _col;
   int length = 0;
 
+  /// Everything added is this strong.
+  double strength = 1;
+  final ui.Paint _paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+
   void clear() => length = 0;
 
   /// One [kind] centred on (x, y), [radius] pixels, turned by [angle].
   void add(int kind, double x, double y, double radius, double angle, int rgb, double alpha) {
+    alpha *= strength;
     if (length >= capacity || alpha <= 0.004 || !(x.isFinite && y.isFinite && radius.isFinite)) return;
     final o = length * 4, k = radius / Sprite.reach[kind];
     final c = angle == 0 ? k : math.cos(angle) * k, s = angle == 0 ? 0.0 : math.sin(angle) * k;
@@ -122,9 +127,7 @@ class SpriteBatch {
       Int32List.sublistView(_col, 0, length),
       ui.BlendMode.modulate,
       null,
-      ui.Paint()
-        ..blendMode = mode
-        ..filterQuality = ui.FilterQuality.medium,
+      _paint..blendMode = mode,
     );
   }
 }

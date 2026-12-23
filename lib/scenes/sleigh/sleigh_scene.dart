@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -64,7 +63,7 @@ class SleighScene extends Scene {
   Size _size = Size.zero;
   double _u = 40; // one reindeer
   double _town = 100, _street = 1, _midTown = 70, _midStreet = 1; // px per unit, street y
-  double _sizeAge = 9;
+  final _sizeAge = Stopwatch()..start(); // since the last change of size
   Size _baked = Size.zero;
 
   // ---- moved in [step] --------------------------------------------------
@@ -98,7 +97,7 @@ class SleighScene extends Scene {
   void _layout(Size s) {
     final old = _size;
     _size = s;
-    _sizeAge = 0;
+    _sizeAge.reset();
     final w = s.width, h = s.height;
     // 0 on a wide window, 1 on a phone.
     final tall = _smooth(0.85, 1.5, h / math.max(1, w));
@@ -155,7 +154,6 @@ class SleighScene extends Scene {
       }
     }
     _advance(f, f.dt.clamp(0.0, 0.05));
-    _sizeAge += f.dt;
   }
 
   /// Where the leader heads when nobody touches: a lazy, tilted figure.
@@ -580,10 +578,8 @@ class SleighScene extends Scene {
   }
 
   // ----------------------------------------------------------------- bakes
-  static final bool _testing = Platform.environment.containsKey('FLUTTER_TEST');
-
   static double get _dpr {
-    if (_testing) return debugPixelRatio;
+    if (scenesAtOnce) return debugPixelRatio;
     final v = PlatformDispatcher.instance.views;
     return v.isEmpty ? 1 : v.first.devicePixelRatio.clamp(0.75, 3.0);
   }
@@ -595,30 +591,73 @@ class SleighScene extends Scene {
   @visibleForTesting
   static double debugPixelRatio = 1;
 
-  void _ensure() {
-    if (_size.isEmpty) return;
+  // Layers fade in as their pictures get done.
+  final _rowsIn = SoftStart(0.8), _skyIn = SoftStart(0.8), _rangeIn = SoftStart(0.9);
+  double _pixelRatio = 1; // the baked pictures have
+  int _todo = 0; // near row, far row, fir tops, sky and mountains
+
+  @override
+  bool prepare(Size size, Size target) {
+    if (_size.isEmpty) return true;
+    final now = scenesAtOnce;
     // While the window is being dragged to a new size the old pictures are
     // stretched; they are redrawn once it rests.
-    final first = _baked.isEmpty || near.base == null;
-    final grown = first ? 1.0 : (_size.width * _size.height) / (_baked.width * _baked.height);
-    if (_baked != _size && (first || _sizeAge > 0.3 || grown > 1.6 || grown < 0.6)) {
+    if (_baked != _size) {
+      final first = _baked.isEmpty;
+      final grown = first ? 1.0 : (_size.width * _size.height) / (_baked.width * _baked.height);
+      if (!first && !now && _sizeAge.elapsedMilliseconds < 300 && grown <= 1.6 && grown >= 0.6) return false;
       _baked = _size;
-      final d = _dpr;
-      near.bake(math.max(6, _town * math.min(d, 2.6)));
-      mid.bake(math.max(6, _midTown * math.min(d, 2.6)));
-      front.bake(math.max(4, _town * 0.42));
-      _team.sheet.bake(math.max(16, _u * math.min(d, 2.6) * 1.15));
-      _fx.sheet.bake((_u * d * 0.55).clamp(12.0, 90.0));
-      _skyStale = true;
+      _pixelRatio = _dpr;
+      // The team is quick to draw and flies from the first frame.
+      _team.sheet.bake(math.max(16, _u * math.min(_pixelRatio, 2.6) * 1.15));
+      _fx.sheet.bake((_u * _pixelRatio * 0.55).clamp(12.0, 90.0));
+      _todo = 0;
+      if (!now) return false;
     }
-    final prog = SceneShaders.ready(shader);
-    if (prog != null && _baked == _size && (_skyStale || !_bakes.done)) {
-      _skyStale = false;
-      _bakes.ensure(prog, _baked, look, _dpr, whole: _testing);
+    final d = math.min(_pixelRatio, 2.6);
+    while (_todo < 4) {
+      final done = switch (_todo) {
+        0 => near.bakeSome(math.max(6, _town * d), whole: now),
+        1 => mid.bakeSome(math.max(6, _midTown * d), whole: now),
+        2 => front.bakeSome(math.max(4, _town * 0.42), whole: now),
+        _ => _bakeSky(now),
+      };
+      if (done) _todo++;
+      if (_todo == 3 && _rowsIn.value == 0) _rowsIn.begin();
+      if (_bakes.sky != null && _skyIn.value == 0) _skyIn.begin();
+      if (_bakes.hasRange && _rangeIn.value == 0) _rangeIn.begin();
+      if (!now || (_todo == 3 && !done)) return false;
     }
+    return _rowsIn.done && (_bakes.sky == null || (_skyIn.done && _rangeIn.done));
   }
 
-  bool _skyStale = true;
+  bool _bakeSky(bool whole) {
+    final prog = SceneShaders.ready(shader);
+    // Without the shader the plain night stays (see paintBack).
+    if (prog == null) return SceneShaders.failed(shader);
+    return _bakes.ensure(prog, _baked, look, _pixelRatio, whole: whole);
+  }
+
+  void _ensure() {
+    if (scenesAtOnce && !_size.isEmpty) prepare(_size, _size);
+  }
+
+  @override
+  void release() {
+    near.dispose();
+    mid.dispose();
+    front.dispose();
+    _team.sheet.dispose();
+    _fx.sheet.dispose();
+    _bakes.dispose();
+    _fogShader = _dustShader = null;
+    _fogOf = _dustOf = null;
+    _baked = Size.zero;
+    _todo = 0;
+    _rowsIn.reset();
+    _skyIn.reset();
+    _rangeIn.reset();
+  }
 
   // --------------------------------------------------------------- painting
   final _img = Paint()..filterQuality = FilterQuality.medium;
@@ -628,14 +667,18 @@ class SleighScene extends Scene {
     if (size.isEmpty) return;
     if (_fit(canvas, size, (s) => paintBack(canvas, s, f, theme))) return;
     _ensure();
-    final sky = _bakes.sky;
+    final sky = _bakes.sky, there = sky == null ? 0.0 : _skyIn.value;
+    if (there < 1) _plainNight(canvas, size);
     if (sky != null) {
       final sw = sky.width.toDouble(), sh = sky.height.toDouble(), k = math.min(sw / size.width, sh / size.height);
       final cut = Size(size.width * k, size.height * k);
-      canvas.drawImageRect(sky, Offset((sw - cut.width) / 2, (sh - cut.height) / 2) & cut, Offset.zero & size, _img);
-      return;
+      canvas.drawImageRect(sky, Offset((sw - cut.width) / 2, (sh - cut.height) / 2) & cut, Offset.zero & size, _img..color = Color.fromRGBO(255, 255, 255, there));
     }
-    // Without the shader: a plainer night with a plain moon.
+  }
+
+  /// Until the sky is drawn (or without the shader): a plainer night with a
+  /// plain moon.
+  void _plainNight(Canvas canvas, Size size) {
     canvas.drawRect(
         Offset.zero & size,
         Paint()
@@ -668,29 +711,29 @@ class SleighScene extends Scene {
     if (size.isEmpty || _size.isEmpty || !_primed) return;
     if (_fit(canvas, size, (s) => paintFront(canvas, s, f, theme))) return;
     _ensure();
-    final w = size.width;
+    final w = size.width, rows = _rowsIn.value;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
 
     _paintTwinkles(canvas);
     _paintRange(canvas, w, 0.35, 1.0, look.horizon + look.range * 0.16, 0, const Color(0xFFB9C4D8));
-    _fog(canvas, w, look.horizon - look.range * 0.26, look.range * 0.66, _travel * 0.012, 0xFF5F86BE, 0.78, 0.35);
+    _fog(canvas, w, look.horizon - look.range * 0.26, look.range * 0.66, _travel * 0.012, 0xFF5F86BE, 0.78 * rows, 0.35);
     _paintRange(canvas, w, 0.75, 0.56, look.horizon + look.range * 0.30, 2.3, const Color(0xFF7A89A8));
-    _fog(canvas, w, _midStreet - _midTown * 1.25, _midTown * 1.55, _travel * 0.026 + 0.4, 0xFF557BB4, 0.72, 0.7);
+    _fog(canvas, w, _midStreet - _midTown * 1.25, _midTown * 1.55, _travel * 0.026 + 0.4, 0xFF557BB4, 0.72 * rows, 0.7);
 
-    mid.paintBase(canvas, w, _midStreet, _midTown, _midOff);
-    mid.paintLights(canvas, w, _midStreet, _midTown, _midOff, _midGlow);
-    _paintBulbs(canvas, mid, _midTown, _midStreet, _midOff, 0.8, 3);
+    mid.paintBase(canvas, w, _midStreet, _midTown, _midOff, rows);
+    mid.paintLights(canvas, w, _midStreet, _midTown, _midOff, _midGlow, rows);
+    _paintBulbs(canvas, mid, _midTown, _midStreet, _midOff, 0.8 * rows, 3);
     _paintSmoke(canvas, first: true);
-    _fog(canvas, w, _midStreet - _midTown * 0.55, _midTown * 1.35, _travel * 0.045 + 0.2, 0xFF6A8BC4, 0.52, 1);
+    _fog(canvas, w, _midStreet - _midTown * 0.55, _midTown * 1.35, _travel * 0.045 + 0.2, 0xFF6A8BC4, 0.52 * rows, 1);
 
-    near.paintBase(canvas, w, _street, _town, _nearOff);
-    near.paintLights(canvas, w, _street, _town, _nearOff, _nearGlow);
-    _paintBulbs(canvas, near, _town, _street, _nearOff, 1, 0);
+    near.paintBase(canvas, w, _street, _town, _nearOff, rows);
+    near.paintLights(canvas, w, _street, _town, _nearOff, _nearGlow, rows);
+    _paintBulbs(canvas, near, _town, _street, _nearOff, rows, 0);
     // Below the baked snow (very tall windows).
     final end = _street + near.below * _town;
-    if (end < size.height) canvas.drawRect(Rect.fromLTRB(0, end - 1, w, size.height), Paint()..color = const Color(0xFF14223F));
-    _fog(canvas, w, _street - _town * 0.10, _town * 0.62, _travel * 0.075 + 0.7, 0xFF7C9CD2, 0.32, 1.25);
+    if (end < size.height) canvas.drawRect(Rect.fromLTRB(0, end - 1, w, size.height), _belowPaint..color = const Color(0xFF14223F).withValues(alpha: rows));
+    _fog(canvas, w, _street - _town * 0.10, _town * 0.62, _travel * 0.075 + 0.7, 0xFF7C9CD2, 0.32 * rows, 1.25);
 
     _paintSnow(canvas, size, 0, 2);
     _paintTrail(canvas);
@@ -698,7 +741,7 @@ class SleighScene extends Scene {
     _paintTeam(canvas);
     _paintDust(canvas);
     // Fir tops close to us, out of focus, now and then.
-    front.paintBase(canvas, w, size.height + _town * 0.02, _town * 1.18, _travel * 0.46);
+    front.paintBase(canvas, w, size.height + _town * 0.02, _town * 1.18, _travel * 0.46, rows);
     _paintSnow(canvas, size, 2, 3);
     canvas.restore();
   }
@@ -707,9 +750,8 @@ class SleighScene extends Scene {
     final h = look.range * scale, whole = h * SleighBakes.pieces;
     final off = (_travel * 0.02 * speed * _town + shift * h) % whole;
     // Neighbouring pieces share a pixel edge, so no seam shows.
-    final p = Paint()
-      ..filterQuality = FilterQuality.medium
-      ..isAntiAlias = false
+    final p = _rangePaint
+      ..color = Color.fromRGBO(255, 255, 255, _rangeIn.value)
       ..colorFilter = ColorFilter.mode(tint, BlendMode.modulate);
     var i = (off / h).floor();
     for (var x = i * h - off; x < w; x += h, i++) {
@@ -718,6 +760,11 @@ class SleighScene extends Scene {
       canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), Rect.fromLTWH(x, foot - h, h + 0.6, h), p);
     }
   }
+
+  final _belowPaint = Paint();
+  final _rangePaint = Paint()
+    ..filterQuality = FilterQuality.medium
+    ..isAntiAlias = false;
 
   static const _fogCols = 20;
   final _fogPos = Float32List((_fogCols + 1) * 4), _fogTex = Float32List((_fogCols + 1) * 4);
@@ -780,7 +827,7 @@ class SleighScene extends Scene {
     for (final l in row.lamps) {
       for (var x = l.dx - o; x < view + 0.6; x += row.width) {
         if (x < -0.6) continue;
-        final v = 0.72 + 0.12 * play;
+        final v = (0.72 + 0.12 * play) * (row == near ? k : k / 0.8);
         _add.add(_fx.glow, x * unit, street + l.dy * unit, unit * 0.40, 0, glowColor(0xFFA850, v * 0.60));
         _add.add(_fx.glow, x * unit, street + (l.dy * 0 + 0.05) * unit, unit * 0.30, 0, glowColor(0xFF9A48, v * 0.20));
       }
@@ -1043,8 +1090,8 @@ class SleighScene extends Scene {
     final unit = size.height * 0.30, y = size.height * 0.955, off = _travel * 0.16;
     _strip.paint(canvas, size, f, level, _bakes.dust, _dustTexture(), _clock, _stride, _pulse, (c) {
       near
-        ..paintBase(c, size.width, y, unit, off)
-        ..paintLights(c, size.width, y, unit, off, _nearGlow);
+        ..paintBase(c, size.width, y, unit, off, _rowsIn.value)
+        ..paintLights(c, size.width, y, unit, off, _nearGlow, _rowsIn.value);
     });
   }
 

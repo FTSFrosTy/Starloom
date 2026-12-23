@@ -51,20 +51,50 @@ class EvergreenScene extends Scene {
   // ---- the tree's images ---------------------------------------------------
   EvergreenTree? _tree;
   ui.Size _stepSize = ui.Size.zero;
-  double _stable = 0; // seconds the size has held still
+  final Stopwatch _sinceSize = Stopwatch()..start(); // the size has held still
 
   /// Time since the last [step]: long when the clock rests or motion is off.
   final Stopwatch _sinceStep = Stopwatch()..start();
 
-  /// The tree for a render of [target] pixels. While a window is being
-  /// resized the old one is stretched; it is grown again once that stops.
-  EvergreenTree _treeFor(ui.Size target) {
+  /// The tree being made. While a window is being resized the old one is
+  /// stretched; it is grown again once that stops.
+  TreeMaker? _making;
+  final SoftStart _treeIn = SoftStart(1.1), _propsIn = SoftStart();
+  static ui.Image? _black;
+
+  @override
+  bool prepare(ui.Size size, ui.Size target) {
+    if (!EvergreenProps.next(all: scenesAtOnce)) return false;
+    if (_propsIn.value == 0) _propsIn.begin();
     final w = math.max(1, target.width.round()), h = math.max(1, target.height.round());
     final had = _tree;
-    if (had != null && had.width == w && had.height == h) return had;
-    if (had != null && _stable < 0.3 && _sinceStep.elapsedMilliseconds < 500) return had;
+    if (had != null && had.width == w && had.height == h) return _treeIn.done && _propsIn.done;
+    if (had != null && _sinceSize.elapsedMilliseconds < 300 && !scenesAtOnce) return false;
+    var making = _making;
+    if (making == null || making.width != w || making.height != h) {
+      making?.drop();
+      making = _making = TreeMaker(w, h);
+    }
+    var tree = making.next();
+    while (tree == null && scenesAtOnce) {
+      tree = making.next();
+    }
+    if (tree == null) return false;
+    _making = null;
+    _tree = tree;
     had?.dispose();
-    return _tree = EvergreenTree.build(w, h);
+    if (had == null) _treeIn.begin();
+    return _treeIn.done && _propsIn.done;
+  }
+
+  @override
+  void release() {
+    _making?.drop();
+    _tree?.dispose();
+    _making = null;
+    _tree = null;
+    _treeIn.reset();
+    _propsIn.reset();
   }
 
   // ---- state moved in [step] -------------------------------------------------
@@ -137,10 +167,8 @@ class EvergreenScene extends Scene {
     final first = _steps++ == 0;
     if (size != _stepSize) {
       _stepSize = size;
-      _stable = 0;
+      _sinceSize.reset();
       _layout(size);
-    } else {
-      _stable += dt;
     }
     final play = f.play.clamp(0.0, 1.0);
     final kicked = !first && f.kicks > _lastKicks, snared = !first && f.snares > _lastSnares, hatted = !first && f.hats > _lastHats;
@@ -431,7 +459,8 @@ class EvergreenScene extends Scene {
     // (uFx2: the fire flickers.)
     final fire = 0.82 + 0.10 * math.sin(f.time * 7.1) + 0.08 * math.sin(f.time * 11.7 + 1.3) + 0.06 * math.sin(f.time * 3.3);
     i = 52;
-    for (final o in ornaments.all.take(Ornaments.count)) {
+    for (var k = 0; k < Ornaments.count; k++) {
+      final o = ornaments.all[k];
       final (r, g, b) = o.colour;
       four(o.x, o.y, o.r, math.sin(o.tilt));
       four(r, g, b, o.glow);
@@ -457,17 +486,27 @@ class EvergreenScene extends Scene {
       put(u[k]);
     }
     put(_fire);
-    put(0);
+    if (scenesAtOnce) prepare(_stepSize, size);
+    // Until the tree is there: only its lights, far out of focus.
+    put(1 - _treeIn.value);
     put(0);
     put(0);
     for (var k = 52; k < uniformCount; k++) {
       put(u[k]);
     }
-    final t = _treeFor(size);
-    final im = t.images;
-    for (var k = 0; k < im.length; k++) {
-      shader.setImageSampler(k, im[k], filterQuality: ui.FilterQuality.low);
+    final im = _tree?.at(size.width.round());
+    for (var k = 0; k < 5; k++) {
+      shader.setImageSampler(k, im != null ? im[k] : (k == 4 ? _making?.glow : null) ?? (_black ??= _blackDot()), filterQuality: ui.FilterQuality.low);
     }
+  }
+
+  static ui.Image _blackDot() {
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawColor(const ui.Color(0xFF000000), ui.BlendMode.src);
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(1, 1);
+    pic.dispose();
+    return img;
   }
 
   // ---- crisp things on top --------------------------------------------------
@@ -487,22 +526,26 @@ class EvergreenScene extends Scene {
       final a = _twA[i] * (age < 0.03 ? age / 0.03 : math.pow(1 - (age - 0.03) / 0.37, 2).toDouble());
       dust.put(l.x * unit, l.y * unit, unit * (0.022 + 0.030 * a), 0.15, a, _famRgb[l.family], true);
     }
-    for (final o in ornaments.all.skip(Ornaments.count)) {
-      _prop(canvas, o, unit);
+    final props = _propsIn.value;
+    if (props > 0) {
+      for (var i = Ornaments.count; i < ornaments.all.length; i++) {
+        _prop(canvas, ornaments.all[i], unit, props);
+      }
     }
     dust.queue(unit, f.time);
     dust.flush(canvas);
-    _edges(canvas, size, unit, f);
+    if (props > 0) _edges(canvas, size, unit, props);
   }
 
   final ui.Paint _img = ui.Paint()..filterQuality = ui.FilterQuality.medium;
   final ui.Paint _lit = ui.Paint()
     ..filterQuality = ui.FilterQuality.medium
     ..blendMode = ui.BlendMode.plus;
-  final ui.Paint _thread = ui.Paint()..color = const ui.Color(0xD98A6A3C);
+  final ui.Paint _thread = ui.Paint();
+  static const ui.Color _threadColor = ui.Color(0xD98A6A3C);
 
   /// The cane and the bell on their threads.
-  void _prop(ui.Canvas canvas, Ornament o, double unit) {
+  void _prop(ui.Canvas canvas, Ornament o, double unit, double fade) {
     final cane = o.kind == Glass.cane;
     const span = EvergreenProps.propSpan, side = EvergreenProps.propSize;
     final k = o.r * 2.5 * unit / span; // sprite pixels to scene pixels
@@ -510,7 +553,10 @@ class EvergreenScene extends Scene {
     canvas.translate(o.ax * unit, o.ay * unit);
     canvas.rotate(-o.tilt);
     final top = (o.thread - o.r * 1.25) * unit;
-    _thread.strokeWidth = math.max(0.8, 0.0019 * unit);
+    _thread
+      ..strokeWidth = math.max(0.8, 0.0019 * unit)
+      ..color = _threadColor.withValues(alpha: _threadColor.a * fade);
+    _img.color = ui.Color.fromRGBO(255, 255, 255, fade);
     canvas.drawLine(ui.Offset.zero, ui.Offset(0, top + (cane ? 3 : 8) * k), _thread);
     canvas.translate(0, top);
     if (cane) {
@@ -523,7 +569,7 @@ class EvergreenScene extends Scene {
     final img = cane ? EvergreenProps.cane : EvergreenProps.bell;
     canvas.drawImageRect(img, src, dst, _img);
     final near = _tz <= 0 ? 0.0 : _tz / (1 + 60 * ((o.x - _tx) * (o.x - _tx) + (o.y - _ty) * (o.y - _ty)));
-    final a = (o.glow * 0.75 + near * 0.45 + 0.35 * _ignite).clamp(0.0, 1.0);
+    final a = (o.glow * 0.75 + near * 0.45 + 0.35 * _ignite).clamp(0.0, 1.0) * fade;
     if (a > 0.01) {
       _lit.colorFilter = null;
       _lit.color = ui.Color.fromRGBO(255, 255, 255, a);
@@ -537,10 +583,11 @@ class EvergreenScene extends Scene {
   static const _wideEdges = [(-0.02, -0.04, 0.75, 0.40, 2), (1.02, -0.06, 2.45, 0.42, 5), (-0.03, 1.02, -0.55, 0.40, 1), (1.02, 1.04, -2.45, 0.44, 4)];
   static const _tallEdges = [(-0.06, -0.015, 0.95, 0.30, 2), (1.06, 0.15, 2.75, 0.24, 5), (-0.06, 1.01, -0.75, 0.32, 4), (1.06, 1.01, -2.35, 0.32, 1)];
 
-  void _edges(ui.Canvas canvas, ui.Size size, double unit, SceneFrame f) {
+  void _edges(ui.Canvas canvas, ui.Size size, double unit, double fade) {
     final list = size.width >= size.height ? _wideEdges : _tallEdges;
     final img = EvergreenProps.branch;
     const src = ui.Rect.fromLTWH(0, 0, EvergreenProps.branchW, EvergreenProps.branchH);
+    _img.color = _lit.color = ui.Color.fromRGBO(255, 255, 255, fade);
     for (var i = 0; i < list.length; i++) {
       final (x, y, a, l, fam) = list[i];
       final k = l * unit / EvergreenProps.branchW;
@@ -553,11 +600,9 @@ class EvergreenScene extends Scene {
       canvas.translate(x * size.width, y * size.height);
       canvas.rotate(a + turn);
       final dst = ui.Rect.fromLTWH(0, -EvergreenProps.branchH / 2 * k, EvergreenProps.branchW * k, EvergreenProps.branchH * k);
-      _img.color = const ui.Color(0xFFFFFFFF);
       canvas.drawImageRect(img, src, dst, _img);
       final c = kFamilies[fam];
       final v = (0.15 + 0.85 * _fam[fam]).clamp(0.0, 1.0);
-      _lit.color = const ui.Color(0xFFFFFFFF);
       _lit.colorFilter = ui.ColorFilter.mode(ui.Color.fromRGBO((c.r * 255 * v).round(), (c.g * 255 * v).round(), (c.b * 255 * v).round(), 1), ui.BlendMode.modulate);
       canvas.drawImageRect(img, src, dst, _lit);
       canvas.restore();

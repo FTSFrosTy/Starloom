@@ -35,7 +35,7 @@ uniform vec4 uStar;    // the star: place, size, turn
 uniform vec4 uStar2;   // ignited, glow, ray turn, glitter
 uniform vec4 uSpiral;  // the drop's golden spiral: head (rows), strength, row height, slope
 uniform vec4 uFx;      // sway clock, sway, glint across the glass (place, strength)
-uniform vec4 uFx2;     // fire flicker, sheen drift, -, -
+uniform vec4 uFx2;     // fire flicker, 1 while the tree is still being made, -, -
 uniform vec4 uP0; uniform vec4 uC0; uniform vec4 uK0; // 8 ornaments, far to near:
 uniform vec4 uP1; uniform vec4 uC1; uniform vec4 uK1; // P: centre, radius, sin(tilt)
 uniform vec4 uP2; uniform vec4 uC2; uniform vec4 uK2; // C: glass colour, inner light
@@ -264,7 +264,7 @@ vec3 through(vec2 p, vec2 e) {
   vec3 g = texture(uGlow, uv).rgb;
   a *= a;
   b *= b;
-  vec3 l = F0 * a.x * uFamLo.x + F1 * a.y * uFamLo.y + F2 * a.z * uFamLo.z + F3 * b.x * uFamLo.w + F4 * b.y * uFamHi.x + F5 * b.z * uFamHi.y;
+  vec3 l = (1.0 - uFx2.y) * (F0 * a.x * uFamLo.x + F1 * a.y * uFamLo.y + F2 * a.z * uFamLo.z + F3 * b.x * uFamLo.w + F4 * b.y * uFamHi.x + F5 * b.z * uFamHi.y);
   return l * 2.6 + g * g * 0.30 + vec3(0.003, 0.010, 0.006);
 }
 
@@ -501,7 +501,13 @@ void main() {
   vec3 lc = texture(uLightC, uv).rgb;
   vec3 glow = texture(uGlow, uv).rgb;
   float depth = lc.b;
-  float needle = smoothstep(0.03, 0.10, depth);
+  // The tree fades in once it is made.
+  float grown = 1.0 - uFx2.y;
+  float needle = smoothstep(0.03, 0.10, depth) * grown;
+  base.rb *= grown;
+  la *= sqrt(grown);
+  lb *= sqrt(grown);
+  lc.rg *= sqrt(grown);
   float white = base.b;
   la *= la;
   lb *= lb;

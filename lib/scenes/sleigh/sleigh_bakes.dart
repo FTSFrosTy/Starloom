@@ -16,64 +16,116 @@ class SleighBakes {
   int _rangePx = 0, _rangeDone = pieces;
   Size _skySize = Size.zero;
 
-  /// The fixed pictures need the shader; without it the scene paints a
-  /// simpler sky (see SleighScene.paintBack).
-  bool get ready => sky != null;
-
+  // The picture being drawn, in strips: far too dear for one frame.
+  final List<Image> _strips = [];
 
   /// Everything drawn for this size?
-  bool get done => sky != null && _rangeDone == pieces;
+  bool get done => fog != null && dust != null && sky != null && _rangeDone == pieces;
 
-  /// Draws what is missing for [size]: the sky at once, the mountains (the
-  /// dear part) one piece per call unless [whole].
-  void ensure(FragmentProgram program, Size size, SleighLook look, double dpr, {bool whole = false}) {
-    if (size.isEmpty) return;
-    if (_skySize == size && done) return;
-    final shader = program.fragmentShader();
-    Image bake(int w, int h, double mode, double a, double b, double c) {
-      final s = Size(w.toDouble(), h.toDouble());
-      setSceneUniforms(shader, s, SceneFrame());
-      setAir(shader, kSceneUniforms, look, mode: mode, a: a, b: b, c: c);
-      final rec = PictureRecorder();
-      Canvas(rec).drawRect(Offset.zero & s, Paint()..shader = shader);
-      final pic = rec.endRecording();
-      final img = pic.toImageSync(w, h);
-      pic.dispose();
-      return img;
-    }
+  /// All the mountains there are to be: they come up together.
+  bool get hasRange => !range.contains(null);
 
+  /// Draws a piece of what is missing for [size], or the [whole] of it. True
+  /// when nothing is.
+  bool ensure(FragmentProgram program, Size size, SleighLook look, double dpr, {bool whole = false}) {
+    if (size.isEmpty) return true;
     final longest = math.max(size.width, size.height);
     final scale = math.min(dpr, math.max(1.0, 2560 / longest)).clamp(0.05, 3.0);
-    if (_skySize != size || sky == null) {
+    if (_skySize != size) {
       _skySize = size;
-      final old = sky;
-      sky = bake(math.max(1, (size.width * scale).round()), math.max(1, (size.height * scale).round()), 1, 0, 0, 0);
-      old?.dispose();
+      _skyDone = false;
+      _dropStrips();
+      // Mountains keep one shape; only their sharpness follows the screen.
+      final mh = (look.range * scale).clamp(24.0, whole ? 260.0 : 440.0).round();
+      if ((_rangePx - mh).abs() > mh * 0.15) {
+        _rangePx = mh;
+        _rangeDone = 0;
+      }
     }
-    // Mountains keep one shape; only their sharpness follows the screen.
-    final mh = (look.range * scale).clamp(24.0, whole ? 260.0 : 440.0).round();
-    if ((_rangePx - mh).abs() > mh * 0.15) {
-      _rangePx = mh;
-      _rangeDone = 0;
+    if (_skyDone && done) return true;
+    final shader = program.fragmentShader();
+    try {
+      do {
+        if (fog == null || dust == null) {
+          fog = _strip(shader, look, const Size(640, 160), 0, 160, 3, 0, 0, 0);
+          dust = _strip(shader, look, const Size(768, 96), 0, 96, 4, 0, 0, 0);
+        } else if (!_skyDone) {
+          final s = Size(math.max(1, (size.width * scale).round()).toDouble(), math.max(1, (size.height * scale).round()).toDouble());
+          final img = _grow(shader, look, s, whole ? 1 << 20 : 700000, 1, 0, 0, 0);
+          if (img == null) continue;
+          sky?.dispose();
+          sky = img;
+          _skyDone = true;
+        } else {
+          final s = Size.square(_rangePx.toDouble());
+          final img = _grow(shader, look, s, whole ? 1 << 20 : 50000, 2, 3, pieces.toDouble(), _rangeDone.toDouble());
+          if (img == null) continue;
+          range[_rangeDone]?.dispose();
+          range[_rangeDone++] = img;
+        }
+      } while (whole && !(_skyDone && done));
+    } finally {
+      shader.dispose();
     }
-    fog ??= bake(640, 160, 3, 0, 0, 0);
-    dust ??= bake(768, 96, 4, 0, 0, 0);
-    while (_rangeDone < pieces) {
-      final i = _rangeDone++;
-      range[i]?.dispose();
-      range[i] = bake(_rangePx, _rangePx, 2, 3, pieces.toDouble(), i.toDouble());
-      if (!whole && _rangePx > 130) break;
+    return _skyDone && done;
+  }
+
+  bool _skyDone = false;
+
+  /// Draws the next strip, of about [budget] pixels, of an [s] sized picture;
+  /// the picture when that was the last.
+  Image? _grow(FragmentShader shader, SleighLook look, Size s, int budget, double mode, double a, double b, double c) {
+    final h = s.height.round(), rows = math.max(1, budget ~/ s.width);
+    final y = _strips.fold(0, (sum, i) => sum + i.height);
+    _strips.add(_strip(shader, look, s, y, math.min(rows, h - y), mode, a, b, c));
+    if (y + rows < h) return null;
+    if (_strips.length == 1) return _strips.removeLast();
+    final rec = PictureRecorder();
+    final canvas = Canvas(rec), paint = Paint()..blendMode = BlendMode.src;
+    var at = 0.0;
+    for (final i in _strips) {
+      canvas.drawImage(i, Offset(0, at), paint);
+      at += i.height;
     }
-    shader.dispose();
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(s.width.round(), h);
+    pic.dispose();
+    _dropStrips();
+    return img;
+  }
+
+  /// Rows [y] to [y] + [rows] of what the shader draws at size [s].
+  Image _strip(FragmentShader shader, SleighLook look, Size s, int y, int rows, double mode, double a, double b, double c) {
+    setSceneUniforms(shader, s, SceneFrame());
+    setAir(shader, kSceneUniforms, look, mode: mode, a: a, b: b, c: c);
+    final rec = PictureRecorder();
+    Canvas(rec)
+      ..translate(0, -y.toDouble())
+      ..drawRect(Rect.fromLTWH(0, y.toDouble(), s.width, rows.toDouble()), Paint()..shader = shader);
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(s.width.round(), rows);
+    pic.dispose();
+    return img;
+  }
+
+  void _dropStrips() {
+    for (final i in _strips) {
+      i.dispose();
+    }
+    _strips.clear();
   }
 
   void dispose() {
     for (final i in [sky, fog, dust, ...range]) {
       i?.dispose();
     }
+    _dropStrips();
     sky = fog = dust = null;
     range.fillRange(0, pieces, null);
     _rangePx = 0;
+    _rangeDone = pieces;
+    _skySize = Size.zero;
+    _skyDone = false;
   }
 }
 

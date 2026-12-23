@@ -5,15 +5,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 
+import '../scene.dart' show scenesAtOnce;
 import 'pedestal_bake.dart';
 import 'village_bake.dart';
 
 /// The village, its light and the stand as pictures on the GPU, shared by
 /// every place that shows the globe.
 ///
-/// A small, coarse set is made on the spot (so the very first frame, and
-/// the settings card, already show the village); the sharp set is rendered
-/// in a background isolate and swapped in when it's ready.
+/// A small, coarse set comes first (it is also what the settings card uses)
+/// and is kept for good; the sharp set follows and is let go when no scene
+/// uses it. Both are rendered in background isolates.
 class GlobeArt {
   GlobeArt._(this.r, this.data, this.base, this.lightA, this.lightB, this.lightC, this.extra, this.foot);
 
@@ -28,8 +29,82 @@ class GlobeArt {
   /// Completes when the sharp pictures being made are in (previews, tests).
   static Future<void>? pending;
 
-  /// The best set there is now.
+  /// The best set there is now, made on the spot if there is none. For tests.
   static GlobeArt get now => _high ?? low;
+
+  /// The best set there is yet; [start] makes the first one.
+  static GlobeArt? get best => _high ?? (scenesAtOnce ? low : _low);
+
+  /// Pictures are on their way.
+  static bool get coming => _lowComing || _highComing;
+  static bool _lowComing = false, _highComing = false;
+
+  List<ui.Image> get images => [base, lightA, lightB, lightC, extra, foot];
+
+  // Scenes using the sharp set.
+  static int _users = 0;
+  static void hold() => _users++;
+
+  /// The last one to go turns off the light.
+  static void letGo() {
+    if (--_users > 0) return;
+    _users = 0;
+    final h = _high;
+    _high = null;
+    if (!_highComing) _baking = 0;
+    h?._dispose();
+    StreetArt._letGo();
+  }
+
+  void _dispose() {
+    for (final i in images) {
+      i.dispose();
+    }
+  }
+
+  static void start() {
+    if (_low != null || _lowComing) return;
+    _lowComing = true;
+    _startLow();
+  }
+
+  static Future<void> _startLow() async {
+    try {
+      final (v, f) = await Isolate.run(() => (bakeVillage(lowR, detail: 0.25), bakePedestal(lowR)));
+      _low ??= await _load(lowR, v, f);
+    } catch (e) {
+      debugPrint('Snow globe: making the first village here instead: $e');
+      _low ??= _makeLow();
+    }
+    _lowComing = false;
+  }
+
+  /// This set on its way to another: [t] 0 … 1, the size of [to]. The caller
+  /// disposes of the pictures.
+  List<ui.Image> mixed(GlobeArt to, double t) => [for (var i = 0; i < 6; i++) _mix(images[i], to.images[i], t)];
+
+  static ui.Image _mix(ui.Image a, ui.Image b, double t) {
+    final rec = ui.PictureRecorder(), all = ui.Rect.fromLTWH(0, 0, b.width * 1.0, b.height * 1.0);
+    ui.Canvas(rec)
+      ..drawImageRect(
+          a,
+          ui.Rect.fromLTWH(0, 0, a.width * 1.0, a.height * 1.0),
+          all,
+          ui.Paint()
+            ..filterQuality = ui.FilterQuality.low
+            ..color = ui.Color.fromRGBO(255, 255, 255, 1 - t))
+      ..drawImageRect(
+          b,
+          all,
+          all,
+          ui.Paint()
+            ..blendMode = ui.BlendMode.plus
+            ..color = ui.Color.fromRGBO(255, 255, 255, t));
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(b.width, b.height);
+    pic.dispose();
+    return img;
+  }
 
   static GlobeArt get low => _low ??= _makeLow();
 
@@ -47,27 +122,46 @@ class GlobeArt {
     final r = ((px * 1.04 / 60).ceil() * 60).clamp(minR, maxR);
     if (r <= _baking || (_high != null && _high!.r * 1.12 >= r)) return;
     _baking = r;
+    _highComing = true;
     pending = _makeHigh(r);
   }
 
   static Future<void> _makeHigh(int r) async {
     try {
       final (v, f) = await Isolate.run(() => (bakeVillage(r), bakePedestal(math.min(r, 560))));
-      final im = await Future.wait([
-        _later(v.base, v.w, v.h),
-        _later(v.lightA, v.w, v.h),
-        _later(v.lightB, v.w, v.h),
-        _later(v.lightC, v.w, v.h),
-        _later(v.extra, v.w, v.h),
-        _later(f.rgba, f.w, f.h),
-      ]);
-      // The old set may still be in a frame on its way to the screen, so it
-      // is left to the garbage collector.
-      if (_high == null || _high!.r < r) _high = GlobeArt._(r, v, im[0], im[1], im[2], im[3], im[4], im[5]);
+      if (_users == 0) {
+        // Nobody is looking any more.
+        if (_baking == r) _baking = 0;
+      } else {
+        final art = await _load(r, v, f);
+        if (_users == 0) {
+          art._dispose();
+          if (_baking == r) _baking = 0;
+        } else if (_high == null || _high!.r < r) {
+          // The old set may still be in a frame on its way to the screen, so
+          // it is left to the garbage collector.
+          _high = art;
+        }
+      }
     } catch (e) {
       _failed = true;
       debugPrint('Snow globe: the sharp village failed: $e');
     }
+    if (_baking <= r) _highComing = false;
+  }
+
+  static Future<GlobeArt> _load(int r, VillageBake v, FootBake f) async {
+    final im = await Future.wait([
+      _later(v.base, v.w, v.h),
+      _later(v.lightA, v.w, v.h),
+      _later(v.lightB, v.w, v.h),
+      _later(v.lightC, v.w, v.h),
+      _later(v.extra, v.w, v.h),
+      _later(f.rgba, f.w, f.h),
+    ]);
+    // The graphics card has them now; only the flakes' depth is still needed.
+    v.base = v.lightA = v.lightB = v.lightC = v.extra = Uint8List(0);
+    return GlobeArt._(r, v, im[0], im[1], im[2], im[3], im[4], im[5]);
   }
 
   static Future<ui.Image> _later(Uint8List rgba, int w, int h) async {
@@ -136,7 +230,39 @@ class StreetArt {
   static int _baking = 0;
   static Future<void>? pending;
 
-  static StreetArt get now => _high ?? (_low ??= _makeLow());
+  /// The best there is yet; asks for the first one.
+  static StreetArt? get best {
+    if (_high != null || _low != null) return _high ?? _low;
+    if (scenesAtOnce) return _low = _makeLow();
+    if (!_lowComing) {
+      _lowComing = true;
+      _startLow();
+    }
+    return null;
+  }
+
+  static bool get coming => _lowComing || _highComing;
+  static bool _lowComing = false, _highComing = false;
+
+  static void _letGo() {
+    final h = _high;
+    _high = null;
+    if (!_highComing) _baking = 0;
+    h?.base.dispose();
+    h?.glow.dispose();
+  }
+
+  static Future<void> _startLow() async {
+    try {
+      final (w, h, b, g) = await Isolate.run(() => _bake(110, 0.25));
+      final bi = await GlobeArt._later(b, w, h), gi = await GlobeArt._later(g, w, h);
+      _low ??= StreetArt._(110, w, h, bi, gi);
+    } catch (e) {
+      debugPrint('Snow globe: making the first street here instead: $e');
+      _low ??= _makeLow();
+    }
+    _lowComing = false;
+  }
 
   static StreetArt _makeLow() {
     final (w, h, b, g) = _bake(110, 0.25);
@@ -148,6 +274,7 @@ class StreetArt {
     final r = ((px / 120).ceil() * 120).clamp(240, 720);
     if (r <= _baking) return;
     _baking = r;
+    _highComing = true;
     pending = _makeHigh(r);
   }
 
@@ -155,10 +282,17 @@ class StreetArt {
     try {
       final (w, h, b, g) = await Isolate.run(() => _bake(r, 0.8));
       final bi = await GlobeArt._later(b, w, h), gi = await GlobeArt._later(g, w, h);
-      if (_high == null || _high!.r < r) _high = StreetArt._(r, w, h, bi, gi);
+      if (GlobeArt._users == 0) {
+        bi.dispose();
+        gi.dispose();
+        if (_baking == r) _baking = 0;
+      } else if (_high == null || _high!.r < r) {
+        _high = StreetArt._(r, w, h, bi, gi);
+      }
     } catch (e) {
       debugPrint('Snow globe: the sharp street failed: $e');
     }
+    if (_baking <= r) _highComing = false;
   }
 
   /// Only the rows with houses in them, and the light coloured as it is
