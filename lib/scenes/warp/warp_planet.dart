@@ -56,7 +56,7 @@ class WarpPlanet {
   }
 
   void paint(ui.Canvas canvas, ui.Size size, ui.Offset vp, SceneFrame f,
-      {required double breath, required double boost, required double warp, required double play, double journey = 1, ui.Offset shake = ui.Offset.zero}) {
+      {required double breath, required double boost, required double warp, required double play, double kick = 0, double journey = 1, ui.Offset shake = ui.Offset.zero}) {
     final at = place(size);
     if (at == null || journey <= 0 || journey >= 2) return;
     final (home, r0) = at;
@@ -77,8 +77,9 @@ class WarpPlanet {
     final ll = math.max(1.0, math.sqrt(lx * lx + ly * ly));
     lx /= ll;
     ly /= ll;
-    final glow = (0.8 + 0.3 * breath + 0.15 * boost).clamp(0.0, 1.25);
-    final g1 = glow.clamp(0.0, 1.0);
+    // The 808 makes the lit limb and the rings glow and settle (kept below
+    // the clamp, so a loud song never pins it at full).
+    final g1 = (0.62 + 0.3 * breath + 0.08 * boost + 0.12 * kick).clamp(0.0, 1.0);
 
     canvas.save();
     canvas.translate(c.dx, c.dy);

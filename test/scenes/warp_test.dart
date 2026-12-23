@@ -1,8 +1,10 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/scene.dart';
+import 'package:starloom/scenes/warp/warp_journey.dart';
 import 'package:starloom/scenes/warp/warp_planet.dart';
 import 'package:starloom/scenes/warp/warp_scene.dart';
 import 'package:starloom/scenes/warp/warp_theme.dart';
@@ -65,8 +67,10 @@ void main() {
     // The plunge pushes in further, but stays a camera move.
     expect(maxZoom, lessThan(1.3));
     expect(sawTunnel, isTrue);
-    // We came out of hyperspace somewhere new.
-    expect(scene.journey.act, isNot(startAct));
+    // The act had only just begun, so the ride came out further along in
+    // it (an act is never skipped by a drop right after it starts).
+    expect(scene.journey.act, startAct);
+    expect(scene.journey.arrived, 1);
     paintAll(scene, size, f);
     // Then silence: everything eases back and the tunnel lets go.
     for (var t = 24.0; t < 34; t += 1 / 60) {
@@ -79,6 +83,81 @@ void main() {
     expect(scene.journey.tunnel, 0);
     expect(scene.journey.roll.abs(), lessThan(0.01));
     paintAll(scene, size, f);
+  });
+
+  test('warp: a loud song never pins the warp or the tunnel', () {
+    // Juice WRLD songs are loud start to finish: lift stays high for minutes.
+    final scene = WarpScene();
+    final song = FakeSong.trap(seconds: 90, loudness: (t) => t < 8 ? 0.45 : 1.0);
+    final p = Pulse();
+    final f = SceneFrame();
+    const size = Size(1400, 900);
+    p.tickAt(0);
+    var next = 0.0;
+    var inTunnel = 0.0, longest = 0.0, rides = 0, prevTunnel = 0;
+    var late = 0.0, lateN = 0, lateMax = 0.0;
+    for (var t = 0.0; t < 90; t += 1 / 60) {
+      if (t >= next) {
+        p.feedAt(song.frame(t), t);
+        next += 1 / 30;
+      }
+      p.tickAt(t + 1 / 60);
+      f.readMusic(1 / 60, p, p.sub);
+      scene.step(f, size);
+      final j = scene.journey;
+      if (j.tunnel != 0) {
+        inTunnel += 1 / 60;
+        if (inTunnel > longest) longest = inTunnel;
+      } else {
+        inTunnel = 0;
+      }
+      if (j.tunnel != 0 && prevTunnel == 0) rides++;
+      prevTunnel = j.tunnel;
+      // Out in open space, well after the drop: the warp has settled.
+      if (j.tunnel == 0 && t > 40) {
+        late += scene.warpLevel;
+        lateN++;
+        if (scene.warpLevel > lateMax) lateMax = scene.warpLevel;
+      }
+    }
+    expect(rides, greaterThanOrEqualTo(1));
+    // The ride (iris in + tunnel + iris out) is an event, not a state.
+    expect(longest, lessThan(WarpJourney.openTime + WarpJourney.maxTunnel + WarpJourney.closeTime + 0.1));
+    expect(lateN, greaterThan(0));
+    expect(late / lateN, lessThan(0.35));
+    expect(lateMax, lessThan(0.5));
+  });
+
+  test('warp: the kick thump is a tight dip that settles before the next kick', () {
+    final scene = WarpScene();
+    final f = SceneFrame()..play = 1;
+    const size = Size(1400, 900);
+    // Settle, then one kick.
+    for (var i = 0; i < 60; i++) {
+      f
+        ..dt = 1 / 60
+        ..time += 1 / 60;
+      scene.step(f, size);
+    }
+    f
+      ..kicks = 1
+      ..kick = 1
+      ..energy = 1;
+    var peak = 0.0, peakAt = 0.0;
+    var after = 0.0;
+    for (var i = 0; i < 30; i++) {
+      scene.step(f, size);
+      f.kick *= 0.8;
+      final th = scene.journey.thump.abs();
+      if (th > peak) {
+        peak = th;
+        peakAt = i / 60;
+      }
+      if (i / 60 > 0.25) after = math.max(after, th);
+    }
+    expect(peak, greaterThan(0.02));
+    expect(peakAt, lessThan(0.09));
+    expect(after, lessThan(peak * 0.1));
   });
 
   test('warp: the journey cycles through every act and stays finite', () {

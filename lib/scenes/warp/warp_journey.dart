@@ -18,8 +18,9 @@ class WarpJourney {
   static const double actSeconds = 45;
   static const int actCount = 4;
 
-  // Iris timings (s): how long the tunnel takes to open and to let go.
-  static const double openTime = 1.3, closeTime = 1.6;
+  // Iris timings (s): how long the tunnel takes to open and to let go,
+  // and the longest ride (a loud song never lets the drop end).
+  static const double openTime = 1.3, closeTime = 1.6, maxTunnel = 10;
 
   /// The current act (see the class doc).
   int act = 0;
@@ -48,6 +49,16 @@ class WarpJourney {
   double roll = 0, dolly = 0, thump = 0;
   double _rollV = 0, _thumpV = 0;
   int _rollSign = 1;
+  bool _kickNow = false;
+
+  /// Counts the tunnel rides that came out in the same act (somewhere
+  /// else in it): the scene re-scatters its props.
+  int arrived = 0;
+
+  /// The drop's surge: 1 just after a fresh drop, fading over ~8 s.
+  double surge = 0;
+  double _surgeT = 99;
+  bool _surgeArmed = true;
 
   /// The black hole's disk spin and the binary's orbit angle.
   double spin = 0, orbit = 0;
@@ -55,6 +66,9 @@ class WarpJourney {
   /// The planet: 0 far away at the vanishing point .. 1 at home .. 2 gone
   /// (passed us close by on the way out).
   double planet = 1;
+
+  /// False holds the camera out of hyperspace (previews and tests).
+  bool tunnels = true;
 
   /// Lift, smoothed.
   double lift = 0;
@@ -75,24 +89,39 @@ class WarpJourney {
     if (f.kicks != _kicks) {
       _kicks = f.kicks;
       if (play > 0.05) {
-        _thumpV += play * (0.55 + 0.45 * f.energy) * (1 + 0.3 * warp);
+        _thumpV += play * (1.0 + 0.7 * f.energy) * (1 + 0.3 * warp);
         kickAge = 0;
+        _kickNow = true;
       }
     }
     kickAge = math.min(kickAge + dt, 9);
-    // Two half steps keep the stiff spring stable on a slow frame.
-    for (var k = 0; k < 2; k++) {
-      final h = dt / 2;
-      _thumpV += (-thump * 220 - _thumpV * 17) * h;
+    // A stiff, nearly critically damped spring: a quick dip that settles
+    // before the next hit (no wobble). Four sub-steps keep it stable on a
+    // slow frame.
+    for (var k = 0; k < 4; k++) {
+      final h = dt / 4;
+      _thumpV += (-thump * 520 - _thumpV * 40) * h;
       thump += _thumpV * h;
     }
+
+    // ---- the drop's surge ------------------------------------------------
+    // A drop is an event, not a state: [surge] jumps to 1 on a fresh drop
+    // and fades over ~8 s even if the song stays loud, so the warp never
+    // sits pinned at its maximum through a loud song.
+    if (lift < 0.45) _surgeArmed = true;
+    if (_surgeArmed && play > 0.5 && lift > 0.62) {
+      _surgeArmed = false;
+      _surgeT = 0;
+    }
+    _surgeT += dt;
+    surge = _surgeT < 0.9 ? math.min(1.0, _surgeT / 0.9) : math.exp(-(_surgeT - 0.9) / 6.0);
 
     // ---- hyperspace ----------------------------------------------------
     _since += dt;
     if (lift < 0.5) _armed = true;
     switch (tunnel) {
       case 0:
-        if (_armed && play > 0.6 && lift > 0.62 && _since > 8) {
+        if (tunnels && _armed && play > 0.6 && lift > 0.62 && _since > 8) {
           tunnel = 1;
           _tT = 0;
           _armed = false;
@@ -107,12 +136,21 @@ class WarpJourney {
           tunnel = 2;
           _tT = 0;
           irisIn = 3;
-          // Arrive somewhere new: switch acts while nothing shows.
-          _next(hidden: true);
+          // Arrive somewhere new: switch acts while nothing shows (unless
+          // this act has only just begun: then we come out closer to it).
+          if (actAge > 15) {
+            _next(hidden: true);
+          } else {
+            actAge = 0;
+            if (act == 0) planet = 0.45;
+            arrived++;
+          }
         }
       case 2:
         _tT += dt;
-        if ((_tT > 4 && lift < 0.45) || _tT > 16 || play < 0.4) {
+        // Out on a kick once the ride has had its moment (~4 bars), sooner
+        // if the drop ends, and never longer than [maxTunnel].
+        if ((_tT > 3.5 && lift < 0.45) || (_tT > 7 && _kickNow) || _tT > maxTunnel || play < 0.4) {
           tunnel = 3;
           _tT = 0;
           irisOut = 0;
@@ -128,6 +166,7 @@ class WarpJourney {
           _since = 0;
         }
     }
+    _kickNow = false;
     if (tunnel != 0) {
       tunnelTravel += dt * (2.0 + 2.2 * f.drive * play + 2.5 * f.kick * play);
       tunnelSpin += dt * (0.02 + 0.05 * f.drive * play) * _rollSign;
@@ -144,7 +183,7 @@ class WarpJourney {
     // The plunge: push in toward the vanishing point as the iris opens.
     if (tunnel == 1) {
       final u = math.min(1.0, _tT / openTime);
-      dolly = math.max(dolly, 0.22 * u * u);
+      dolly = math.max(dolly, 0.12 * u * u);
     } else {
       dolly = _ease(dolly, 0, 2, 2, dt);
     }
