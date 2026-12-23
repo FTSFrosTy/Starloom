@@ -11,8 +11,8 @@
 // * The hanukkiah is not marched. Its arms are tubes along concentric
 //   ellipses and its stem and cups are turned on a lathe, so the surface
 //   normal of every pixel is a formula, and each pixel meets only the one
-//   arm and the one cup nearest to it. Only the foot and the dreidels are
-//   marched, each inside its own small circle.
+//   arm and the one cup nearest to it. Only the foot is marched, inside its own
+//   small circle. The toys have small sheets of their own.
 // * The table mirrors by looking the same things up from below: a pixel is
 //   either the thing or its reflection, so nothing is worked out twice.
 //
@@ -29,7 +29,7 @@ uniform vec4 uMisc;    // play, flow, aspect, 0
 
 uniform vec4 uMap;   // foot x, foot y (pixels), pixels per unit, 0
 uniform vec4 uRoom;  // table's far edge, arch half width, arch spring height, how tall the mirror shows things
-uniform vec4 uMode;  // 0 live, 1 bake colour, 2 bake relief, 3 bake coins; light gain; star boost; breeze
+uniform vec4 uMode;  // 0 live, 1 bake colour, 2 bake relief, 3 bake coins, 4 the dreidels' sheet, 5 bake jug and plate, 6 bake cut-out; light gain; star boost; breeze
 uniform vec4 uPond;  // ring front, ring height, 808 ripple, glint sweep x
 uniform vec4 uGlint; // glint strength, 0, 0, 0
 uniform vec4 uF0;    // flames: height, lean, brightness, ember. 0 is the shamash,
@@ -55,6 +55,7 @@ uniform vec4 uB2;
 uniform vec4 uD3;
 uniform vec4 uA3;
 uniform vec4 uB3;
+uniform vec4 uToy;   // the toys' own sheets: cell in pixels, pixels per unit, 0, 0
 
 uniform sampler2D uWall;   // baked colour
 uniform sampler2D uRelief; // baked normals / stars
@@ -652,118 +653,274 @@ vec3 flames(vec2 p, float blur) {
   return c;
 }
 
-// ---- dreidels -------------------------------------------------------------
+// ---- toys -----------------------------------------------------------------
+//
+// The dreidels are not part of the room's picture: they are drawn into a
+// small sheet of their own (uMode 4), sharper than the room and only as
+// big as they are, which the canvas lays over it in the right order with
+// the coins. The oil jug and the plate are drawn once for each size.
 
-const float SD = 0.42;  // they stand nearer, so we look down on them more
-const float CD = 0.9075;
+const float SD = 0.36;  // they stand nearer, so we look down on them more
+const float CD = 0.933;
 
-// The top's own shape: a square body, a curved point, a turned handle.
-float topD(vec3 q, float blur) {
+float bump(float y, float at, float w) { y = (y - at) / w; return exp(-y * y); }
+
+// The turned handles, each its own.
+float handleR(float y, float kind) {
+  float r;
+  if (kind < 0.5) r = 0.056 + 0.080 * bump(y, 1.95, 0.078) + 0.085 * bump(y, 1.46, 0.050) + 0.034 * bump(y, 1.70, 0.032);
+  else if (kind < 1.5) r = 0.052 + 0.064 * bump(y, 1.70, 0.090) + 0.090 * bump(y, 1.455, 0.045) + 0.052 * bump(y, 1.96, 0.055) + 0.022 * bump(y, 1.855, 0.018);
+  else if (kind < 2.5) r = 0.066 + 0.056 * smoothstep(1.50, 1.98, y) + 0.055 * bump(y, 1.45, 0.045);
+  else r = 0.052 + 0.100 * bump(y, 1.92, 0.090) + 0.080 * bump(y, 1.46, 0.045);
+  return r * sqrt(clamp((2.06 - y) * 13.0, 0.0, 1.0));
+}
+
+// The top's own shape: a square body with softened edges, a pyramid down
+// to its point, a turned handle.
+float topD(vec3 q, float blur, float kind) {
   vec2 a = abs(q.xz);
-  float rd_ = length(a);
-  float w = q.y < 0.62 ? 0.50 * pow(clamp(q.y / 0.62, 0.0, 1.0), 0.62) : 0.50;
-  w -= 0.05 * sq(clamp((q.y - 1.34) / 0.10, 0.0, 1.0));
-  // Rounded square, turning into a circle as it spins too fast to see.
-  float cr = min(0.075, w);
+  float rad = length(a);
+  float t = clamp(q.y / 0.60, 0.0, 1.0);
+  float w = 0.50 * t * (1.30 - 0.30 * t);
+  float cr = min(kind > 1.5 && kind < 2.5 ? 0.085 : 0.060, w * 0.6);
   vec2 k = a - (w - cr);
   float s = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - cr;
-  s = mix(s, rd_ * 0.86 - w, blur);
-  float body = max(s * (q.y < 0.62 ? 0.62 : 0.95), q.y - 1.44);
-  float hr = 0.085 + 0.045 * smoothstep(1.86, 1.96, q.y) - 0.09 * smoothstep(2.0, 2.06, q.y) + 0.07 * smoothstep(1.52, 1.42, q.y);
-  float handle = max((rd_ - hr) * 0.8, max(1.40 - q.y, q.y - 2.05));
+  // Turning into a circle as it spins too fast to see.
+  s = mix(s, (rad - w * 1.17) * 0.92, blur);
+  s *= mix(0.72, 0.94, step(0.60, q.y));
+  vec2 m = vec2(s, q.y - 1.42) + 0.045;
+  float body = max(min(max(m.x, m.y), 0.0) + length(max(m, 0.0)) - 0.045, -q.y);
+  float handle = max((rad - handleR(q.y, kind)) * 0.75, max(1.38 - q.y, q.y - 2.06));
   return min(body, handle);
 }
 
-// Finds the dreidel seen through p: where on its body, and how much of the
-// pixel it covers.
-vec4 findTop(vec2 p, vec4 D, vec4 A, vec4 B, float sg) {
+// Finds the dreidel seen at p (from the middle of its body, on the
+// picture): where on it, and how much of the pixel it covers.
+vec4 findTop(vec2 p, vec4 D, vec4 A, vec4 B, float kind, float sg, float px) {
   float S = D.w;
-  if (S < 0.01) return vec4(0.0);
-  vec2 rel = p - D.xy;
-  vec3 mid = B.xyz * 1.02 * S + vec3(0.0, D.z, 0.0);
-  vec2 cs = vec2(mid.x, sg * CD * mid.y - SD * mid.z);
-  if (dot(rel - cs, rel - cs) > sq(1.2 * S)) return vec4(0.0);
+  if (S < 0.01 || dot(p, p) > sq(1.22 * S)) return vec4(0.0);
   vec3 U = vec3(0.0, CD * sg, -SD), rd = vec3(0.0, -SD * sg, -CD);
-  vec3 o = vec3(rel.x, 0.0, 0.0) + U * rel.y - vec3(0.0, D.z, 0.0);
-  o += rd * (dot(mid - vec3(0.0, D.z, 0.0) - o, rd) - 1.25 * S);
+  vec3 o = B.xyz * 1.02 * S + vec3(p.x, 0.0, 0.0) + U * p.y - rd * 1.25 * S;
   vec3 C = cross(A.xyz, B.xyz);
   vec3 ro = vec3(dot(o, A.xyz), dot(o, B.xyz), dot(o, C)) / S;
   vec3 rb = vec3(dot(rd, A.xyz), dot(rd, B.xyz), dot(rd, C));
   float t = 0.0, near = 1e3, tn = 0.0;
-  for (int k = 0; k < 34; k++) {
-    float d = topD(ro + rb * t, A.w);
+  for (int k = 0; k < 38; k++) {
+    float d = topD(ro + rb * t, A.w, kind);
     if (d < near) { near = d; tn = t; }
-    if (d < 0.003 || t > 2.6) break;
-    t += d * 0.92;
+    if (d < 0.002 || t > 2.6) break;
+    t += d * 0.95;
   }
-  float cov = clamp(1.0 - (near - 0.004) * uMap.z * S * 0.9, 0.0, 1.0);
-  return vec4(ro + rb * tn, cov);
+  // A body too fast to see has a soft outline.
+  vec3 q = ro + rb * tn;
+  float soft = 1.0 / (px * S) + 0.040 * A.w * smoothstep(0.12, 0.3, length(q.xz));
+  return vec4(q, clamp(1.0 - (near - 0.003) / soft, 0.0, 1.0));
+}
+
+float seen(vec3 P, vec3 r, float x, float y, vec4 F, float k) {
+  vec3 L = vec3(x + F.y * 0.4, y + F.x * 0.45, 0.0) - P;
+  return F.x * F.z * exp(k * (dot(r, L) * inversesqrt(dot(L, L)) - 1.0));
+}
+
+// The nine flames as a polished thing at P shows them along r. What comes
+// from below is their mirror image in the table.
+vec3 row9(vec3 P, vec3 r, float k) {
+  float w = r.y < 0.0 ? 0.35 : 1.0;
+  r.y = abs(r.y);
+  float s = seen(P, r, 0.0, TOP, uF0, k);
+  s += seen(P, r, -4.0, ROW, uF1, k) + seen(P, r, -3.0, ROW, uF2, k) + seen(P, r, -2.0, ROW, uF3, k) + seen(P, r, -1.0, ROW, uF4, k);
+  s += seen(P, r, 1.0, ROW, uF5, k) + seen(P, r, 2.0, ROW, uF6, k) + seen(P, r, 3.0, ROW, uF7, k) + seen(P, r, 4.0, ROW, uF8, k);
+  return vec3(1.0, 0.71, 0.36) * s * w;
+}
+
+// Light on a dull thing: the flames, their glow off the table and the wall
+// behind the viewer, a cool window behind the viewer's left shoulder.
+vec3 toyLight(vec3 P, vec3 n) {
+  float far_ = 11.0 / (11.0 + 0.026 * dot(P.xz, P.xz));
+  vec3 c = WARM * vec3(1.0, 1.1, 1.3) * (pool(P, n) * 6.0 + uMode.y * far_ * (0.34 + 0.30 * n.z - 0.10 * n.y - 0.10 * sign(P.x) * n.x));
+  c += vec3(0.10, 0.145, 0.27) * (0.55 + 0.45 * max(dot(n, vec3(-0.45, 0.45, 0.77)), 0.0));
+  return c;
+}
+
+// The blue of the night catching the edges turned to the arch.
+vec3 toyRim(vec3 P, vec3 n, float nv) {
+  vec3 L = normalize(vec3(-P.x * 0.6, 4.5, -5.0));
+  float f = 1.0 - nv;
+  return vec3(0.20, 0.36, 0.95) * f * f * (0.25 + 0.75 * smoothstep(-0.2, 0.7, dot(n, L)));
+}
+
+// Which side of the body an angle looks at, and where across it: the
+// letters follow each other to the left.
+vec2 sideAt(float a) {
+  float k = floor(a / 1.5707963 + 0.5);
+  float f = a - k * 1.5707963;
+  return vec2(mod(8.0 - k, 4.0), tan(clamp(f, -0.785, 0.785)) * 0.5);
+}
+
+const float LETTER = 0.80; // how much of the side the letter fills
+
+vec2 letterUv(float face, vec2 g) {
+  g = clamp((g - 0.5) / LETTER + 0.5, 0.012, 0.988);
+  return vec2((g.x + face) * 0.25, g.y / 3.0);
+}
+vec2 workUv(float kind, vec2 g) {
+  g = clamp(g, 0.008, 0.992);
+  return vec2((g.x + kind) * 0.25, (g.y + 1.0) / 3.0);
 }
 
 // Its colour there. (Looks at a texture, so it has no early way out:
 // Windows' shader compiler minds.)
-vec3 paintTop(vec3 q, vec4 D, vec4 A, vec4 B, float kind, float sg) {
-  float S = D.w;
+vec3 paintTop(vec3 q, vec4 D, vec4 A, vec4 B, float kind, float sg, float px) {
+  float S = D.w, blur = A.w;
   vec3 rd = vec3(0.0, -SD * sg, -CD);
   vec3 C = cross(A.xyz, B.xyz);
-  const vec2 h = vec2(0.012, -0.012);
-  vec3 nb = normalize(h.xyy * topD(q + h.xyy, A.w) + h.yyx * topD(q + h.yyx, A.w)
-                    + h.yxy * topD(q + h.yxy, A.w) + h.xxx * topD(q + h.xxx, A.w));
-  // The letter on this side, reading the right way from outside.
-  float face, u;
-  if (abs(q.x) > abs(q.z)) { face = q.x > 0.0 ? 3.0 : 1.0; u = q.x > 0.0 ? -q.z : q.z; }
-  else { face = q.z > 0.0 ? 0.0 : 2.0; u = q.z > 0.0 ? q.x : -q.x; }
-  vec2 g = vec2(u / 0.84 + 0.5, 0.5 - (q.y - 0.985) / 0.84);
-  float onSide = step(abs(g.x - 0.5), 0.49) * step(abs(g.y - 0.5), 0.49) * step(q.y, 1.42) * (1.0 - A.w);
-  vec2 guv = vec2((clamp(g.x, 0.01, 0.99) + face) * 0.25, clamp(g.y, 0.01, 0.99));
-  vec4 gl = texture(uGlyph, guv);
-  float ink = smoothstep(0.35, 0.65, gl.r) * onSide;
-  // Spinning, the letters smear into a band.
-  ink = max(ink, A.w * 0.30 * smoothstep(0.34, 0.18, abs(q.y - 0.985)) * (0.8 + 0.2 * sin(q.y * 60.0)));
-  // A thin line round each side.
-  vec2 fr = abs(vec2(u, q.y - 0.985));
-  float edge = max(fr.x - 0.41, fr.y - 0.375);
-  float lw = max(0.016, 1.2 / (uMap.z * S));
-  float line = smoothstep(lw * 1.5, lw * 0.5, abs(edge)) * (1.0 - A.w) * step(q.y, 1.42) * step(0.52, q.y);
+  const vec2 h = vec2(0.010, -0.010);
+  vec3 nb = normalize(h.xyy * topD(q + h.xyy, blur, kind) + h.yyx * topD(q + h.yyx, blur, kind)
+                    + h.yxy * topD(q + h.yxy, blur, kind) + h.xxx * topD(q + h.xxx, blur, kind));
+
+  // Where on a side: u across, v up, both 0 in the middle.
+  float ang = atan(q.x, q.z);
+  vec2 sd = sideAt(ang);
+  float wide = max(abs(q.x), abs(q.z));
+  float u = sd.y * 2.0 * wide;
+  vec3 Ud = sd.x < 0.5 ? vec3(1.0, 0.0, 0.0) : (sd.x < 1.5 ? vec3(0.0, 0.0, 1.0) : (sd.x < 2.5 ? vec3(-1.0, 0.0, 0.0) : vec3(0.0, 0.0, -1.0)));
+  float v = (q.y - 1.005) / 0.83;
+  vec2 g = vec2(u, -v) + 0.5;
+  float onSide = smoothstep(0.500, 0.485, abs(v));
+  float tip = step(q.y, 0.59), top_ = step(1.418, q.y), stick = step(1.425, q.y) * step(length(q.xz), handleR(q.y, kind) + 0.03);
+
+  // The letters and the ornament. Spinning, they smear as on film.
+  float ink = 0.0, work = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float o = (float(i) - 2.5) * 0.26 * blur;
+    vec2 s2 = sideAt(ang + o);
+    vec2 g2 = vec2(mix(u, s2.y, blur) + 0.5, g.y);
+    ink += texture(uGlyph, letterUv(s2.x, g2)).r;
+    work += texture(uGlyph, workUv(kind, g2)).r;
+  }
+  ink = smoothstep(0.30, 0.70, ink / 6.0 + 0.10 * blur) * onSide;
+  work = work / 6.0 * onSide;
+  // Its shoulder: a line round the edge and a flower about the handle.
+  float tr = length(q.xz), pw = 0.9 / (px * S);
+  float petal = abs(tr - 0.17 - 0.20 * sqrt(abs(cos(ang * 4.0))));
+  float crown = max(smoothstep(0.012 + pw, 0.006, abs(wide - 0.405)), smoothstep(0.014 + pw, 0.004, petal) * step(0.16, tr)) * top_ * (1.0 - blur);
+  work = max(work, crown);
+  float still = (1.0 - blur) * onSide;
+  vec2 lu = letterUv(sd.x, g), wu = workUv(kind, g);
+  const vec2 e = vec2(1.6 / 1024.0, 1.6 / 768.0);
+  vec2 dl = vec2(texture(uGlyph, lu + vec2(e.x, 0.0)).g - texture(uGlyph, lu - vec2(e.x, 0.0)).g,
+                 texture(uGlyph, lu - vec2(0.0, e.y)).g - texture(uGlyph, lu + vec2(0.0, e.y)).g) * still;
+  vec2 dw = vec2(texture(uGlyph, wu + vec2(e.x, 0.0)).g - texture(uGlyph, wu - vec2(e.x, 0.0)).g,
+                 texture(uGlyph, wu - vec2(0.0, e.y)).g - texture(uGlyph, wu + vec2(0.0, e.y)).g) * still;
+
+  // The point's four ribs and the bands where the parts meet.
+  float lw = max(0.018, 0.9 / (px * S));
+  float ww = 0.50 * clamp(q.y / 0.60, 0.0, 1.0) * (1.30 - 0.30 * clamp(q.y / 0.60, 0.0, 1.0));
+  float rib = smoothstep(lw * 2.6, lw * 1.2, wide - abs(sd.y) * 2.0 * wide) * tip * (1.0 - blur);
+  float band = smoothstep(lw * 1.5, lw * 0.6, abs(q.y - 0.565)) + smoothstep(0.13, 0.115, q.y);
+  // Each face of the point has a line inside its edges and a drop in it.
+  vec2 lf = vec2(sd.y * 2.0 * wide / max(ww, 0.03), (q.y - 0.36) / 0.17);
+  float leaf = smoothstep(lw * 1.1, lw * 0.5, abs(abs(lf.x) * ww - max(ww - 0.075, 0.0))) * step(q.y, 0.505) * step(0.17, q.y);
+  leaf += smoothstep(lw * 1.1, lw * 0.5, abs(q.y - 0.505)) * step(abs(lf.x) * ww, ww - 0.075);
+  leaf += smoothstep(0.050 + lw * 0.5, 0.050 - lw * 0.5, length(vec2(lf.x * ww * 1.5, (q.y - 0.395) * (q.y > 0.395 ? 1.0 : 0.55))));
+  leaf = clamp(leaf, 0.0, 1.0) * tip * (1.0 - blur);
+
+  vec3 base = vec3(0.0), f0 = vec3(0.045);
+  float sharp = 260.0, coat = 1.0, cut, raised, dark = 1.0, glass = 0.0;
+  if (kind < 0.5) {
+    // Enamel over engine-turned silver, silver filigree, gold letters.
+    float rr = length(g - 0.5);
+    float turned = 0.5 + 0.5 * sin(rr * 95.0 + 5.0 * sin(atan(g.y - 0.5, g.x - 0.5) * 12.0));
+    base = mix(vec3(0.012, 0.055, 0.40), vec3(0.045, 0.24, 0.98), smoothstep(0.62, 0.05, rr) * 0.8 + 0.2 * tip) * (0.74 + 0.42 * turned * (1.0 - tip * 0.6) * (1.0 - top_));
+    float metalA = clamp(max(work, max(rib, max(band, leaf * 0.8))) , 0.0, 1.0);
+    vec3 mt = mix(vec3(0.90, 0.89, 0.88), vec3(1.0, 0.72, 0.33), max(max(ink, stick * smoothstep(1.80, 1.86, q.y)), stick * step(q.y, 1.53)));
+    metalA = max(max(metalA, ink), stick);
+    f0 = mix(f0, mt, metalA);
+    base *= 1.0 - metalA;
+    sharp = mix(300.0, 70.0, metalA);
+    coat = 1.0 - metalA;
+    cut = 0.0; raised = 1.0;
+    dark = 1.0 - 0.35 * smoothstep(0.05, 0.5, work) * smoothstep(0.95, 0.5, work);
+  } else if (kind < 1.5) {
+    // Sterling: engraved, the cuts gone dark with age.
+    f0 = vec3(0.93, 0.915, 0.89);
+    float cuts = max(work * 0.85, max(leaf * 0.8, max(rib, band) * 0.35));
+    dark = 1.0 - 0.80 * max(cuts, ink * 0.97);
+    f0 = mix(f0, vec3(0.70, 0.50, 0.24), ink * 0.5);
+    sharp = 80.0;
+    // Brushed very lightly.
+    nb += Ud * 0.05 * (noise(vec2(u * 90.0, q.y * 7.0)) - 0.5);
+    coat = 0.0; cut = 1.0; raised = -0.8;
+  } else if (kind < 2.5) {
+    // Olive wood: honey, with dark figure running along it.
+    float wob = noise(vec2(q.y * 2.3, q.x * 1.6 + 3.0)) + 0.5 * noise(vec2(q.y * 5.1 + 7.0, q.z * 3.0));
+    float ring = length(q.xz * vec2(1.0, 0.85) + vec2(0.66, 0.42)) + 0.17 * wob;
+    float fig = noise(vec2(ring * 13.0, q.y * 0.55 + 2.0));
+    float fine = noise(vec2(ring * 60.0, q.y * 1.7));
+    float pores = noise(vec2(ang * 34.0 + ring * 40.0, q.y * 9.0));
+    base = mix(vec3(0.46, 0.215, 0.070), vec3(1.05, 0.64, 0.27), smoothstep(0.16, 0.60, fig));
+    base = mix(base, vec3(0.095, 0.036, 0.014), smoothstep(0.64, 0.80, fig) * 0.88);
+    base *= 0.76 + 0.30 * fine + 0.12 * pores;
+    float burn = max(ink, max(work * 0.85, max(leaf * 0.65, band * 0.6 * tip)));
+    base = mix(base, vec3(0.040, 0.016, 0.008), burn * 0.90);
+    f0 = vec3(0.030); sharp = 26.0; coat = 0.30 * (1.0 - burn);
+    cut = 1.0; raised = -0.7;
+  } else {
+    // Sea-green cut glass with gold letters.
+    float metalA = clamp(max(max(ink, stick), max(band, work * 0.9)), 0.0, 1.0);
+    f0 = mix(vec3(0.055), vec3(1.0, 0.73, 0.34), metalA);
+    coat = 1.0 - metalA; glass = 1.0 - metalA;
+    sharp = mix(420.0, 80.0, metalA);
+    cut = 0.0; raised = 0.8;
+  }
+  nb = normalize(nb - (Ud * dl.x + vec3(0.0, dl.y, 0.0)) * mix(1.1, -1.5, cut) - (Ud * dw.x + vec3(0.0, dw.y, 0.0)) * raised * 1.0);
+
   vec3 n = normalize(A.xyz * nb.x + B.xyz * nb.y + C * nb.z);
-  vec3 P = vec3(D.x, 0.0, -D.y / SA) + (A.xyz * q.x + B.xyz * q.y + C * q.z) * S + vec3(0.0, D.z, 0.0);
+  vec3 P = vec3(D.x, D.z, -D.y / SA) + (A.xyz * q.x + B.xyz * q.y + C * q.z) * S;
+  float nv = clamp(dot(n, -rd), 0.0, 1.0);
+  vec3 r = reflect(rd, n);
+  float f5 = 1.0 - nv; f5 *= f5 * f5 * f5;
+  // The outline of a body too fast to see is no edge that could shine.
+  f5 *= 1.0 - 0.92 * blur;
+  float ao = 0.40 + 0.60 * smoothstep(-0.05, 0.75 * S, P.y);
+  vec3 F = f0 + (1.0 - f0) * f5 * mix(0.45, 0.85, coat);
 
-  vec3 base, trim_;
-  float shine, trimShine = 0.8;
-  float grain = noise(vec2(q.x * 9.0 + q.z * 7.0, q.y * 1.7) * vec2(2.2, 1.0) + kind * 5.0);
-  if (kind < 0.5) { base = vec3(0.030, 0.10, 0.44); trim_ = vec3(0.98, 0.66, 0.26); shine = 0.55; }
-  else if (kind < 1.5) { base = vec3(0.60, 0.60, 0.62); trim_ = vec3(0.10, 0.12, 0.20); shine = 1.0; trimShine = 0.15; }
-  else if (kind < 2.5) {
-    base = mix(vec3(0.62, 0.34, 0.14), vec3(0.86, 0.55, 0.26), grain) * (0.85 + 0.15 * sin(grain * 30.0));
-    trim_ = vec3(0.075, 0.032, 0.012); shine = 0.10; trimShine = 0.03;
-  } else { base = vec3(0.78, 0.78, 0.76); trim_ = vec3(0.04, 0.13, 0.52); shine = 0.35; trimShine = 0.35; }
-  float tr = max(ink, line * 0.85);
-  if (q.y > 1.46 && kind < 0.5) tr = 1.0;
-  base = mix(base, trim_, tr);
-  shine = mix(shine, trimShine, tr);
-  // The letters are cut in: their edges catch the light.
-  vec2 dg = (vec2(texture(uGlyph, guv + vec2(0.006, 0.0)).g, texture(uGlyph, guv + vec2(0.0, 0.024)).g) - gl.g) * onSide;
-  n = normalize(n + (vec3(0.0, 1.0, 0.0) * dg.y - vec3(1.0, 0.0, 0.0) * dg.x) * 1.6);
+  vec3 env = roomSeen(r, uMode.y) * 1.25 + row9(P, r, sharp) * (0.9 + sharp * 0.011) * uMode.y;
+  vec3 lit = toyLight(P, n);
+  vec3 c = base * lit * ao * dark;
+  c += F * env * mix(ao, 1.0, 0.35) * dark;
+  // Metal is a little dull too, or it would vanish against the dark.
+  c += f0 * step(0.2, f0.r) * lit * 0.44 * dark * ao;
+  c += toyRim(P, n, nv) * (0.18 + 0.62 * coat) * ao * (1.0 - 0.90 * blur);
 
-  vec3 v = -rd;
-  vec3 r = 2.0 * dot(n, v) * n - v;
-  float fr2 = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
-  float ao = 0.45 + 0.55 * smoothstep(0.0, 0.7 * S, P.y);
-  // Candles from above, their light back off the table and the wall behind
-  // the viewer, and the cool night.
-  vec3 lit = WARM * vec3(1.0, 1.1, 1.3) * (pool(P, n) * 6.5 + uMode.y * 9.0 / (9.0 + 0.075 * dot(P.xz, P.xz)) * (0.30 + 0.22 * n.z - 0.12 * n.y));
-  lit += vec3(0.060, 0.090, 0.18) * (0.6 + 0.4 * n.y);
-  vec3 c = base * lit * ao;
-  float metalK = smoothstep(0.55, 0.9, shine);
-  vec3 seen = roomSeen(r, uMode.y) * 1.2;
-  vec3 L1 = normalize(vec3(uLeft.xy, 0.0) - P), L2 = normalize(vec3(uRight.xy, 0.0) - P), L3 = normalize(vec3(0.0, TOP + 0.4, 0.0) - P);
-  vec3 sp = vec3(1.0, 0.70, 0.36) * (uLeft.z * 0.30 * pow(max(dot(r, L1), 0.0), 40.0) + uRight.z * 0.30 * pow(max(dot(r, L2), 0.0), 40.0)
-      + uF0.x * uF0.z * 1.5 * pow(max(dot(r, L3), 0.0), 60.0)) * uMode.y;
-  vec3 coat = mix(vec3(1.0), base * 1.3, metalK);
-  c += seen * coat * mix(shine * (0.07 + 0.75 * fr2), 0.8, metalK) * ao;
-  c += sp * coat * mix(shine * 0.8, 0.9, metalK) * ao;
+  // Glass: what lies behind it, bent twice, coloured by the way through.
+  if (glass > 0.01) {
+    vec3 t1 = refract(rd, n, 0.68);
+    vec3 tb = vec3(dot(t1, A.xyz), dot(t1, B.xyz), dot(t1, C));
+    vec3 inv = 1.0 / (tb + (step(0.0, tb) * 2.0 - 1.0) * 1e-4);
+    vec3 mid = vec3(0.0, 0.94, 0.0);
+    vec3 tm = (sign(inv) * vec3(0.47, 0.48, 0.47) - (q - mid)) * inv;
+    float len = max(min(tm.x, min(tm.y, tm.z)), 0.02);
+    vec3 x = q + tb * len - mid;
+    vec3 ne = step(tm, vec3(len + 1e-4)) * sign(tb);
+    // The far side is cut in diamonds.
+    vec2 cu = vec2(x.x + x.z + x.y, x.x + x.z - x.y) * 4.6;
+    vec2 tri = abs(fract(cu) - 0.5) * 4.0 - 1.0;
+    vec2 facet = clamp(tri * 3.0, -1.0, 1.0) * 0.42;
+    ne = normalize(ne + vec3(facet.x + facet.y, facet.x - facet.y, facet.x + facet.y) * 0.5 * (1.0 - abs(ne)));
+    vec3 nw = normalize(A.xyz * ne.x + B.xyz * ne.y + C * ne.z);
+    vec3 t2 = refract(t1, -nw, 1.47);
+    if (dot(t2, t2) < 0.1) t2 = reflect(t1, -nw);
+    vec3 thru = roomSeen(t2, uMode.y) * 1.9 + row9(P, t2, 30.0) * 1.3 * uMode.y + row9(P, t2, 160.0) * 5.0 * uMode.y;
+    // Light gathered inside from the candles above.
+    thru += vec3(0.8, 0.75, 0.55) * uMode.y * 0.10 * (1.0 + 1.5 * smoothstep(0.55, 1.0, abs(facet.x + facet.y)));
+    vec3 tint = exp(-vec3(2.1, 0.46, 0.38) * (0.25 + len * 1.1));
+    c += glass * (thru * tint + vec3(0.008, 0.060, 0.060) * lit * 1.4) * (1.0 - f5);
+    vec2 star = abs(fract(cu * 0.5) - 0.5);
+    c += glass * vec3(0.7, 0.95, 0.85) * smoothstep(0.10, 0.0, min(star.x, star.y)) * 0.06 * uMode.y;
+  }
   // The letter lights up when it lands.
-  c += vec3(1.0, 0.72, 0.30) * ink * B.w * 1.6;
+  c += vec3(1.0, 0.72, 0.30) * ink * B.w * 1.5;
   return c;
 }
 
@@ -782,96 +939,351 @@ float shade(vec2 g, vec4 D, vec4 B) {
   return 1.0 - 0.80 * smoothstep(r + 0.12 + 0.5 * t, r - 0.18, d) * (1.0 - 0.45 * t);
 }
 
-vec4 anyDreidel(vec2 p, float sg) {
-  vec4 h = findTop(p, uD0, uA0, uB0, sg);
+vec3 film(vec3 c) { return 1.0 - exp(-max(c, 0.0) * 1.35); }
+
+// The sheet: four dreidels in a row of squares uToy.x wide, and below,
+// half as big, the four as the table mirrors them.
+vec4 dreidelSheet(vec2 frag) {
+  float cell = uToy.x, sg = 1.0, px = uToy.y;
+  vec2 f = frag;
+  if (f.y > cell) { f.y -= cell; cell *= 0.5; px *= 0.5; sg = -1.0; }
+  float kind = floor(f.x / cell);
+  vec2 p = (vec2(f.x - kind * cell, f.y) - cell * 0.5) * vec2(1.0, -1.0) / px;
   vec4 D = uD0, A = uA0, B = uB0;
-  float kind = 0.0;
-  vec4 k = findTop(p, uD1, uA1, uB1, sg);
-  if (k.w > h.w) { h = k; D = uD1; A = uA1; B = uB1; kind = 1.0; }
-  k = findTop(p, uD2, uA2, uB2, sg);
-  if (k.w > h.w) { h = k; D = uD2; A = uA2; B = uB2; kind = 2.0; }
-  k = findTop(p, uD3, uA3, uB3, sg);
-  if (k.w > h.w) { h = k; D = uD3; A = uA3; B = uB3; kind = 3.0; }
-  vec4 c = vec4(0.0);
-  if (h.w > 0.0) c = vec4(paintTop(h.xyz, D, A, B, kind, sg), h.w);
-  return c;
+  if (kind > 0.5) { D = uD1; A = uA1; B = uB1; }
+  if (kind > 1.5) { D = uD2; A = uA2; B = uB2; }
+  if (kind > 2.5) { D = uD3; A = uA3; B = uB3; }
+  if (kind > 3.5) D.w = 0.0;
+  // The mirror trembles with the table.
+  if (sg < 0.0) p.x += uPond.z * 1.5 * sin(p.y * 13.0 + uTime * 9.0);
+  vec4 h = findTop(p, D, A, B, kind, sg, px);
+  vec3 c = film(paintTop(h.xyz, D, A, B, kind, sg, px));
+  return vec4(c, 1.0) * h.w;
 }
 
 // ---- gelt -----------------------------------------------------------------
 
-// A gold coin, tilted: cell i of a row of 8 x 3 pictures.
+// Creases in foil: the slope of a crumpled sheet at p.
+vec2 crumple(vec2 p) {
+  vec2 s = vec2(0.0);
+  float a = 1.0;
+  for (int i = 0; i < 4; i++) {
+    // Each fold is a ridge between two flat planes.
+    float an = float(i) * 2.1 + 0.7;
+    vec2 d = vec2(cos(an), sin(an));
+    float w = dot(p, d) * (1.7 + float(i) * 1.3) + 1.6 * noise(p * 1.3 + float(i) * 9.0);
+    s += d * (step(0.5, fract(w)) * 2.0 - 1.0) * a * (0.35 + 0.65 * noise(p * 2.0 + float(i) * 5.0));
+    a *= 0.75;
+  }
+  return s;
+}
+
+// What gold sees when the candles stand in direction +y (r.z is up).
+vec3 goldSees(vec3 r) {
+  float el = r.z;
+  float to = r.y / max(length(r.xy), 1e-3);
+  vec3 c = vec3(0.10, 0.075, 0.060);
+  // The flames, and the glow round them.
+  c += vec3(1.0, 0.86, 0.60) * 2.1 * exp(-sq((el - 0.46) / 0.17)) * smoothstep(0.25, 0.95, to);
+  c += vec3(0.95, 0.62, 0.30) * 0.75 * smoothstep(-0.4, 0.8, to) * smoothstep(0.0, 0.5, el);
+  // The night over the table's far edge, and the dark room behind us.
+  c += vec3(0.10, 0.17, 0.40) * exp(-sq((el - 0.10) / 0.14)) * smoothstep(0.0, 0.8, to);
+  c += vec3(0.22, 0.24, 0.30) * exp(-sq((el - 0.62) / 0.16) - sq((r.x + 0.45) / 0.22)) * smoothstep(0.1, -0.6, to);
+  c += vec3(0.42, 0.26, 0.13) * smoothstep(0.7, 1.0, el);
+  return c;
+}
+
+// The coins' sheet, 8 x 8 cells of [-1.1, 1.1]. Columns: which way the
+// light comes from. Rows: four gold faces, chocolate, half unwrapped, the
+// opened foil, and a row of odds and ends (see MenorahGelt).
 vec4 coins(vec2 frag) {
-  vec2 cell = uSize / vec2(8.0, 3.0);
+  vec2 cell = uSize / 8.0;
   vec2 ij = floor(frag / cell);
-  vec2 q = (fract(frag / cell) - 0.5) * vec2(2.3, -2.3);
-  float ang = (ij.x + ij.y * 8.0) / 24.0 * 3.14159265;
-  // Disc of radius 1, thickness 2 * 0.075, normal turning about x.
-  vec3 N = vec3(0.0, sin(ang), cos(ang));
-  vec3 V = vec3(0.0, cos(ang), -sin(ang));
-  vec3 ro = vec3(q, 0.0);
-  const vec3 rd = vec3(0.0, 0.0, -1.0);
-  vec4 acc = vec4(0.0);
-  for (int sy = 0; sy < 3; sy++) {
-    for (int sx = 0; sx < 3; sx++) {
-      vec3 o = vec3(q + (vec2(float(sx), float(sy)) - 1.0) * 2.3 / (cell * 3.0), 1.5);
-      vec3 lo = vec3(o.x, dot(o, V), dot(o, N));
-      vec3 ld = vec3(0.0, dot(rd, V), dot(rd, N));
-      float best = 1e3;
-      vec3 n = vec3(0.0);
-      vec3 hit = vec3(0.0);
-      // Faces.
-      float s = ld.z < 0.0 ? 1.0 : -1.0;
-      float t = (s * 0.075 - lo.z) / (abs(ld.z) < 1e-4 ? 1e-4 : ld.z);
-      vec3 h = lo + ld * t;
-      if (length(h.xy) < 1.0 && t > 0.0) { best = t; n = vec3(0.0, 0.0, s); hit = h; }
-      // Rim.
-      float a = ld.y * ld.y, b = lo.y * ld.y, c2 = lo.x * lo.x + lo.y * lo.y - 1.0;
-      float disc = b * b - a * c2;
-      if (a > 1e-5 && disc > 0.0) {
-        float t2 = (-b - sqrt(disc)) / a;
-        vec3 h2 = lo + ld * t2;
-        if (abs(h2.z) < 0.075 && t2 > 0.0 && t2 < best) {
-          best = t2; hit = h2; n = vec3(h2.xy, 0.0);
-          n = normalize(n + vec3(-h2.y, h2.x, 0.0) * 0.5 * sin(atan(h2.y, h2.x) * 60.0));
-        }
-      }
-      if (best > 1e2) continue;
-      float emb = 0.0;
-      if (abs(n.z) > 0.5) {
-        vec2 f = vec2(hit.x * s, hit.y);
-        float r = length(f);
-        vec2 e = vec2(0.0);
-        // Raised rim, a ring of beads.
-        e += normalize(f + 1e-4) * (smoothstep(0.80, 0.85, r) * smoothstep(0.90, 0.85, r) * -0.9 + smoothstep(0.93, 1.0, r) * 1.1);
-        float an = atan(f.y, f.x) / 6.28318 * 28.0;
-        vec2 bd = vec2((fract(an) - 0.5) * 6.28318 * 0.73 / 28.0, r - 0.73) / 0.055;
-        float bl = dot(bd, bd);
-        vec2 rr = normalize(f + 1e-4);
-        if (bl < 1.0) e += (rr * bd.y + vec2(-rr.y, rr.x) * bd.x) * 0.9;
-        // A little hanukkiah in the middle.
-        vec2 m = vec2(abs(f.x), f.y - 0.14);
-        float am = m.y < 0.0 ? length(m) : m.x;
-        float k = clamp(floor(am / 0.115 + 0.5), 0.0, 4.0);
-        float dl = abs(am - k * 0.115);
-        float topY = k < 0.5 ? 0.26 : 0.13;
-        bool on = m.y < topY && (k > 0.5 || m.y < 0.0) || (k < 0.5 && m.x < 0.06 && m.y < topY && m.y > -0.62);
-        if (k < 0.5) dl = m.x;
-        if (abs(m.y + 0.62) < 0.04 && m.x < 0.24) { on = true; dl = abs(m.y + 0.62); }
-        if (on && dl < 0.036) { emb = 1.0; e += vec2(sign(f.x) * (m.x - k * 0.115), 0.0) * 14.0 + vec2(0.0, 0.25); }
-        n = normalize(vec3(e * vec2(s, 1.0) * 0.75, n.z));
-      }
-      vec3 nw = vec3(n.x, n.y * V.y + n.z * N.y, n.y * V.z + n.z * N.z);
-      vec3 r3 = 2.0 * nw.z * nw - vec3(0.0, 0.0, 1.0);
-      vec3 col = vec3(0.40, 0.215, 0.050) + vec3(0.30, 0.17, 0.045) * nw.y + vec3(0.12, 0.07, 0.02) * nw.z;
-      vec3 L = normalize(vec3(-0.35, 0.8, 0.55));
-      col += vec3(1.0, 0.62, 0.18) * 0.55 * max(dot(nw, L), 0.0);
-      col += vec3(1.0, 0.80, 0.42) * (1.3 * pow(max(dot(r3, L), 0.0), 14.0) + 0.35 * smoothstep(0.1, 0.5, r3.y) * smoothstep(0.9, 0.55, r3.y));
-      col += vec3(0.10, 0.16, 0.34) * smoothstep(0.1, -0.7, r3.y) * 0.35;
-      acc += vec4(col, 1.0) / 9.0;
+  vec2 f = (fract(frag / cell) - 0.5) * vec2(2.2, -2.2);
+  float e = 2.2 / cell.x;
+  float r = length(f), row = ij.y;
+  float an = atan(f.y, f.x);
+
+  // Height of the embossing, read from the drawn sheet.
+  float design = min(row, 3.0);
+  if (row > 4.5) design = 0.0;
+  if (row > 3.5 && row < 4.5) design = 1.0;
+  vec2 g = clamp(f * vec2(0.5, -0.5) / 0.84 + 0.5, 0.01, 0.99);
+  vec2 uv = vec2((g.x + design) * 0.25, (g.y + 2.0) / 3.0);
+  const vec2 d = vec2(1.5 / 1024.0, 1.5 / 768.0);
+  vec2 s = vec2(texture(uGlyph, uv + vec2(d.x, 0.0)).g - texture(uGlyph, uv - vec2(d.x, 0.0)).g,
+                texture(uGlyph, uv - vec2(0.0, d.y)).g - texture(uGlyph, uv + vec2(0.0, d.y)).g) * 3.4 * step(r, 0.80);
+  float relief = texture(uGlyph, uv).g * step(r, 0.80);
+
+  vec2 rd_ = f / max(r, 1e-3), tg = vec2(-rd_.y, rd_.x);
+  // Raised rim with pleats where the foil is folded round the edge.
+  float pleat = sin(an * 46.0 + 3.0 * noise(rd_ * 4.0)) * smoothstep(0.84, 0.98, r);
+  vec2 rim = rd_ * (smoothstep(0.80, 0.86, r) * smoothstep(0.92, 0.86, r) * -1.0 + smoothstep(0.93, 1.0, r) * 1.6);
+  vec2 foil = -s * 1.0 + rim + tg * pleat * 0.30 + crumple(f * 1.6 + design * 4.0) * 0.022;
+  vec2 choc = -s * 0.85 + rim * 0.9 + (vec2(noise(f * 9.0), noise(f * 9.0 + 5.0)) - 0.5) * 0.10;
+
+  // Turn the light: the candles stand at azimuth k * 45 degrees.
+  float az = ij.x * 0.78539816;
+  vec2 ax = vec2(cos(az), sin(az));
+  vec3 V = normalize(vec3(0.0, -0.90, 0.52));
+  float a = clamp((1.0 - r) / e + 0.5, 0.0, 1.0);
+  // Half unwrapped: a ragged tear, the foil's lip curling up along it.
+  float tear = f.y * 0.80 + f.x * 0.60 + 0.02 + 0.16 * (noise(f.xy * vec2(3.1, 3.7) + 2.0) - 0.5) + 0.07 * (noise(f * 11.0) - 0.5);
+  float bare = row > 4.5 && row < 5.5 ? smoothstep(e, -e, -tear) : 0.0;
+  if (row > 3.5 && row < 4.5) bare = 1.0;
+  float lip = row > 4.5 && row < 5.5 ? exp(-sq((tear + 0.07) / 0.06)) : 0.0;
+  foil += vec2(0.60, 0.80) * lip * 1.3 * sin(tear * 60.0 + f.x * 9.0);
+  vec2 sl = mix(foil, choc, bare);
+  if (row > 5.5 && row < 6.5) {
+    // The opened foil: a crumpled sheet with a ragged, pointed edge.
+    float edge = 0.86 + 0.13 * cos(an * 7.0 + 1.0) + 0.09 * noise(rd_ * 5.0) + 0.05 * noise(rd_ * 17.0);
+    a = clamp((edge - r) / e, 0.0, 1.0);
+    sl = crumple(f * 2.6) * 0.42 + crumple(f * 5.3 + 3.0) * 0.20 + rd_ * 0.35 * smoothstep(0.5, 1.0, r);
+    bare = 0.0; relief = 0.0;
+  }
+  vec3 n = normalize(vec3(sl, 1.0));
+  // Into the light's frame (candles at +y).
+  n = vec3(dot(n.xy, vec2(ax.y, -ax.x)), dot(n.xy, ax), n.z);
+  vec3 R = reflect(-V, n);
+  R.z = abs(R.z);
+  float lam = max(dot(n, normalize(vec3(0.0, 0.62, 0.78))), 0.0);
+  float ao = 0.72 + 0.28 * smoothstep(0.0, 0.5, relief + smoothstep(0.62, 0.86, r));
+  vec3 gold = vec3(1.0, 0.66, 0.235);
+  vec3 col = gold * (goldSees(R) * 0.92 + 0.20 * lam) * ao;
+  vec3 ch = vec3(0.150, 0.062, 0.028) * (0.35 + 1.5 * lam) + goldSees(R) * vec3(0.10, 0.080, 0.065);
+  // Foil shadows the chocolate beside the tear.
+  ch *= 1.0 - 0.55 * exp(-sq((tear - 0.03) / 0.05)) * step(4.6, row);
+  // Gold goes redder as it darkens, never green.
+  col *= mix(vec3(1.10, 0.80, 0.62), vec3(1.0), smoothstep(0.05, 0.55, col.r));
+  col = mix(col, ch * (0.8 + 0.2 * ao), bare);
+  col = film(col * 1.15);
+
+  if (row > 6.5) {
+    // Odds and ends: 0..3 soft coins that fall close to the eye, 4 the
+    // rim's foil, 5 the rim's chocolate, 6 a soft spot, 7 a star glint.
+    float k = ij.x;
+    if (k < 3.5) {
+      a = smoothstep(1.06, 0.74, r);
+      float hi = 0.5 + 0.5 * f.y;
+      col = film(gold * (0.20 + 0.95 * hi * hi + 0.55 * smoothstep(0.60, 0.80, r) * smoothstep(0.98, 0.84, r) * hi + 0.10 * relief));
+      col *= vec3(1.12, 0.92, 0.80);
+    } else if (k < 5.5) {
+      vec2 t = fract(frag / cell);
+      float w = 0.5 + 0.5 * sin(t.x * 6.2831853 * 6.0 + 2.0 * noise(vec2(t.x * 24.0, 1.0)));
+      float roll = sqrt(clamp(1.0 - sq(t.y * 2.0 - 1.0), 0.0, 1.0));
+      a = 1.0;
+      col = k < 4.5 ? film(gold * vec3(1.05, 0.88, 0.75) * (0.16 + 0.95 * w * w * roll + 0.42 * roll)) : film(vec3(0.17, 0.070, 0.032) * (0.7 + 1.6 * roll));
+    } else if (k < 6.5) {
+      a = sq(smoothstep(1.0, 0.0, r));
+      col = vec3(1.0);
+    } else {
+      float s4 = exp(-abs(f.x) * 26.0) * exp(-abs(f.y) * 3.6) + exp(-abs(f.y) * 26.0) * exp(-abs(f.x) * 3.6);
+      a = clamp((s4 + 0.9 * exp(-r * r * 60.0)) * smoothstep(1.0, 0.6, r), 0.0, 1.0);
+      col = vec3(1.0);
     }
   }
-  acc.rgb = acc.a * (1.0 - exp(-acc.rgb / max(acc.a, 1e-3) * 1.5));
-  return acc;
+  return vec4(col, 1.0) * a;
+}
+
+// ---- the oil jug, its lamp and the plate of sufganiyot --------------------
+
+float oval(vec3 p, vec3 r) {
+  float a = length(p / r), b = length(p / (r * r));
+  return a * (a - 1.0) / max(b, 1e-3);
+}
+
+const vec3 WICK = vec3(1.66, 0.40, 0.62);
+
+float jugR(float y) {
+  float r = 0.145 + 0.40 * exp(-sq((y - 0.60) / 0.36));
+  r += 0.085 * exp(-sq((y - 1.46) / 0.06)) + 0.10 * exp(-sq(y / 0.055));
+  return r;
+}
+
+// Distance, and what it is: 1 clay jug, 2 stopper, 3 lamp, 4 wick.
+vec2 jugD(vec3 q) {
+  float rad = length(q.xz);
+  float jug = max((rad - jugR(q.y)) * 0.70, max(-q.y, q.y - 1.50));
+  // Two small handles from shoulder to neck.
+  vec3 hp = vec3(abs(q.x) - 0.235, q.y - 1.12, q.z);
+  float ring = length(vec2(length(hp.xy * vec2(1.0, 0.82)) - 0.215, hp.z * 0.8)) - 0.048;
+  jug = min(jug, max(ring, 0.10 - hp.x - 0.10) * 0.85);
+  vec2 d = vec2(jug, 1.0);
+  float stop_ = max(rad - 0.125 + 0.02 * (q.y - 1.5), abs(q.y - 1.53) - 0.10) - 0.02;
+  if (stop_ < d.x) d = vec2(stop_, 2.0);
+  // The lamp: a round, flattened body with a spout.
+  vec3 l = q - vec3(1.12, 0.0, 0.42);
+  float body = oval(l - vec3(0.0, 0.17, 0.0), vec3(0.42, 0.20, 0.38));
+  float along = clamp(dot(l.xz, vec2(0.92, 0.33)), 0.0, 0.56);
+  vec3 sp = l - vec3(along * 0.94, 0.17 + 0.17 * along, along * 0.34);
+  float spout = (length(sp * vec3(1.0, 1.15, 1.0)) - mix(0.17, 0.085, along / 0.56)) * 0.85;
+  float k = clamp(0.5 + 0.5 * (spout - body) / 0.09, 0.0, 1.0);
+  float lamp_ = mix(spout, body, k) - 0.09 * k * (1.0 - k);
+  // Its filling hole, with a raised ring.
+  float lr = length(l.xz);
+  lamp_ = min(lamp_, length(vec2(lr - 0.19, l.y - 0.345)) - 0.024);
+  lamp_ = max(lamp_, 0.15 - length(l - vec3(0.0, 0.40, 0.0)));
+  lamp_ = max(lamp_, -l.y);
+  if (lamp_ < d.x) d = vec2(lamp_, 3.0);
+  float wick = length(q - (WICK - vec3(0.02, 0.09, 0.0))) - 0.040;
+  if (wick < d.x) d = vec2(wick, 4.0);
+  return d;
+}
+
+vec3 bunAt(float i) {
+  if (i < 0.5) return vec3(-0.66, 0.42, 0.20);
+  if (i < 1.5) return vec3(0.02, 0.42, 0.50);
+  if (i < 2.5) return vec3(0.68, 0.42, 0.16);
+  if (i < 3.5) return vec3(0.36, 0.42, -0.52);
+  if (i < 4.5) return vec3(-0.40, 0.42, -0.50);
+  if (i < 5.5) return vec3(-0.30, 0.86, 0.02);
+  return vec3(0.38, 0.85, -0.04);
+}
+
+// 1 dish, 2 dough, 3 jelly; z is which bun.
+vec3 plateD(vec3 q) {
+  float rad = length(q.xz);
+  // A footed silver dish with a turned-up lip.
+  float dishY = 0.13 + 0.12 * smoothstep(0.55, 1.18, rad) + 0.02 * smoothstep(1.10, 1.16, rad);
+  float dish = max((abs(q.y - dishY) - 0.026) * 0.85, rad - 1.20 - 0.018 * cos(atan(q.z, q.x) * 24.0));
+  dish = min(dish, max(rad - 0.42 - 0.12 * smoothstep(0.07, 0.0, q.y), max(-q.y, q.y - 0.14)));
+  vec3 d = vec3(dish, 1.0, 0.0);
+  for (int i = 0; i < 7; i++) {
+    vec3 at = bunAt(float(i));
+    vec3 p = q - at;
+    float tilt = (hash1(vec2(float(i), 3.0)) - 0.5) * 0.45;
+    p.xy = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * p.xy;
+    float b = oval(p, vec3(0.385, 0.265, 0.385));
+    if (b < d.x) d = vec3(b, 2.0, float(i));
+    // Jelly welling out of the top, one drop running down.
+    vec3 j = p - vec3(0.03, 0.262, 0.05);
+    float je = oval(j, vec3(0.115, 0.062, 0.115));
+    vec3 dr = p - vec3(0.10, 0.205, 0.205);
+    je = min(je, oval(dr, vec3(0.045, 0.060, 0.055)));
+    if (je < d.x) d = vec3(je, 3.0, float(i));
+  }
+  return d;
+}
+
+float toyD(vec3 q, float which) { return which < 0.5 ? jugD(q).x : plateD(q).x; }
+
+vec3 dull(vec3 P, vec3 n, vec3 light) {
+  vec3 L = light - P;
+  float d2 = dot(L, L);
+  return vec3(1.0, 0.58, 0.24) * max(dot(n, L) * inversesqrt(d2) * 0.85 + 0.15, 0.0) / (0.30 + d2);
+}
+
+// Cells of the sheet, uToy.x x uToy.x * 0.8: across, the jug and the plate;
+// down, as the candles light them and what the jug's own lamp adds.
+vec4 stillLife(vec2 frag) {
+  vec2 cell = vec2(uToy.x, uToy.x * 0.8);
+  vec2 ij = floor(frag / cell);
+  float px = uToy.y;
+  vec2 p = (frag - ij * cell - vec2(cell.x * 0.5, cell.y * 0.80)) * vec2(1.0, -1.0) / px;
+  float which = ij.x;
+  vec4 spot = which < 0.5 ? uD0 : uD1;
+  vec2 mid = vec2(which < 0.5 ? 0.62 : 0.0, 0.0);
+  vec3 rd = vec3(0.0, -SD, -CD), U = vec3(0.0, CD, -SD);
+  vec3 ro = vec3(p.x + mid.x, 0.0, 0.0) + U * p.y - rd * 2.6;
+  float t = 0.0, near = 1e3, tn = 0.0;
+  for (int k = 0; k < 90; k++) {
+    float d = toyD(ro + rd * t, which);
+    if (d < near) { near = d; tn = t; }
+    if (d < 0.0015 || t > 5.0) break;
+    t += d * 0.8;
+  }
+  float cov = clamp(1.0 - (near - 0.002) * px, 0.0, 1.0);
+  vec3 q = ro + rd * tn;
+  const vec2 h = vec2(0.006, -0.006);
+  vec3 n = normalize(h.xyy * toyD(q + h.xyy, which) + h.yyx * toyD(q + h.yyx, which) + h.yxy * toyD(q + h.yxy, which) + h.xxx * toyD(q + h.xxx, which));
+  vec3 P = vec3(spot.x, 0.0, -spot.y / SA) + (q - vec3(mid.x, 0.0, 0.0)) * spot.w;
+  vec3 id = which < 0.5 ? vec3(jugD(q), 0.0) : plateD(q);
+
+  vec3 base, f0 = vec3(0.045);
+  float sharp = 40.0, gloss = 0.5;
+  if (which < 0.5) {
+    // Fired clay with a painted band, and wheel marks.
+    float a = atan(q.x, q.z);
+    base = mix(vec3(0.38, 0.185, 0.100), vec3(0.54, 0.31, 0.18), fbm(vec2(a * 3.0, q.y * 7.0) + id.y * 7.0));
+    base *= 0.86 + 0.14 * sin(q.y * 95.0 + 2.0 * noise(vec2(a * 4.0, q.y * 3.0)));
+    if (id.y < 1.5) {
+      float bandY = abs(q.y - 0.74);
+      float line = smoothstep(0.016, 0.008, abs(bandY - 0.125)) + smoothstep(0.010, 0.004, abs(bandY - 0.160));
+      // Olive leaves along the band.
+      float s = a * 3.0;
+      float k = floor(s / 0.42);
+      vec2 lf = vec2(s - (k + 0.5) * 0.42, q.y - 0.74);
+      lf = mat2(0.80, 0.60, -0.60, 0.80) * (lf * vec2(0.45, 1.0) - vec2(0.0, (mod(k, 2.0) - 0.5) * 0.085));
+      line += smoothstep(1.1, 0.8, length(lf / vec2(0.075, 0.024))) + smoothstep(0.010, 0.005, abs(q.y - 0.74));
+      base = mix(base, vec3(0.045, 0.090, 0.30), clamp(line, 0.0, 1.0) * 0.88 * step(length(q.xz) - jugR(q.y), 0.02));
+      // Oil has run down from the lip and left a glaze.
+      gloss = 0.5 + 0.5 * smoothstep(1.0, 1.45, q.y);
+    }
+    if (id.y > 1.5 && id.y < 2.5) base = vec3(0.52, 0.36, 0.20) * (0.7 + 0.5 * noise(q.xy * 40.0));
+    if (id.y > 3.5) base = vec3(0.03, 0.02, 0.015);
+  } else if (id.y < 1.5) {
+    f0 = vec3(0.92, 0.90, 0.87); base = vec3(0.05); sharp = 90.0; gloss = 1.0;
+  } else if (id.y < 2.5) {
+    vec3 at = q - bunAt(id.z);
+    // Fried gold, with the pale belt where it floated in the oil.
+    base = mix(vec3(0.60, 0.285, 0.085), vec3(0.80, 0.46, 0.17), noise(q.xz * 7.0 + q.y * 5.0));
+    base = mix(base, vec3(0.93, 0.76, 0.48), exp(-sq((at.y + 0.02 * sin(atan(at.x, at.z) * 5.0)) / 0.055)) * 0.85);
+    // Icing sugar, settled on top and dusted down the sides.
+    float dust = noise(q.xz * 26.0) * 0.5 + noise(q.xz * 71.0 + q.y * 40.0) * 0.5;
+    float sug = smoothstep(0.50, 0.95, n.y + (dust - 0.5) * 1.1);
+    base = mix(base, vec3(0.97, 0.95, 0.93), sug);
+    f0 = vec3(0.030) * (1.0 - sug); sharp = 14.0; gloss = 0.5;
+  } else {
+    base = vec3(0.42, 0.012, 0.030); f0 = vec3(0.06); sharp = 200.0; gloss = 2.0;
+  }
+
+  float ao = 1.0;
+  for (int k = 1; k < 5; k++) {
+    float s = 0.07 * float(k);
+    ao -= max(s - toyD(q + n * s, which), 0.0) * 1.7 / float(k);
+  }
+  ao = clamp(ao, 0.15, 1.0) * (0.55 + 0.45 * smoothstep(0.0, 0.35, q.y));
+  vec3 lampAt = which < 0.5 ? WICK + vec3(0.0, 0.16, 0.0) : vec3((uD0.x - spot.x) / spot.w + WICK.x, 0.5, 0.6 + (spot.y - uD0.y) / SA / spot.w);
+  vec3 c;
+  if (ij.y < 0.5) {
+    // Shadow towards the candles.
+    vec3 L = normalize(vec3(-P.x * 0.7, 5.6, -P.z));
+    float sh = 1.0, s = 0.06;
+    for (int k = 0; k < 18; k++) {
+      sh = min(sh, 0.5 + 0.5 * toyD(q + L * s, which) / (0.09 * s));
+      s += 0.075;
+    }
+    sh = 0.25 + 0.75 * smoothstep(0.0, 1.0, clamp(sh, 0.0, 1.0));
+    float nv = clamp(dot(n, -rd), 0.0, 1.0);
+    vec3 r = reflect(rd, n);
+    float f5 = 1.0 - nv; f5 *= f5 * f5 * f5;
+    vec3 lit = toyLight(P, n);
+    lit += WARM * vec3(1.0, 1.1, 1.3) * pool(P, n) * 5.0 * (sh - 0.6);
+    c = base * lit * ao;
+    c += (f0 + (1.0 - f0) * f5 * 0.35) * gloss * (roomSeen(r, uMode.y) * 1.2 + row9(P, r, sharp) * (0.35 + sharp * 0.008)) * ao;
+    c += toyRim(P, n, nv) * 0.45 * ao;
+    if (which > 0.5 && id.y > 2.5) c += vec3(0.30, 0.010, 0.015) * pool(P, vec3(0.0, 1.0, 0.0)) * 3.0;
+  } else {
+    float into = which < 0.5 ? 1.0 : 0.8;
+    c = (base + f0 * 0.5) * dull(q, n, lampAt) * 0.95 * ao * into;
+    vec3 L = normalize(lampAt - q), r = reflect(rd, n);
+    c += f0 * gloss * vec3(1.0, 0.62, 0.28) * pow(max(dot(r, L), 0.0), sharp) * 6.0;
+    // Clay by the flame glows through.
+    if (which < 0.5) c += vec3(0.9, 0.30, 0.06) * exp(-dot(q - WICK, q - WICK) * 16.0) * 0.7;
+  }
+  c = film(c);
+  return vec4(c, 1.0) * cov;
+}
+
+// Where the hanukkiah hides what falls behind it.
+vec4 cutout(vec2 p) {
+  float a = hanukkiah(p, 1.0).a;
+  for (int i = 0; i < 9; i++) {
+    float x = float(i) - 4.0;
+    vec2 q = p - vec2(x, (i == 4 ? TOP : ROW) + 0.42);
+    a = max(a, smoothstep(1.15, 0.55, length(q / vec2(0.17, 0.52))));
+  }
+  return vec4(clamp(a, 0.0, 1.0));
 }
 
 // ---- the picture ----------------------------------------------------------
@@ -963,16 +1375,6 @@ vec3 picture(vec2 frag, vec2 p) {
   else col = mix(col, col * (1.0 - fres) + m.rgb * fres, m.a);
   col += flames(q, sg > 0.0 ? 0.0 : 0.5) * k;
 
-  if (table || p.y < edge + 1.5) {
-    vec4 d = vec4(0.0);
-    if (table) {
-      d = anyDreidel(p, -1.0);
-      col = mix(col, col * (1.0 - fres) + d.rgb * fres, d.a);
-    }
-    d = anyDreidel(p, 1.0);
-    col = mix(col, d.rgb, d.a);
-  }
-
   // Film: soft shoulder, corners held down, and a grain of dither so the
   // dark blues never band.
   col = 1.0 - exp(-col * 1.35);
@@ -988,7 +1390,13 @@ void main() {
   float live = 1e-6 * (uTime + dot(uHits + uLevels + uBandsLo + uBandsHi + uMisc, vec4(1.0)));
   float px = uMap.z;
   vec2 p = vec2(frag.x - uMap.x, uMap.y - frag.y) / px;
-  if (uMode.x > 2.5) {
+  if (uMode.x > 5.5) {
+    fragColor = cutout(p);
+  } else if (uMode.x > 4.5) {
+    fragColor = stillLife(frag);
+  } else if (uMode.x > 3.5) {
+    fragColor = dreidelSheet(frag) + live;
+  } else if (uMode.x > 2.5) {
     fragColor = coins(frag);
   } else if (uMode.x > 1.5) {
     fragColor = bakeRelief(p);

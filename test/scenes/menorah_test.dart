@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/menorah/menorah_dreidel.dart';
 import 'package:starloom/scenes/menorah/menorah_flames.dart';
+import 'package:starloom/scenes/menorah/menorah_gelt.dart';
 import 'package:starloom/scenes/menorah/menorah_layout.dart';
 import 'package:starloom/scenes/menorah/menorah_scene.dart';
 import 'package:starloom/scenes/scene.dart';
@@ -215,11 +217,13 @@ void main() {
     final s = MenorahScene(), f = SceneFrame();
     go(s, f, phone, 5);
     tapAt(f, s.layout.toPx(-3, 5), free: false);
-    tapAt(f, s.layout.toPx(s.layout.spots[0].x, s.layout.spots[0].y + 0.5), free: false);
+    final right = s.layout.spots[1];
+    tapAt(f, s.layout.toPx(right.x, right.y + 0.5), free: false);
     tapAt(f, s.layout.toPx(0.5, -2.2), free: false);
     go(s, f, phone, 5, play: 0);
     expect(s.flames.lit, everyElement(isTrue));
-    expect(s.dreidels[0].state, DreidelState.rest);
+    expect(s.dreidels[1].state, DreidelState.rest);
+    expect(s.toys.lamp, 0);
     expect(s.gelt.flying, 0);
   });
 
@@ -257,21 +261,198 @@ void main() {
     expect(seen, DreidelLetter.values.toSet());
   });
 
-  test('gimel, and only gimel, spills gelt', () {
-    final s = MenorahScene(), f = SceneFrame();
-    go(s, f, phone, 1, play: 0);
-    final d = s.dreidels[0];
-    final got = <DreidelLetter>{};
-    for (var tries = 0; tries < 30 && got.length < 4; tries++) {
-      d.flick(0.5);
-      while (d.state != DreidelState.rest) {
-        go(s, f, phone, 1, play: 0);
+  test('every letter is as likely as the others', () {
+    for (final strength in [0.35, 1.2]) {
+      final n = {for (final l in DreidelLetter.values) l: 0};
+      const throws = 1600;
+      for (var k = 0; k < 8; k++) {
+        final d = Dreidel(k);
+        for (var i = 0; i < throws / 8; i++) {
+          d.flick(strength, dir: i.isEven ? 1 : -1);
+          var steps = 0;
+          while (!d.step(1 / 60)) {
+            expect(steps++, lessThan(60 * 30));
+          }
+          n[d.letter] = n[d.letter]! + 1;
+        }
       }
-      got.add(d.letter);
-      expect(s.gelt.flying > 0, d.letter == DreidelLetter.gimel);
-      go(s, f, phone, 60 * 9, play: 0);
+      var chi = 0.0;
+      for (final c in n.values) {
+        chi += (c - throws / 4) * (c - throws / 4) / (throws / 4);
+      }
+      expect(chi, lessThan(16.3), reason: '$n'); // 3 degrees of freedom, p = 0.001
     }
-    expect(got, contains(DreidelLetter.gimel));
+  });
+
+  test('a harder flick spins faster and longer, the way it was flicked', () {
+    double time(double s, double dir) {
+      final d = Dreidel(1)..flick(s, dir: dir);
+      for (var i = 0; i < 40; i++) {
+        d.step(1 / 60);
+      }
+      expect(d.spin.sign, dir);
+      var t = 40;
+      while (!d.step(1 / 60) && t < 6000) {
+        t++;
+      }
+      return t / 60;
+    }
+
+    expect(time(1.4, 1), greaterThan(time(0.5, -1) + 1.5));
+  });
+
+  /// Lets dreidel [i] fall until it shows [want]; the coins are all home.
+  void until(MenorahScene s, SceneFrame f, Size size, int i, DreidelLetter want) {
+    for (var tries = 0; tries < 60; tries++) {
+      final d = s.dreidels[i];
+      s.toys.layout(s.layout, fresh: true);
+      s.dreidels[0]
+        ..state = DreidelState.rest
+        ..lean = 1.5708;
+      d.flick(0.35);
+      while (d.state != DreidelState.rest) {
+        go(s, f, size, 1, play: 0);
+      }
+      if (d.letter == want) return;
+    }
+    fail('never $want');
+  }
+
+  test('the rules: gimel takes the pot, hei half, shin pays one, nun nothing', () {
+    for (final size in const [phone, pc]) {
+      final s = MenorahScene(), f = SceneFrame();
+      go(s, f, size, 1, play: 0);
+      final pot = s.gelt.live;
+      int flying() => s.gelt.state.where((c) => c == CoinState.fly).length;
+      until(s, f, size, 1, DreidelLetter.gimel);
+      final all = flying();
+      expect(all, greaterThan(pot * 0.6));
+      expect(s.gelt.live, pot + 9);
+      // They come down round the winner.
+      go(s, f, size, 60 * 4, play: 0);
+      final d = s.dreidels[1];
+      final near = [for (var i = 0; i < pot; i++) if ((s.gelt.x[i] - d.x).abs() < 4.5) i].length;
+      expect(near, greaterThan(pot * 0.6));
+      // Then the pot fills again and the extra ones go.
+      go(s, f, size, 60 * 25, play: 0);
+      if (s.dreidels.every((d) => d.landed > 20)) expect(s.gelt.live, pot);
+
+      until(s, f, size, 1, DreidelLetter.hei);
+      expect(flying(), closeTo(all / 2, 1));
+      until(s, f, size, 1, DreidelLetter.shin);
+      expect(flying(), 1);
+      expect(s.gelt.live, pot + 1);
+      until(s, f, size, 1, DreidelLetter.nun);
+      expect(flying(), 0);
+      expect(s.gelt.live, pot);
+    }
+  });
+
+  test('coins come to rest flat, on others, or leaning, and never sink', () {
+    final g = MenorahGelt();
+    final l = MenorahLayout(pc);
+    g.place(l);
+    g.rain(l, 44);
+    for (var i = 0; i < 60 * 5; i++) {
+      g.step(1 / 60);
+      expect(g.finite, isTrue);
+      for (var c = 0; c < MenorahGelt.max; c++) {
+        if (g.state[c] == CoinState.none) continue;
+        expect(g.h[c], greaterThan(0));
+        expect(g.base[c], lessThan(MenorahGelt.thick * 8));
+      }
+    }
+    expect(g.flying, 0);
+    expect(g.state.where((s) => s == CoinState.wobble).length, lessThan(3));
+    expect(g.landed, greaterThan(40));
+    for (var i = 0; i < 60 * 25; i++) {
+      g.step(1 / 60);
+    }
+    expect(g.live, g.keep.where((k) => k).length, reason: 'the table clears itself');
+    for (var c = 0; c < MenorahGelt.max; c++) {
+      if (g.keep[c]) expect(g.away(c), isFalse, reason: 'coin $c went home');
+    }
+  });
+
+  test('a pressed hand sweeps coins along; a hovering one hardly', () {
+    double moved(bool press) {
+      final s = MenorahScene(), f = SceneFrame();
+      go(s, f, pc, 5, play: 0);
+      const c = 11; // a loose one right of the foot
+      final x0 = s.gelt.x[c], y0 = -s.gelt.z[c] * kTilt;
+      final at = s.layout.toPx(x0, y0);
+      if (press) {
+        f.touch.press(at - const Offset(60, 0), free: true);
+      } else {
+        f.touch.move(at - const Offset(60, 0));
+      }
+      go(s, f, pc, 16, play: 0, each: (i) => f.touch.move(at + Offset(-60 + i * 7, 0)));
+      go(s, f, pc, 30, play: 0);
+      return s.gelt.x[c] - x0;
+    }
+
+    expect(moved(true), greaterThan(0.5));
+    expect(moved(false).abs(), lessThan(0.5));
+  });
+
+  test('a dreidel can be picked up, carried and thrown', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, pc, 5, play: 0);
+    final d = s.dreidels[1];
+    final at = s.layout.toPx(d.x + 0.2, d.y + 0.6);
+    f.touch.press(at, free: true);
+    go(s, f, pc, 20, play: 0, each: (i) => f.touch.move(at + Offset(-i * 4.0, -i * 2.0)));
+    expect(d.state, DreidelState.held);
+    expect(d.hop, greaterThan(0.2));
+    final x = d.x;
+    go(s, f, pc, 8, play: 0, each: (i) => f.touch.move(f.touch.pos + const Offset(-16, 0)));
+    f.touch.release(mouse: true);
+    go(s, f, pc, 20, play: 0);
+    expect(d.state, DreidelState.spin);
+    expect(d.spin, lessThan(0));
+    expect(d.x, lessThan(x));
+    var n = 0;
+    while (d.state != DreidelState.rest && n++ < 60 * 30) {
+      go(s, f, pc, 1, play: 0);
+    }
+    expect(d.state, DreidelState.rest);
+  });
+
+  test('dreidels never stand in each other, the foot, or off the table', () {
+    for (final size in const [phone, pc, Size(2560, 1440), Size(132, 132)]) {
+      final s = MenorahScene(), f = SceneFrame();
+      go(s, f, size, 5, play: 0);
+      final l = s.layout;
+      final rnd = math.Random(3);
+      for (var k = 0; k < 40; k++) {
+        for (var i = 0; i < s.toys.out; i++) {
+          s.dreidels[i]
+            ..flick(rnd.nextDouble() * 1.5, dir: rnd.nextBool() ? 1 : -1)
+            ..push(rnd.nextDouble() * 24 - 12, rnd.nextDouble() * 24 - 12);
+        }
+        go(s, f, size, 25, play: 0, each: (_) {
+          for (var i = 0; i < s.toys.out; i++) {
+            final d = s.dreidels[i];
+            expect(d.x.isFinite && d.z.isFinite && d.lean.isFinite, isTrue);
+            expect(d.x, inInclusiveRange(l.left - 1.5, l.right + 1.5));
+            expect(d.y, lessThan(l.edge + 0.5));
+          }
+        });
+      }
+    }
+  });
+
+  test('tapping the jug lights its lamp for a while', () {
+    for (final size in const [phone, pc]) {
+      final s = MenorahScene(), f = SceneFrame();
+      go(s, f, size, 5, play: 0);
+      final j = s.layout.jug;
+      tapAt(f, s.layout.toPx(j.x, j.y + 0.6 * j.size));
+      go(s, f, size, 60, play: 0);
+      expect(s.toys.lamp, greaterThan(0.8));
+      go(s, f, size, 60 * 12, play: 0);
+      expect(s.toys.lamp, lessThan(0.1));
+    }
   });
 
   test('tap or flick spins a dreidel; tapping the table flips a coin', () {
@@ -281,16 +462,17 @@ void main() {
     tapAt(f, s.layout.toPx(spot.x, spot.y + 0.5));
     go(s, f, pc, 5, play: 0);
     expect(s.dreidels[1].state, DreidelState.spin);
-    final at = s.layout.toPx(s.layout.spots[0].x, s.layout.spots[0].y + 0.4);
-    f.touch.press(at - const Offset(60, 0), free: true);
-    go(s, f, pc, 10, play: 0, each: (i) => f.touch.move(at + Offset(-60 + i * 14, 0)));
+    // Passing over one fast, from bare table.
+    final d = s.dreidels[3], at = s.layout.toPx(d.x, d.y + 0.5);
+    f.touch.press(at - const Offset(150, 0), free: true);
+    go(s, f, pc, 16, play: 0, each: (i) => f.touch.move(at + Offset(-150 + i * 20, 0)));
     f.touch.release(mouse: false);
-    expect(s.dreidels[0].state, DreidelState.spin);
-    tapAt(f, s.layout.toPx(-3.5, -1));
+    expect(d.state, DreidelState.spin);
+    expect(d.spin, greaterThan(0));
+    final was = s.gelt.flying;
+    tapAt(f, s.layout.toPx(0.4, -2.4));
     go(s, f, pc, 5, play: 0);
-    expect(s.gelt.flying, 1);
-    go(s, f, pc, 200, play: 0);
-    expect(s.gelt.flying, 0);
+    expect(s.gelt.flying, was + 1);
   });
 
   test('a drop comes once: flames flare, gelt rains and clears, dreidels spin', () {
