@@ -24,10 +24,10 @@ class MenorahLayout {
     // 0 on a phone held upright, 1 on a PC.
     final t = ((a - 0.8) / 0.6).clamp(0.0, 1.0);
     double mix(double p, double l) => p + (l - p) * t;
-    final s = math.max(0.5, mix(math.min(w * 0.087, h * 0.105), math.min(h * 0.049, w * 0.05)));
+    final s = math.max(0.5, mix(math.min(w * 0.081, h * 0.105), math.min(h * 0.049, w * 0.05)));
     // The open part of the PC's Home page is a touch left of the middle.
-    final foot = Offset(w * mix(0.5, 0.486), h * mix(0.826, 0.838));
-    final archW = mix(4.75, 8.3);
+    final foot = Offset(w * mix(0.5, 0.486), h * mix(0.834, 0.838));
+    final archW = mix(5.05, 8.3);
     final top = (foot.dy - h * mix(0.11, 0.055)) / s;
     final spring = math.max(2.5, top - archW);
     final left = -foot.dx / s, right = (w - foot.dx) / s;
@@ -39,8 +39,8 @@ class MenorahLayout {
             (x: math.max(right - 2.6, 9.0), y: -0.3, size: 1.12),
           ]
         : <DreidelSpot>[
-            (x: -3.95, y: -0.95, size: 0.98),
-            (x: 3.75, y: -0.6, size: 0.98),
+            (x: -4.35, y: -0.80, size: 1.05),
+            (x: 4.25, y: -0.45, size: 1.05),
             (x: 0, y: 0, size: 0),
             (x: 0, y: 0, size: 0),
           ];

@@ -76,7 +76,7 @@ class MenorahFlames {
       lit[i] = false;
       ember[i] = 1;
       _dark = 0;
-      fx.smoke(candleX(i), candleY(i) + 0.1);
+      fx.smoke(candleX(i) + 0.02, candleY(i) + 0.02);
     } else if (spark[i] < 0) {
       spark[i] = 0;
     }

@@ -40,7 +40,7 @@ class MenorahScene extends Scene {
       };
 
   @override
-  List<double> get scrim => const [0.30, 0.30, 0.40];
+  List<double> get scrim => const [0.30, 0.25, 0.36];
 
   // ---- state --------------------------------------------------------------
   final MenorahFlames flames = MenorahFlames();
@@ -52,7 +52,7 @@ class MenorahScene extends Scene {
 
   MenorahLayout _l = MenorahLayout(const ui.Size(390, 844));
   MenorahLayout get layout => _l;
-  bool _first = true;
+  bool _first = true, _placedWide = false;
   int _kicks = 0, _snares = 0, _hats = 0;
   double _ringAt = 99, _ringAmp = 0, _glint = 99, _glintAmp = 0, _hum = 0, _stars = 0;
   bool _armed = true;
@@ -66,7 +66,10 @@ class MenorahScene extends Scene {
     final dt = f.dt.isFinite ? f.dt.clamp(0.0, 0.05) : 0.0;
     if (_first || _l.size != size) {
       final l = MenorahLayout(size);
-      if (_first || (l.wide > 0.5) != (_l.wide > 0.5)) gelt.place(l);
+      if (_first || (l.wide > 0.5) != _placedWide) {
+        _placedWide = l.wide > 0.5;
+        gelt.place(l);
+      }
       _l = l;
     }
     final play = f.play.clamp(0.0, 1.0);
@@ -256,6 +259,10 @@ class MenorahScene extends Scene {
 
   @override
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, ui.Size size) {
+    // The engine may draw a new size before it steps it: the pictures baked
+    // below must belong to this shape.
+    final shape = size.width / math.max(1.0, size.height), was = _l.size.width / _l.size.height;
+    if ((shape / was - 1).abs() > 0.012) _l = MenorahLayout(size);
     final u = uniformValues(f, size);
     for (var k = 0; k < u.length; k++) {
       shader.setFloat(i + k, u[k].isFinite ? u[k] : 0);
@@ -310,6 +317,7 @@ class MenorahScene extends Scene {
   @override
   void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
     if (size.isEmpty) return;
+    if (_l.size != size) _l = MenorahLayout(size);
     final light = (flames.power / (MenorahFlames.count * 0.95)).clamp(0.0, 1.6);
     final coins = _coins;
     if (coins != null) gelt.paint(canvas, coins, _l, light);

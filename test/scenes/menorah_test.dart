@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/menorah/menorah_scene.dart';
 import 'package:starloom/scenes/scene.dart';
+import 'package:starloom/scenes/scenes.dart';
 import 'package:starloom/theme/palette.dart';
 
 const phone = Size(390, 844), pc = Size(1400, 900);
@@ -148,6 +149,35 @@ void main() {
         final img = await rec.endRecording().toImage(size.width.toInt() * 2, size.height.toInt() * 2);
         File('$out/strip_${size.width.toInt()}.png').writeAsBytesSync((await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List());
       }
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('timing against other scenes', () async {
+    if (Platform.environment['STARLOOM_TIMING'] == null) return;
+    TestWidgetsFlutterBinding.ensureInitialized();
+    for (final id in const ['menorah', 'chrome', 'aurora', 'haze', 'warp', 'lava']) {
+      final t = kSceneThemes.firstWhere((t) => t.id == id);
+      final s = sceneFor(t)!(), f = SceneFrame.preview();
+      s.step(f, pc);
+      final prog = await ui.FragmentProgram.fromAsset('shaders/$id.frag');
+      const target = Size(1400, 900);
+      Future<void> once() async {
+        final sh = prog.fragmentShader();
+        setSceneUniforms(sh, target, f);
+        s.uniforms(sh, kSceneUniforms, f, target);
+        final r = ui.PictureRecorder();
+        Canvas(r).drawRect(Offset.zero & target, Paint()..shader = sh);
+        final img = await r.endRecording().toImage(1400, 900);
+        await img.toByteData();
+        img.dispose();
+      }
+
+      await once();
+      final w = Stopwatch()..start();
+      for (var i = 0; i < 4; i++) {
+        await once();
+      }
+      debugPrint('TIMING $id ${w.elapsedMilliseconds / 4} ms (its own size: ${s.maxPixels})');
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

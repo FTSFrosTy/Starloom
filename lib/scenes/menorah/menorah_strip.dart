@@ -30,10 +30,10 @@ class MenorahStrip {
       ..shader = ui.Gradient.linear(const ui.Offset(0, base), const ui.Offset(0, base - 136), cs, st)
       ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, blur);
     c.drawPath(_tear(50, 138, cx, base),
-        grad(const [ui.Color(0x552A5CFF), ui.Color(0xAAFF8A2A), ui.Color(0xD8FF8A24), ui.Color(0x80FF6A10)], const [0, 0.18, 0.5, 1], 5));
+        grad(const [ui.Color(0x552A5CFF), ui.Color(0xAAFF8A2A), ui.Color(0xD8FF8A24), ui.Color(0x80FF6A10)], const [0, 0.18, 0.5, 1], 3));
     c.drawPath(_tear(40, 124, cx, base - 3),
-        grad(const [ui.Color(0x883A74FF), ui.Color(0xD0FFA844), ui.Color(0xFFFFC765), ui.Color(0xC0FFA030)], const [0, 0.16, 0.5, 1], 3));
-    c.drawPath(_tear(24, 92, cx, base - 13), grad(const [ui.Color(0x20FFE0A0), ui.Color(0xF0FFEFC8), ui.Color(0xFFFFFBEC), ui.Color(0x90FFE9B8)], const [0, 0.25, 0.5, 1], 4));
+        grad(const [ui.Color(0x883A74FF), ui.Color(0xD0FFA844), ui.Color(0xFFFFC765), ui.Color(0xC0FFA030)], const [0, 0.16, 0.5, 1], 2));
+    c.drawPath(_tear(24, 92, cx, base - 13), grad(const [ui.Color(0x20FFE0A0), ui.Color(0xF0FFEFC8), ui.Color(0xFFFFFBEC), ui.Color(0x90FFE9B8)], const [0, 0.25, 0.5, 1], 3.5));
     final p = rec.endRecording();
     final img = p.toImageSync(_fw.toInt(), _fh.toInt());
     p.dispose();
@@ -59,7 +59,7 @@ class MenorahStrip {
 
   // Built once for each size.
   ui.Size _size = ui.Size.zero;
-  ui.Picture? _metal;
+  ui.Picture? _metal, _plate;
   double _line = 0, _gap = 0, _cup = 0;
 
   double _x(int i, double w) => w / 2 + (i == 0 ? 0 : (i <= 4 ? i - 5 : i - 4)) * _gap;
@@ -69,16 +69,39 @@ class MenorahStrip {
     _size = size;
     _metal?.dispose();
     final w = size.width, h = size.height;
-    _gap = math.min(w / 9.3, h * 1.02);
-    _line = h * 0.66;
+    _gap = math.min(w / 9.6, h * 1.02);
+    _line = h * 0.63;
     _cup = math.min(h * 0.058, _gap * 0.20);
     final rec = ui.PictureRecorder();
     final c = ui.Canvas(rec);
+    // A plaque of night-blue enamel, so the flames read over any scenery.
+    final plate = ui.RRect.fromRectAndRadius(ui.Offset.zero & size, ui.Radius.circular(math.min(16, h * 0.2)));
+    final back = ui.PictureRecorder();
+    final b = ui.Canvas(back);
+    b.drawRRect(
+        plate,
+        ui.Paint()
+          ..shader = ui.Gradient.linear(ui.Offset.zero, ui.Offset(0, h), const [ui.Color(0xD80A1230), ui.Color(0xE8101C48), ui.Color(0xF0070D24)], const [0, 0.7, 1]));
+    b.drawRRect(
+        plate.deflate(0.6),
+        ui.Paint()
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..shader = ui.Gradient.linear(ui.Offset.zero, ui.Offset(0, h), const [ui.Color(0x90FFD98A), ui.Color(0x30C8923A), ui.Color(0x707A5420)], const [0, 0.5, 1]));
+    // Small far stars.
+    final rnd = math.Random(4);
+    final star = ui.Paint();
+    for (var i = 0; i < (w / 14).round(); i++) {
+      star.color = ui.Color.fromRGBO(190, 210, 255, 0.12 + 0.4 * rnd.nextDouble() * rnd.nextDouble());
+      b.drawCircle(ui.Offset(rnd.nextDouble() * w, rnd.nextDouble() * h * 0.6), 0.4 + 0.5 * rnd.nextDouble(), star);
+    }
+    _plate?.dispose();
+    _plate = back.endRecording();
     const lightMetal = ui.Color(0xFFF3EEE4), midMetal = ui.Color(0xFF9FA9BE), darkMetal = ui.Color(0xFF3A435C);
     final thick = math.max(1.4, h * 0.028);
     // The branch: one long shallow curve from cup to cup.
     final x1 = _x(1, w), x8 = _x(8, w);
-    final sag = h * 0.15;
+    final sag = h * 0.125;
     ui.Path curve(double o) => ui.Path()
       ..moveTo(x1, _line + _cup * 0.9 + o)
       ..quadraticBezierTo(x1 + _gap * 0.15, _line + sag + o, w / 2, _line + sag + o)
@@ -139,20 +162,21 @@ class MenorahStrip {
     final w = size.width, h = size.height;
     if (w < 4 || h < 4) return;
     if (size != _size || _metal == null) _build(size);
-    final pool = h * 0.85;
+    canvas.drawPicture(_plate!);
+    final pool = h * 0.79;
     // Water, lit from above.
     _water.shader = ui.Gradient.linear(ui.Offset(0, pool), ui.Offset(0, h), const [ui.Color(0x503E62B0), ui.Color(0x000C1838)]);
-    canvas.drawRect(ui.Rect.fromLTRB(0, pool, w, h), _water);
+    canvas.drawRect(ui.Rect.fromLTRB(3, pool, w - 3, h - 2), _water);
 
     final room = _line - h * 0.115;
-    final fw = math.min(h * 0.19, _gap * 0.55);
+    final fw = math.min(h * 0.165, _gap * 0.50);
     for (var i = 1; i <= 9; i++) {
       final k = i % 9; // the shamash last, in front
       final v = flames.height[k], b = flames.bright[k].clamp(0.0, 1.3);
       if (b < 0.03 || v < 0.03) continue;
       final x = _x(k, w), y = _y(k, h);
       // Full scale is the space over the cups.
-      final tall = (room * (k == 0 ? 0.86 : 0.98)) * ((v - 0.35) / 1.15).clamp(0.10, 1.0);
+      final tall = (room * (k == 0 ? 0.86 : 0.98)) * ((v - 0.30) / 1.0).clamp(0.14, 1.0);
       final a = b.clamp(0.0, 1.0);
       final hr = h * 0.34 + tall * 0.55;
       _add.color = ui.Color.fromRGBO(255, 255, 255, 0.42 * a);
@@ -174,7 +198,7 @@ class MenorahStrip {
       final sh = 0.5 + 0.12 * math.sin(f.time * 3 + k * 1.9) * (0.4 + f.sub);
       canvas.save();
       canvas.clipRect(ui.Rect.fromLTRB(0, pool, w, h));
-      flame(-1, pool - h * 0.02, sh * 0.45, 0.42 * a);
+      flame(-1, pool - h * 0.03, sh * 0.62, 0.50 * a);
       canvas.restore();
     }
     canvas.drawPicture(_metal!);

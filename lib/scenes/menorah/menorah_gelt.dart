@@ -164,6 +164,7 @@ class MenorahGelt {
         }
       }
       // Near the end of its bounces it stops leaning.
+      if (vh[i].abs() < 6 && h[i] < 0.7 && !keep[i]) tilt[i] += (_flatNear(tilt[i]) - tilt[i]) * math.min(1.0, dt * 16);
       if (h[i] < 0.6) rot[i] += (0 - rot[i]) * math.min(1.0, dt * 9);
     }
   }

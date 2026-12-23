@@ -138,8 +138,8 @@ float wallH(vec2 p, out vec2 id) {
     }
     float across = d < 0.0 ? (d + REVEAL) / REVEAL : d / RING;
     float wide = d < 0.0 ? REVEAL : RING;
-    h = pillow(vec2(fract(along), across) + warp * 0.3, vec2(len, wide), 0.13);
-    h = h * 0.13 + (d < 0.0 ? 0.0 : 0.10);
+    h = pillow(vec2(fract(along + (warp.x - 0.025) * 0.25), clamp(across, 0.0, 1.0)), vec2(len, wide), 0.13);
+    h = h * 0.13 + 0.10 * smoothstep(0.0, 0.10, d);
   } else {
     // Coursed blocks.
     vec2 q = p + warp;
@@ -379,7 +379,7 @@ vec3 metal(vec3 P, vec3 n, vec3 tint, float ao) {
   // Old metal: the polish has worn cloudy in places.
   float worn = 0.72 + 0.28 * sin(P.x * 5.3 + 2.0 * sin(P.y * 4.1)) * sin(P.y * 6.7 + P.x * 1.7);
   vec3 c = roomSeen(r, gain) * (0.8 + 0.2 * worn) * 1.5;
-  c += WARM * vec3(1.0, 1.08, 1.25) * (l.x * 0.34 + l.y * 1.15 * worn);
+  c += WARM * vec3(1.0, 1.08, 1.25) * (l.x * 0.42 + l.y * 1.15 * worn);
   // Snares send a glint along the metal.
   float g = P.x + 0.35 * P.y - uPond.w;
   c += vec3(1.0, 0.93, 0.80) * uGlint.x * exp(-g * g * 3.0) * (0.12 + 1.6 * sq(max(n.y * 0.5 + n.z * 0.75 - n.x * 0.35, 0.0)));
@@ -400,7 +400,7 @@ float stemR(float y) {
   float d = (k - clamp(floor(k + 0.5), 1.0, 4.0)) * K;
   float r = 0.105 + 0.03 * smoothstep(3.4, 1.0, y);
   r = max(r, sqrt(max(0.0676 - d * d * 1.6, 0.0)));
-  r = max(r, 0.185 * step(abs(abs(d) - 0.235), 0.028));
+  r += 0.075 * exp(-sq((abs(d) - 0.245) / 0.030));
   // A longer turned piece between the last arms and the shamash.
   float u = y - 3.86;
   r = max(r, 0.105 + 0.13 * exp(-sq(u / 0.20)) + 0.05 * exp(-sq((u - 0.34) / 0.035)) + 0.05 * exp(-sq((u + 0.34) / 0.035)));
@@ -521,8 +521,10 @@ vec4 hanukkiah(vec2 q, float sg) {
       w *= 0.74 + 0.26 * mix(1.0, gr, grooves);
       w += vec3(1.0, 0.8, 0.55) * l.y * 0.05;
       // Light soaking down through the wax under the flame.
-      vec3 deep = mix(vec3(1.0, 0.50, 0.17), wax * vec3(1.15, 0.9, 1.0), ci > 0.5 && mod(ci, 2.0) > 0.5 ? 0.80 : 0.42);
-      w += deep * lit * (1.25 * exp(-down * 6.5) + 0.36 * exp(-down * 2.1)) * (0.55 + 0.45 * nz);
+      bool blue = ci > 0.5 && mod(ci, 2.0) > 0.5;
+      vec3 deep = blue ? vec3(0.22, 0.40, 1.25) : vec3(1.0, 0.56, 0.22);
+      vec3 hot = blue ? vec3(0.95, 0.62, 0.85) : vec3(1.0, 0.70, 0.34);
+      w += lit * (hot * 1.7 * exp(-down * 9.0) + deep * (0.95 * exp(-down * 3.6) + 0.20)) * (0.50 + 0.50 * nz) * (0.86 + 0.14 * mix(1.0, gr, grooves));
       // The pool of melted wax.
       float bowl = smoothstep(0.03, -0.01, rimTop - 2.0 * SA * z * 0.55);
       w = mix(w, vec3(1.0, 0.72, 0.36) * (0.12 + 1.0 * lit), bowl * 0.7 * step(0.0, sg));
@@ -616,7 +618,7 @@ vec3 flame(vec2 p, float x, float y, vec4 F, float blur) {
   vec2 hq = q - vec2(F.y * 0.35, F.x * 0.42);
   float d2 = dot(hq, hq);
   // Halo: a tight bloom and a wide, faint one.
-  vec3 c = vec3(1.0, 0.50, 0.17) * b * (0.16 / (1.0 + 9.0 * d2) + 0.040 / (1.0 + 0.9 * d2)) * smoothstep(40.0, 8.0, d2);
+  vec3 c = vec3(1.0, 0.50, 0.17) * b * (0.21 / (1.0 + 9.0 * d2) + 0.050 / (1.0 + 0.9 * d2)) * smoothstep(40.0, 8.0, d2);
   if (abs(q.x) > 1.5 || q.y < -0.3 || q.y > F.x * 1.2 + 0.2) return c;
   float h = F.x;
   float t = q.y / h;
@@ -717,11 +719,11 @@ vec3 paintTop(vec3 q, vec4 D, vec4 A, vec4 B, float kind, float sg) {
   vec4 gl = texture(uGlyph, guv);
   float ink = smoothstep(0.35, 0.65, gl.r) * onSide;
   // Spinning, the letters smear into a band.
-  ink = max(ink, A.w * 0.42 * smoothstep(0.32, 0.22, abs(q.y - 0.985)));
+  ink = max(ink, A.w * 0.30 * smoothstep(0.34, 0.18, abs(q.y - 0.985)) * (0.8 + 0.2 * sin(q.y * 60.0)));
   // A thin line round each side.
   vec2 fr = abs(vec2(u, q.y - 0.985));
   float edge = max(fr.x - 0.41, fr.y - 0.375);
-  float lw = max(0.016, 0.8 / (uMap.z * S));
+  float lw = max(0.016, 1.2 / (uMap.z * S));
   float line = smoothstep(lw * 1.5, lw * 0.5, abs(edge)) * (1.0 - A.w) * step(q.y, 1.42) * step(0.52, q.y);
   vec3 n = normalize(A.xyz * nb.x + B.xyz * nb.y + C * nb.z);
   vec3 P = vec3(D.x, 0.0, -D.y / SA) + (A.xyz * q.x + B.xyz * q.y + C * q.z) * S + vec3(0.0, D.z, 0.0);
@@ -732,7 +734,7 @@ vec3 paintTop(vec3 q, vec4 D, vec4 A, vec4 B, float kind, float sg) {
   if (kind < 0.5) { base = vec3(0.030, 0.10, 0.44); trim_ = vec3(0.98, 0.66, 0.26); shine = 0.55; }
   else if (kind < 1.5) { base = vec3(0.60, 0.60, 0.62); trim_ = vec3(0.10, 0.12, 0.20); shine = 1.0; trimShine = 0.15; }
   else if (kind < 2.5) {
-    base = mix(vec3(0.42, 0.22, 0.09), vec3(0.62, 0.37, 0.17), grain) * (0.85 + 0.15 * sin(grain * 30.0));
+    base = mix(vec3(0.62, 0.34, 0.14), vec3(0.86, 0.55, 0.26), grain) * (0.85 + 0.15 * sin(grain * 30.0));
     trim_ = vec3(0.075, 0.032, 0.012); shine = 0.10; trimShine = 0.03;
   } else { base = vec3(0.78, 0.78, 0.76); trim_ = vec3(0.04, 0.13, 0.52); shine = 0.35; trimShine = 0.35; }
   float tr = max(ink, line * 0.85);
@@ -860,7 +862,7 @@ vec4 coins(vec2 frag) {
       }
       vec3 nw = vec3(n.x, n.y * V.y + n.z * N.y, n.y * V.z + n.z * N.z);
       vec3 r3 = 2.0 * nw.z * nw - vec3(0.0, 0.0, 1.0);
-      vec3 col = vec3(0.30, 0.16, 0.035) + vec3(0.36, 0.20, 0.05) * nw.y;
+      vec3 col = vec3(0.40, 0.215, 0.050) + vec3(0.30, 0.17, 0.045) * nw.y + vec3(0.12, 0.07, 0.02) * nw.z;
       vec3 L = normalize(vec3(-0.35, 0.8, 0.55));
       col += vec3(1.0, 0.62, 0.18) * 0.55 * max(dot(nw, L), 0.0);
       col += vec3(1.0, 0.80, 0.42) * (1.3 * pow(max(dot(r3, L), 0.0), 14.0) + 0.35 * smoothstep(0.1, 0.5, r3.y) * smoothstep(0.9, 0.55, r3.y));

@@ -283,8 +283,8 @@ class SmokeCurl {
       ty /= d;
       final u = (_a[k] / span).clamp(0.0, 1.0);
       final w = 0.035 + 0.30 * u * (0.75 + 0.25 * math.sin(k * 0.5 + seed));
-      final fade = (1 - u) * (1 - u) * math.min(1.0, _a[k] * 9 + 0.35);
-      final al = (0.50 * fade * (0.75 + 0.25 * math.sin(k * 0.8 + age * 2))).clamp(0.0, 1.0);
+      final fade = (1 - u) * (1 - u) * math.min(1.0, _a[k] * 9 + 0.35) * ((n - 1 - i) / 5).clamp(0.0, 1.0);
+      final al = (0.74 * fade * (0.75 + 0.25 * math.sin(k * 0.8 + age * 2))).clamp(0.0, 1.0);
       // Lit warm near the flames, blue in the dark above.
       final warm = math.exp(-u * 2.2) * light;
       final r = (150 + 95 * warm).clamp(0, 255).round(), g = (165 + 45 * warm).clamp(0, 255).round(), bl = (205 - 25 * warm).clamp(0, 255).round();
