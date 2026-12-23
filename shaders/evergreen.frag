@@ -37,7 +37,7 @@ uniform vec4 uSpiral;  // the drop's golden spiral: head (rows), strength, row h
 uniform vec4 uFx;      // sway clock, sway, glint across the glass (place, strength)
 uniform vec4 uFx2;     // fire flicker, sheen drift, -, -
 uniform vec4 uP0; uniform vec4 uC0; uniform vec4 uK0; // 8 ornaments, far to near:
-uniform vec4 uP1; uniform vec4 uC1; uniform vec4 uK1; // P: centre, radius, tilt
+uniform vec4 uP1; uniform vec4 uC1; uniform vec4 uK1; // P: centre, radius, sin(tilt)
 uniform vec4 uP2; uniform vec4 uC2; uniform vec4 uK2; // C: glass colour, inner light
 uniform vec4 uP3; uniform vec4 uC3; uniform vec4 uK3; // K: kind, twist, thread, seed
 uniform vec4 uP4; uniform vec4 uC4; uniform vec4 uK4;
@@ -272,8 +272,8 @@ vec3 through(vec2 p, vec2 e) {
 vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
   vec2 d = p - P.xy;
   float r = P.z;
-  float ct = cos(P.w);
-  float st = sin(P.w);
+  float st = P.w;
+  float ct = sqrt(1.0 - st * st);
   // Its own frame: x across, y up the thread.
   vec2 q = vec2(d.x * ct - d.y * st, -d.x * st - d.y * ct) / r;
   float w = px / r;
@@ -407,8 +407,8 @@ vec4 ornament(vec4 P, vec4 C, vec4 K, vec2 p, vec2 e, float px) {
 // Keeps the two nearest ornaments that may cover p.
 void pick(vec4 P, vec4 C, vec4 K, vec2 p, float px, inout vec4 aP, inout vec4 aC, inout vec4 aK, inout vec4 bP, inout vec4 bC, inout vec4 bK) {
   vec2 d = p - P.xy;
-  float ct = cos(P.w);
-  float st = sin(P.w);
+  float st = P.w;
+  float ct = sqrt(1.0 - st * st);
   float x = abs(d.x * ct - d.y * st);
   float y = -d.x * st - d.y * ct;
   bool ball = dot(d, d) < sq(P.z + px);
@@ -472,8 +472,8 @@ vec4 star(vec2 p, vec2 e, float px) {
   col += vec3(1.0, 0.72, 0.34) * gl * (0.10 + 0.22 * lam);
   float on = uStar2.x;
   float hot = uStar2.y + on;
-  col += vec3(1.0, 0.66, 0.26) * hot * (0.35 + 0.6 * lam + 0.8 * exp(-r / R * 2.6));
-  col += vec3(1.0, 0.92, 0.74) * on * (0.9 * exp(-r / R * 2.2) + 0.5 * ridge + 0.3 * rim);
+  col += vec3(1.0, 0.66, 0.26) * hot * (0.22 + 0.7 * lam + 0.8 * exp(-r / R * 2.6));
+  col += vec3(1.0, 0.92, 0.74) * on * (0.6 * exp(-r / R * 2.6) + 0.5 * ridge + 0.3 * rim);
   return vec4(col, cov);
 }
 
@@ -509,7 +509,7 @@ void main() {
 
   float wv = waves(p, e);
   float rg = ring(p);
-  float up = 1.0 + 1.5 * wv + 2.2 * rg;
+  float up = 1.0 + 1.9 * wv + 3.6 * rg;
 
   // Every family's light, on the needles and in the bulbs themselves.
   vec4 lo = vec4(la, lb.x) * uFamLo;
@@ -546,10 +546,10 @@ void main() {
     float l2 = dot(l, l);
     float cy = 1.0 - sq(dot(l, dir)) / (l2 + 0.004);
     float f = uTouch.z / (1.0 + l2 * uTouch.w);
-    col += skin * vec3(1.0, 0.70, 0.38) * gloss * f * (0.25 + 1.15 * cy) * 1.45;
-    col += vec3(1.0, 0.62, 0.30) * uTouch.z * 0.035 / (1.0 + l2 * uTouch.w * 1.6);
+    col += skin * vec3(1.0, 0.70, 0.38) * gloss * f * (0.25 + 1.15 * cy) * 2.1;
+    col += vec3(1.0, 0.62, 0.30) * uTouch.z * 0.05 / (1.0 + l2 * uTouch.w * 1.6);
   }
-  col += skin * uRingC.rgb * rg * gloss * 1.6 + uRingC.rgb * rg * 0.03;
+  col += skin * uRingC.rgb * rg * gloss * 2.6 + uRingC.rgb * rg * 0.05;
   vec2 sp = spiral(p, e);
   col += (skin * gloss * 2.2 + 0.035 + 0.3 * white) * vec3(1.0, 0.52, 0.13) * sp.x;
   col += vec3(1.0, 0.60, 0.20) * sp.y * (0.45 + 0.55 * gloss);
@@ -579,12 +579,12 @@ void main() {
   vec4 st = star(p, e, px);
   col = mix(col, st.rgb, st.a);
   float blaze = uStar2.x + 0.35 * uStar2.y;
-  if (blaze > 0.004) {
+  float r = length(p - uStar.xy) / uStar.z;
+  if (blaze > 0.004 && r < 3.0 + 9.0 * uStar2.x) {
     vec2 d = p - uStar.xy;
-    float r = length(d) / uStar.z;
     float a = atan(d.y, d.x) + uStar2.z;
     float rays = 0.45 + 0.35 * sin(a * 7.0) * sin(a * 3.0 + 1.0) + 0.25 * sin(a * 17.0 + 2.0 * sin(a * 2.0));
-    col += vec3(1.0, 0.62, 0.24) * blaze * (0.45 * exp(-r * 1.25) + 0.26 * max(rays, 0.0) * exp(-r * 0.42) * smoothstep(0.2, 1.2, r));
+    col += vec3(1.0, 0.62, 0.24) * blaze * (0.45 * exp(-r * 1.25) + 0.26 * max(rays, 0.0) * exp(-r * 0.42) * smoothstep(0.2, 1.2, r)) * (1.0 - smoothstep(0.5, 1.0, r / (3.0 + 9.0 * uStar2.x)));
   }
 
   vec4 aP = vec4(0.0), aC = vec4(0.0), aK = vec4(0.0);

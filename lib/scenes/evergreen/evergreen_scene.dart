@@ -46,12 +46,15 @@ class EvergreenScene extends Scene {
       };
 
   @override
-  List<double> get scrim => const [0.24, 0.30, 0.42];
+  List<double> get scrim => const [0.34, 0.36, 0.44];
 
   // ---- the tree's images ---------------------------------------------------
   EvergreenTree? _tree;
   ui.Size _stepSize = ui.Size.zero;
   double _stable = 0; // seconds the size has held still
+
+  /// Time since the last [step]: long when the clock rests or motion is off.
+  final Stopwatch _sinceStep = Stopwatch()..start();
 
   /// The tree for a render of [target] pixels. While a window is being
   /// resized the old one is stretched; it is grown again once that stops.
@@ -59,7 +62,7 @@ class EvergreenScene extends Scene {
     final w = math.max(1, target.width.round()), h = math.max(1, target.height.round());
     final had = _tree;
     if (had != null && had.width == w && had.height == h) return had;
-    if (had != null && _stable < 0.3) return had;
+    if (had != null && _stable < 0.3 && _sinceStep.elapsedMilliseconds < 500) return had;
     had?.dispose();
     return _tree = EvergreenTree.build(w, h);
   }
@@ -86,6 +89,8 @@ class EvergreenScene extends Scene {
   double _px = 0, _py = 0, _pdx = 0, _pdy = 0, _pvx = 0, _pvy = 0; // bent branches
   double _sx = 0, _sy = 0, _sdx = 0, _sdy = 0, _svx = 0, _svy = 0; // shaken ones
   double _shed = 0;
+  double _vx = 0, _vy = 0, _lastX = 0, _lastY = 0;
+  bool _wasDown = false;
 
   // The star and the drop.
   double starX = 0.5, starY = 0.1, starR = 0.06;
@@ -100,8 +105,10 @@ class EvergreenScene extends Scene {
   final Float64List _twAge = Float64List(_twinkles)..fillRange(0, _twinkles, 9), _twA = Float64List(_twinkles);
   int _nextTw = 0;
 
+  /// The scene's span in tree units.
+  ui.Size get extent => _ext;
+
   /// How brightly the star burns (0 … 1), and the spiral's strength, for tests.
-  ui.Size get uniformsExtent => _ext;
   double get ignite => _ignite;
   double get spiral => _spiral;
   double get ringStrength => _waveA[3];
@@ -126,6 +133,7 @@ class EvergreenScene extends Scene {
   @override
   void step(SceneFrame f, ui.Size size) {
     final dt = f.dt.isFinite ? f.dt.clamp(0.0, 0.05) : 0.0;
+    _sinceStep.reset();
     final first = _steps++ == 0;
     if (size != _stepSize) {
       _stepSize = size;
@@ -254,13 +262,21 @@ class EvergreenScene extends Scene {
   void _touchStep(SceneFrame f, double dt, bool first) {
     final t = f.touch;
     final x = _fin(t.pos.dx) / _unit, y = _fin(t.pos.dy) / _unit;
-    var vx = _fin(t.vel.dx) / _unit, vy = _fin(t.vel.dy) / _unit;
-    final sp = math.sqrt(vx * vx + vy * vy);
-    if (sp > 4) {
-      vx *= 4 / sp;
-      vy *= 4 / sp;
-    }
     final here = t.presence;
+    // Its speed, measured here so that a finger landing somewhere new (a tap
+    // just after another) is not a wild swipe across the tree.
+    if (dt > 0) {
+      final landed = (t.down && !_wasDown) || t.taps.isNotEmpty || here < 0.03;
+      final k = math.min(1.0, dt * 16);
+      _vx = landed ? 0 : _vx + ((x - _lastX) / dt - _vx) * k;
+      _vy = landed ? 0 : _vy + ((y - _lastY) / dt - _vy) * k;
+      _lastX = x;
+      _lastY = y;
+      _wasDown = t.down;
+    }
+    final sp0 = math.sqrt(_vx * _vx + _vy * _vy);
+    final slow = sp0 > 4 ? 4 / sp0 : 1.0;
+    final vx = _vx * slow, vy = _vy * slow, sp = sp0 * slow;
     // The lantern glides after the finger.
     if (here > 0.02) {
       if (_tz < 0.03) {
@@ -417,7 +433,7 @@ class EvergreenScene extends Scene {
     i = 52;
     for (final o in ornaments.all.take(Ornaments.count)) {
       final (r, g, b) = o.colour;
-      four(o.x, o.y, o.r, o.tilt);
+      four(o.x, o.y, o.r, math.sin(o.tilt));
       four(r, g, b, o.glow);
       four(o.kind, o.spin, o.thread, o.seed);
     }
@@ -430,6 +446,11 @@ class EvergreenScene extends Scene {
   @override
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, ui.Size size) {
     if (_steps == 0) step(f, size);
+    if (_sinceStep.elapsedMilliseconds >= 500 && (treeExtent(size).width - _ext.width).abs() > 0.004) {
+      // Resized while at rest: hang everything for the new shape right away.
+      _layout(size);
+      _stepSize = ui.Size.zero;
+    }
     final u = uniformValues(f);
     void put(double v) => shader.setFloat(i++, v.isFinite ? v : 0);
     for (var k = 0; k < 52; k++) {

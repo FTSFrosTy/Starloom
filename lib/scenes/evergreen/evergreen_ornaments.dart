@@ -65,6 +65,12 @@ class Ornament {
   /// Light from within, and how strongly it still rings from a tap.
   double glow = 0, ring = 0, _ringT = 0;
 
+  /// A moment's rest between two knocks' sparks.
+  double _rest = 0;
+
+  /// How wide it is to its neighbours (a cane is thin).
+  double get body => kind == Glass.cane ? r * 0.45 : (kind == Glass.bell ? r * 0.85 : r);
+
   /// Colour: fading from [from] to [to].
   int from = 0, to = 0;
   double fade = 1;
@@ -178,7 +184,7 @@ class Ornaments {
         final i = o.index;
         // A breath of air, and the 808 rocking the whole tree.
         final air = 0.10 * math.sin(f.time * (0.7 + 0.05 * i) + i * 1.9) + 0.34 * play * f.sub * math.sin(f.time * 3.1 + i * 0.8);
-        var a = -o._w2 * math.sin(o.tilt) - 0.55 * o.tiltV + air;
+        var a = -o._w2 * math.sin(o.tilt) - 0.75 * o.tiltV + air;
         var twist = -0.65 * o.spinV + 0.12 * math.sin(f.time * 0.45 + i * 2.1);
         // A cane hangs flat and swings back that way.
         if (o.kind == Glass.cane) twist -= 5 * math.sin(o.spin - 0.25);
@@ -208,6 +214,7 @@ class Ornaments {
       _collide(onKnock);
     }
     for (final o in all) {
+      o._rest -= dt;
       o._ringT = math.max(0, o._ringT - dt / 2.6);
       final want = o._ringT * o._ringT;
       o.ring += (want - o.ring) * math.min(1.0, dt * 14);
@@ -222,7 +229,7 @@ class Ornaments {
     for (var i = 0; i < all.length; i++) {
       for (var j = i + 1; j < all.length; j++) {
         final a = all[i], b = all[j];
-        final dx = b.x - a.x, dy = b.y - a.y, min = a.r + b.r;
+        final dx = b.x - a.x, dy = b.y - a.y, min = a.body + b.body;
         final d2 = dx * dx + dy * dy;
         if (d2 >= min * min || d2 < 1e-9) continue;
         final d = math.sqrt(d2), nx = dx / d, ny = dy / d;
@@ -240,7 +247,8 @@ class Ornaments {
           b.tiltV += p * gb / (mb * b.thread * b.thread);
           a.spinV += closing * 6 * ny;
           b.spinV += closing * 6 * ny;
-          if (closing > 0.05) onKnock?.call(a.x + nx * a.r, a.y + ny * a.r, math.min(1, closing * 1.6));
+          if (closing > 0.05 && a._rest <= 0 && b._rest <= 0) onKnock?.call(a.x + nx * a.body, a.y + ny * a.body, math.min(1, closing * 1.6));
+          if (closing > 0.05) a._rest = b._rest = 0.25;
         }
         // And apart again.
         final push = 0.6 * (min - d) / k;

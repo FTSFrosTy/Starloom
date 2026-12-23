@@ -83,14 +83,16 @@ void main() {
         run(3.1);
         await shoot('${n}_2verse', scale: sc);
         final o = scene.ornaments.all[6];
-        final u = Offset(o.x, o.y) * Size(s.width, s.height).shortestSide * 0;
-        assert(u == Offset.zero);
-        final unit = s.width / (scene.uniformsExtent.width);
+        final unit = s.width / (scene.extent.width);
         // Brush across the big red one.
         run(0.45, each: (u) => f.touch.move(Offset((o.ax - 0.22 + 0.42 * u) * unit, (o.ay + o.thread + 0.02) * unit)));
         await shoot('${n}_3brush', scale: sc);
         run(0.25);
         await shoot('${n}_4after', scale: sc);
+        // The lantern alone, over bare branches.
+        run(1.6);
+        run(0.6, each: (u) => f.touch.move(Offset(s.width * (0.45 + 0.1 * u), s.height * 0.38)));
+        await shoot('${n}_4lantern', scale: sc);
         run(2);
         f.touch.press(Offset(o.x, o.y) * unit, free: true);
         run(0.08);
