@@ -231,11 +231,13 @@ class MenorahToys {
   /// Keeps one on the table and off the hanukkiah's foot, jug and plate.
   void _fence(Dreidel d, MenorahLayout l) {
     final r = 0.5 * d.size;
-    if (d.x < l.left + r) {
-      d.x = l.left + r;
+    // Lying down it reaches to one side: keep all of it, letter too, in sight.
+    final reach = d.bx * 1.7 * d.size, west = r + math.max(0.0, -reach), east = r + math.max(0.0, reach);
+    if (d.x < l.left + west) {
+      d.x = l.left + west;
       d.vx = d.vx.abs() * 0.7;
-    } else if (d.x > l.right - r) {
-      d.x = l.right - r;
+    } else if (d.x > l.right - east) {
+      d.x = l.right - east;
       d.vx = -d.vx.abs() * 0.7;
     }
     final back = -(l.edge - 0.35) / kTilt, front = math.max(back + 1, -(l.floor + 0.25) / kTilt);
@@ -597,7 +599,6 @@ class MenorahToys {
   /// Things before the eye, over all the rest.
   void paintOver(ui.Canvas canvas, MenorahLayout l) {
     final coins = _coins;
-    if (coins != null) gelt.paintNear(canvas, coins, l);
   }
 
   double _depth(int id, MenorahLayout l) => switch (id) {

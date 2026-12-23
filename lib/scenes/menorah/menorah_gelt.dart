@@ -187,17 +187,6 @@ class MenorahGelt {
       toss((_rnd.nextDouble() - 0.5) * w, -cy / kTilt, l.ceiling + 1 + 2.5 * _rnd.nextDouble(), (_rnd.nextDouble() - 0.5) * 1.6, 0, -4 - 5 * _rnd.nextDouble(),
           after: 1.6 * k / n);
     }
-    for (var k = 0; k < _nearMax; k++) {
-      final side = k.isEven ? -1.0 : 1.0;
-      // Off to the sides, where they hide nothing.
-      _nx[k] = side * w * (0.16 + 0.32 * _rnd.nextDouble());
-      _nz[k] = l.ceiling + 3 + 3 * _rnd.nextDouble();
-      _nv[k] = 10 + 5 * _rnd.nextDouble();
-      _nr[k] = (1.15 + 0.85 * _rnd.nextDouble()) * (0.70 + 0.30 * l.wide);
-      _nt[k] = _rnd.nextDouble() * 6;
-      _nw[k] = 0.2 + 1.7 * k / _nearMax;
-      _nOn[k] = l.wide > 0.5 || k < 4;
-    }
   }
 
   /// A shower of gelt thrown up from one place.
@@ -351,16 +340,6 @@ class MenorahGelt {
       }
     }
     _bump();
-    for (var k = 0; k < _nearMax; k++) {
-      if (!_nOn[k]) continue;
-      if (_nw[k] > 0) {
-        _nw[k] -= dt;
-        continue;
-      }
-      _nz[k] -= _nv[k] * dt;
-      _nt[k] += dt * (2.5 + k * 0.4);
-      if (_nz[k] < -14) _nOn[k] = false;
-    }
   }
 
   void _air(int i, double dt) {
@@ -595,10 +574,6 @@ class MenorahGelt {
   int landed = 0;
 
   // ---- coins falling close to the eye -------------------------------------
-  static const int _nearMax = 6;
-  final Float64List _nx = Float64List(_nearMax), _nz = Float64List(_nearMax), _nv = Float64List(_nearMax);
-  final Float64List _nr = Float64List(_nearMax), _nt = Float64List(_nearMax), _nw = Float64List(_nearMax);
-  final List<bool> _nOn = List<bool>.filled(_nearMax, false);
 
   // ---- painting -----------------------------------------------------------
   final CoinMesh _mesh = CoinMesh();
@@ -641,15 +616,6 @@ class MenorahGelt {
   void flush(ui.Canvas canvas) => _mesh.flush(canvas, plus: false);
   void glints(ui.Canvas canvas) => _mesh.flush(canvas, plus: true);
 
-  /// The few big soft ones that fall right before the eye.
-  void paintNear(ui.Canvas canvas, ui.Image sheet, MenorahLayout l) {
-    if (!_nOn.contains(true)) return;
-    _mesh.begin(sheet, l);
-    for (var k = 0; k < _nearMax; k++) {
-      if (_nOn[k] && _nw[k] <= 0) _mesh.soft(_nx[k], _nz[k], _nr[k], _nt[k], k);
-    }
-    _mesh.flush(canvas, plus: false);
-  }
 }
 
 /// The candles as the coins feel them: where, and how strong (about 1).
@@ -871,21 +837,6 @@ class CoinMesh {
     }
   }
 
-  /// A big soft coin near the eye, [h] above the foot on the picture.
-  void soft(double x, double h, double r, double tilt, int k) {
-    if (_nv + 4 > _maxV) return;
-    final l = _l!;
-    final n = r * l.s, cx = l.foot.dx + x * l.s, cy = l.foot.dy - h * l.s;
-    final sq = 0.22 + 0.78 * math.cos(tilt).abs(), a = 0.5 + k * 1.3, ca = math.cos(a), sa = math.sin(a);
-    final u = (k % 4) * _cell + _half, v = 7 * _cell + _half;
-    final c = _grey(0.62 + 0.38 * math.sin(tilt).abs(), 0.80);
-    final j = _nv;
-    for (final (fx, fy) in const [(-1.08, 1.08), (1.08, 1.08), (1.08, -1.08), (-1.08, -1.08)]) {
-      final wx = fx * ca - fy * sq * sa, wy = fx * sa + fy * sq * ca;
-      _v(cx + wx * n, cy - wy * n, u + fx * _unit, v - fy * _unit, c);
-    }
-    _quad(j);
-  }
 
   void flush(ui.Canvas canvas, {required bool plus}) {
     if (plus) {
