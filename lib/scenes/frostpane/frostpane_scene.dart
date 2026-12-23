@@ -265,19 +265,26 @@ class FrostPaneScene extends Scene {
     }
     water.step(dt, _size, _drop, _shiver, (a, b, r) => _wipe(a, b, r * 0.8, 0.42));
 
-    // Left alone, someone breathes on the glass now and then.
-    _idle = f.touch.still > 6 && _dropAge > 16 ? _idle + dt : 0;
-    if (_idle > 22) {
+    // Left alone, the warm room keeps opening a view of the tree: a soft,
+    // uneven patch that melts out and slowly freezes over again.
+    _idle = f.touch.still > 6 && _dropAge > 14 ? _idle + dt : 0;
+    if (_idle > 15) {
       _idle = 0;
-      final wide = _size.width > _size.height;
-      final at = Offset(_size.width * (0.3 + 0.38 * _rnd.nextDouble()), _size.height * (wide ? 0.6 + 0.16 * _rnd.nextDouble() : 0.6 + 0.16 * _rnd.nextDouble()));
-      _breatheAt = at;
+      _breatheAt = Offset(_size.width * (0.42 + 0.14 * _rnd.nextDouble()), _size.height * (_size.width > _size.height ? 0.6 + 0.08 * _rnd.nextDouble() : 0.61 + 0.07 * _rnd.nextDouble()));
       _breatheT = 0;
     }
-    if (_breatheT < 1.6) {
+    if (_breatheT < 2.4) {
       _breatheT += dt;
-      final r = _brush * (1.2 + 2.6 * math.min(1.0, _breatheT / 1.6));
-      _wipe(_breatheAt, _breatheAt, r, 3.2 * dt, wet: 0.7, breath: 0.6 * dt);
+      final t = math.min(1.0, _breatheT / 2.4), grow = t * (2 - t);
+      for (var k = 0; k < 3; k++) {
+        final o = Offset(const [0.0, -2.3, 2.1][k], const [0.0, 0.7, 0.45][k]) * (_brush * grow);
+        _wipe(_breatheAt + o, _breatheAt + o, _brush * const [3.3, 2.2, 2.5][k] * grow, 3.4 * dt, wet: 0.7);
+      }
+      if (t >= 1) {
+        for (var k = 0; k < 9; k++) {
+          water.bead(_breatheAt + Offset((_rnd.nextDouble() - 0.5) * 6.5, 1.2 + 1.8 * _rnd.nextDouble()) * _brush, _drop * (0.9 + 1.4 * _rnd.nextDouble()));
+        }
+      }
     }
 
     _stepSnow(f, dt);
@@ -686,7 +693,7 @@ class FrostPaneScene extends Scene {
     final stale = _base == null || (_madeFor != _size && ((f.time - _settle).abs() > 0.35 || ratio > 1.6 || ratio < 0.62));
     if (stale) {
       _madeFor = _size;
-      final (w, h) = _fit(_size, math.min(longest, 1000));
+      final (w, h) = _fit(_size, math.min(longest, 1100));
       final street = _street = Street(Size(w.toDouble(), h.toDouble()));
       final raw = _picture(w, h, (c, s) => street.paint(c));
       // Just out of focus: the eye rests on the glass.
@@ -704,7 +711,7 @@ class FrostPaneScene extends Scene {
       ferns.dispose();
     }
 
-    final (w, h) = _fit(_size, math.min(longest, 1000));
+    final (w, h) = _fit(_size, math.min(longest, 1100));
     _live = _sized(_live, _picture(w, h, (c, s) => _paintLive(c, s, f.time)));
     final half = _picture(math.max(1, w ~/ 2), math.max(1, h ~/ 2), (c, s) => _blit(c, _live!, s));
     final quarter = _picture(math.max(1, w ~/ 4), math.max(1, h ~/ 4), (c, s) => _blit(c, half, s));
@@ -732,7 +739,7 @@ class FrostPaneScene extends Scene {
       _wipeMap = _picture(mw, mh, (c, s) => _paintWipe(c, s, old, dr, dg, db));
       old?.dispose();
     }
-    final (ww, wh) = _fit(_size, math.min(longest, 1000));
+    final (ww, wh) = _fit(_size, math.min(longest, 1100));
     if (_waterMap == null || _waterVersion != water.version || _waterMap!.width != ww || _waterMap!.height != wh) {
       _waterVersion = water.version;
       _waterMap = _sized(_waterMap, _picture(ww, wh, (c, s) => water.paint(c, s.width / _size.width, s.height / _size.height)));

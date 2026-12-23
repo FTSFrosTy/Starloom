@@ -70,7 +70,7 @@ class FrostFerns {
     double r() => _rnd.nextDouble();
     // The last to freeze first, so the edge ferns lie over the middle's.
     // Middle: plumes seeded on a loose grid, turning with a slow swirl.
-    final cols = math.max(3, (w / unit * 4.2).round()), rows = math.max(3, (h / unit * 4.2).round());
+    final cols = math.max(3, (w / unit * 5.0).round()), rows = math.max(3, (h / unit * 5.0).round());
     for (var j = 0; j < rows; j++) {
       for (var i = 0; i < cols; i++) {
         final x = (i + 0.15 + 0.7 * r()) / cols * w, y = (j + 0.15 + 0.7 * r()) / rows * h;

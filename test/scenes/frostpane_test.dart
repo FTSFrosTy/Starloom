@@ -150,6 +150,13 @@ void main() {
     expect(sane(s.scene), isTrue);
   });
 
+  test('frostpane: left alone, the room melts a view of the tree now and then', () {
+    final s = _Stage(_phone)..run(14, music: false);
+    final n = s.scene.pendingStrokes;
+    s.run(4, music: false);
+    expect(s.scene.pendingStrokes, greaterThan(n + 50));
+  });
+
   test('frostpane: odd sizes, resizes, restarted counters and wild values are fine', () {
     final scene = FrostPaneScene();
     final f = SceneFrame()..dt = 1 / 60;
@@ -218,6 +225,8 @@ void main() {
         await s.shoot('${name}_0_first');
         s.run(26, music: true);
         await s.shoot('${name}_1_frozen');
+        s.run(6);
+        await s.shoot('${name}_1b_untouched');
         t.press(at(0.25, 0.5), free: true);
         s.run(0.7, hand: (u) => t.move(at(0.25 + 0.5 * u, 0.55 + 0.18 * (u * 6.28 > 3.14 ? 1 - u : u) * 1.6)));
         await s.shoot('${name}_2_wiping');
@@ -234,7 +243,7 @@ void main() {
         s.run(3);
         s.run(1.0, lift: 0.9);
         await s.shoot('${name}_6_race');
-        s.run(0.7, lift: 0.9);
+        s.run(0.42, lift: 0.9);
         await s.shoot('${name}_7_gust');
         s.run(1.6, lift: 0.9);
         await s.shoot('${name}_8_cleared');
