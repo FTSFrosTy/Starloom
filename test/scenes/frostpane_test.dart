@@ -157,6 +157,35 @@ void main() {
     expect(busy.scene.opening, isFalse);
   });
 
+  test('frostpane: a free double tap breathes on the glass, a button does not', () {
+    for (final free in const [true, false]) {
+      final s = _Stage(_phone)..run(0.1, music: false);
+      final t = s.f.touch;
+      for (var k = 0; k < 2; k++) {
+        t.press(const Offset(200, 560), free: free);
+        s.run(0.06, music: false);
+        t.release(mouse: false);
+        s.run(0.06, music: false);
+      }
+      s.run(1, music: false);
+      expect(s.scene.breath, free ? greaterThan(0.9) : 0);
+      s.run(26, music: false, hand: (u) => t.move(Offset(200 + 3 * u, 100)));
+      expect(s.scene.breath, 0);
+    }
+  });
+
+  test('frostpane: somebody passes now and then, but only with music on', () {
+    final quiet = _Stage(_pc)..run(60, music: false);
+    expect(quiet.scene.passers.who, 0);
+    final s = _Stage(_pc);
+    final seen = <int>{};
+    for (var i = 0; i < 180; i++) {
+      s.run(1);
+      seen.add(s.scene.passers.who);
+    }
+    expect(seen, containsAll([0, 1, 2, 3]));
+  });
+
   test('frostpane: odd sizes, resizes, restarted counters and wild values are fine', () {
     final scene = FrostPaneScene();
     final f = SceneFrame()..dt = 1 / 60;
@@ -295,7 +324,7 @@ void main() {
           for (var who = 1; who <= 3; who++) {
             final s = _Stage(size, program)..run(14);
             s.scene.passers.send(who);
-            s.run(const [0, 7.0, 6.0, 7.4][who].toDouble());
+            s.run(const [0, 7.0, 6.0, 4.3][who].toDouble());
             await shoot(s, 'p_passer$who');
           }
         }

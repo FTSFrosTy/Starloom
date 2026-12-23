@@ -225,10 +225,10 @@ class Passers {
     // Stardust behind.
     final dust = Paint()..blendMode = ui.BlendMode.plus;
     for (var i = 0; i < 26; i++) {
-      final back = 0.012 + i * 0.0075, at = way(v0 - (long * 0.45 + back * w) / (w + 2 * long));
+      final back = 0.012 + i * 0.0065 + 0.004 * math.sin(i * 3.7), at = way(v0 - (long * 0.45 + back * w) / (w + 2 * long));
       final tw = 0.5 + 0.5 * math.sin(_t * 9 + i * 2.4);
       dust.color = Color.fromRGBO(255, 224, 160, (1 - i / 26) * (0.25 + 0.6 * tw));
-      c.drawCircle(at + Offset(0, unit * (0.25 + 0.5 * math.sin(i * 2.1) + i * 0.03)), unit * (0.05 + 0.05 * tw), dust);
+      c.drawCircle(at + Offset(0, unit * (0.25 + 0.55 * math.sin(i * 5.3) + i * 0.035)), unit * (0.03 + 0.06 * tw * (0.5 + 0.5 * math.sin(i * 1.9).abs())), dust);
     }
     void at(double offset, void Function(double gallop) draw) {
       final v = v0 + offset * unit / (w + 2 * long);

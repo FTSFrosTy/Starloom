@@ -6,7 +6,7 @@ import '../../theme/palette.dart';
 const StarTheme kFrostPane = StarTheme(
   id: 'frostpane',
   name: 'Frosted Window',
-  blurb: 'Wipe the frost off the glass with a finger or the mouse. It creeps back, faster on the beat.',
+  blurb: 'Draw on a frozen window with a finger or the mouse. The ice creeps back, faster on the beat.',
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
@@ -17,7 +17,7 @@ const StarTheme kFrostPane = StarTheme(
   surfaceHi: Color(0xFF27385A),
   panel: Color(0xFF121C30),
   text: Color(0xFFE6F0F8),
-  subtext: Color(0xFF9AB0C6),
+  subtext: Color(0xFFB2C5D8),
   accent: Color(0xFFFFC96B),
   accent2: Color(0xFFB8323A),
   cool: Color(0xFF8FB8E8),
