@@ -796,8 +796,7 @@ double Function(double x) slabOutline(int shape, Size size, double scale) {
 }
 
 /// What falls off the slabs, drawn over the app. Never takes a touch.
-/// Mounted once, in the app's builder; it draws nothing (and has no layer)
-/// unless something is falling.
+/// Mounted once, in the app's builder, only while the theme has [Trim.drift].
 class DriftOverlay extends LeafRenderObjectWidget {
   const DriftOverlay({super.key, required this.on, required this.motion});
 

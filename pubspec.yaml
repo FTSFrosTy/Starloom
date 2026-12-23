@@ -39,6 +39,7 @@ flutter:
   assets:
     - assets/plates/
     - assets/clay/
+    - assets/cards/
     - assets/fonts/OFL-MysteryQuest.txt
     - assets/fonts/OFL-IMFellEnglish.txt
   shaders:

@@ -306,7 +306,7 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
               child: TapFx(
                 child: UiFx(
                   player: AppScope.of(context).player,
-                  child: Stack(fit: StackFit.expand, children: [child!, DriftOverlay.now(), const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
+                  child: Stack(fit: StackFit.expand, children: [child!, if (Clay.current.trim == Trim.drift) DriftOverlay.now(), const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
                 ),
               ),
             ),

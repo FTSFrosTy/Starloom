@@ -306,6 +306,10 @@ class SceneEngine {
   static final Map<String, SceneEngine> _engines = {};
 
   /// The shared engine for [scene]'s id (made on first use).
+  /// The scenes set up so far (tests).
+  @visibleForTesting
+  static Iterable<String> get made => _engines.keys;
+
   static SceneEngine of(Scene Function() make, String id) => _engines[id] ??= SceneEngine(make());
 
   final Scene scene;
@@ -812,172 +816,25 @@ class _StripPainter extends CustomPainter {
   bool shouldRepaint(_StripPainter old) => old.engine != engine || old.theme != theme;
 }
 
-/// A still of the scene (Settings' theme cards).
-class ScenePreview extends StatefulWidget {
-  const ScenePreview({super.key, required this.theme, required this.make});
+/// A still of the scene (Settings' theme cards): a ready-made picture.
+///
+/// Settings is built when the app opens, whatever the theme, so nothing
+/// here may set up a scene or load its shader: compiling them all can keep
+/// the graphics thread of a Windows PC busy for a long time. The pictures
+/// are drawn by test/scene_cards_test.dart.
+class ScenePreview extends StatelessWidget {
+  const ScenePreview({super.key, required this.theme});
 
   final StarTheme theme;
-  final Scene Function() make;
+
+  static String asset(String id) => 'assets/cards/$id.jpg';
 
   @override
-  State<ScenePreview> createState() => _ScenePreviewState();
-}
-
-class _ScenePreviewState extends State<ScenePreview> {
-  late final Scene _scene = widget.make();
-  ui.FragmentProgram? _program;
-
-  @override
-  void initState() {
-    super.initState();
-    final asset = _scene.shader;
-    if (asset != null && !_scene.interactive) {
-      _program = SceneShaders.ready(asset);
-      if (_program == null) {
-        SceneShaders.load(asset).then((p) {
-          if (mounted && p != null) setState(() => _program = p);
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_scene.interactive) return _CardPicture(theme: widget.theme, scene: _scene);
-    return RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _StillPainter(_scene, widget.theme, _program)));
-  }
-}
-
-/// The settings cards of interactive scenes. Those are heavy to set up, so
-/// they are drawn one after another, a piece a frame, each into one small
-/// picture that is kept; everything it took is given back.
-abstract final class _Cards {
-  static final Map<String, (Size, double, ui.Image)> _done = {};
-  static final List<_CardPictureState> _waiting = [];
-  static bool _working = false;
-
-  static ui.Image? ready(String id, Size size, double dpr) => switch (_done[id]) {
-        (final s, final d, final img) when s == size && d == dpr => img,
-        _ => null,
-      };
-
-  static void ask(_CardPictureState card) {
-    if (!_waiting.contains(card)) _waiting.add(card);
-    if (!_working) unawaited(_work());
-  }
-
-  static Future<void> _work() async {
-    _working = true;
-    try {
-      // The page itself comes first.
-      await SchedulerBinding.instance.endOfFrame;
-      while (_waiting.isNotEmpty) {
-        final card = _waiting.removeAt(0);
-        final size = card._size, dpr = card._dpr;
-        if (!card.mounted || size.isEmpty) continue;
-        final theme = card.widget.theme;
-        if (ready(theme.id, size, dpr) == null) {
-          final scene = card.widget.scene;
-          try {
-            final asset = scene.shader, program = asset == null ? null : await SceneShaders.load(asset);
-            final f = SceneFrame.preview(), dt = f.dt, clock = Stopwatch()..start();
-            // Time stands still until everything is made. Should a scene
-            // never finish, the others still get their turn.
-            f.dt = 0;
-            scene.step(f, size);
-            while (card.mounted && !scene.prepare(size, size * dpr) && clock.elapsed.inSeconds < 20) {
-              await SchedulerBinding.instance.endOfFrame;
-              scene.step(f, size);
-            }
-            f.dt = dt;
-            scene.step(f, size);
-            if (card.mounted) {
-              final rec = ui.PictureRecorder();
-              paintSceneStill(Canvas(rec)..scale(dpr), size, scene, f, theme, program: program);
-              final pic = rec.endRecording();
-              // Pictures still on screen are let go by the garbage collector.
-              _done[theme.id] = (size, dpr, pic.toImageSync((size.width * dpr).ceil(), (size.height * dpr).ceil()));
-              pic.dispose();
-            }
-          } catch (e) {
-            debugPrint('Scene card ${theme.id} failed: $e');
-          }
-          scene.release();
-          await SchedulerBinding.instance.endOfFrame;
-        }
-        if (card.mounted) card._show();
-      }
-    } finally {
-      _working = false;
-    }
-  }
-}
-
-class _CardPicture extends StatefulWidget {
-  const _CardPicture({required this.theme, required this.scene});
-
-  final StarTheme theme;
-  final Scene scene;
-
-  @override
-  State<_CardPicture> createState() => _CardPictureState();
-}
-
-class _CardPictureState extends State<_CardPicture> {
-  Size _size = Size.zero;
-  double _dpr = 1;
-  bool _late = false;
-
-  void _show() => setState(() => _late = true);
-
-  @override
-  void dispose() {
-    _Cards._waiting.remove(this);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    _dpr = MediaQuery.devicePixelRatioOf(context);
-    return LayoutBuilder(builder: (context, box) {
-      _size = box.biggest;
-      if (_size.isEmpty || !_size.isFinite) return const SizedBox.shrink();
-      final img = _Cards.ready(widget.theme.id, _size, _dpr);
-      if (img == null) {
-        _Cards.ask(this);
-        return const SizedBox.expand();
-      }
-      final picture = SizedBox.expand(child: RawImage(image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium));
-      if (!_late || !StopMotion.instance.enabled) return picture;
-      return TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOut,
-        builder: (context, v, child) => Opacity(opacity: v, child: child),
-        child: picture,
+  Widget build(BuildContext context) => Image.asset(
+        asset(theme.id),
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
+        errorBuilder: (context, _, _) => const SizedBox.expand(),
       );
-    });
-  }
-}
-
-class _StillPainter extends CustomPainter {
-  _StillPainter(this.scene, this.theme, this.program);
-
-  final Scene scene;
-  final StarTheme theme;
-  final ui.FragmentProgram? program;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final f = SceneFrame.preview();
-    scene.step(f, size);
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    paintSceneStill(canvas, size, scene, f, theme, program: program);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_StillPainter old) => old.program != program || old.theme != theme;
 }

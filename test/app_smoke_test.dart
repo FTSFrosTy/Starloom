@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/main.dart';
+import 'package:starloom/scenes/scene.dart';
 import 'package:starloom/screens/collection_screens.dart';
 import 'package:starloom/screens/home_shell.dart';
 import 'package:starloom/screens/import_screen.dart';
@@ -27,6 +28,7 @@ import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
 import 'package:starloom/widgets/context_menu.dart';
 import 'package:starloom/widgets/devices.dart';
+import 'package:starloom/widgets/drift_snow.dart';
 import 'package:starloom/widgets/nav.dart';
 import 'package:starloom/widgets/panels.dart';
 import 'package:starloom/widgets/party.dart';
@@ -219,6 +221,56 @@ void main() {
       await tester.pump(const Duration(minutes: 5));
     });
   }
+
+  testWidgets('Moonlit runs none of the holiday work, also when the window is maximized', skip: noFonts, (tester) async {
+    tester.view.physicalSize = const Size(1200, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = await tester.runAsync(scope);
+    final player = app!.player;
+    player.queue = [app.library.byId('m::s3')!, app.library.byId('m::s1')!];
+    player.index = 0;
+    player.duration = const Duration(minutes: 3);
+    player.currentId.value = 'm::s3';
+    await tester.pumpWidget(app);
+    expect(Clay.current.id, 'moonlit');
+
+    void clean(String when) {
+      expect(tester.takeException(), isNull, reason: when);
+      expect(find.byType(DriftOverlay), findsNothing, reason: when);
+      expect(find.byType(DriftSlab), findsNothing, reason: when);
+      expect(find.byType(SceneBackdrop), findsNothing, reason: when);
+      expect(DriftSnow.instance.ticking || DriftSnow.instance.snowing, isFalse, reason: when);
+      expect(SceneEngine.made, isEmpty, reason: when);
+      for (final t in kSceneThemes) {
+        expect(SceneShaders.ready('shaders/${t.id}.frag'), isNull, reason: '${t.id} $when');
+      }
+    }
+
+    await tester.pump(const Duration(milliseconds: 500));
+    clean('just opened');
+    for (final size in const [Size(2560, 1440), Size(1200, 700), Size(2560, 1440)]) {
+      tester.view.physicalSize = size;
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      clean('$size');
+      expect(tester.getSize(find.byType(HomeShell)), size);
+    }
+
+    // The snow comes with a theme that has it, and goes with it.
+    await tester.runAsync(() => app.prefs.setTheme('evergreen'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DriftOverlay), findsOneWidget);
+    await tester.runAsync(() => app.prefs.setTheme('moonlit'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(DriftOverlay), findsNothing);
+    expect(find.byType(DriftSlab), findsNothing);
+    expect(DriftSnow.instance.ticking || DriftSnow.instance.snowing, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 5));
+  });
 
   testWidgets('every theme draws Home and Now Playing', skip: noFonts, (tester) async {
     tester.view.physicalSize = const Size(390, 844);

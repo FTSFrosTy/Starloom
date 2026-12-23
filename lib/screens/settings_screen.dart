@@ -11,7 +11,6 @@ import '../services/updater.dart';
 import '../services/youtube_account.dart';
 import '../services/youtube_search.dart';
 import '../scenes/scene.dart';
-import '../scenes/scenes.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/nav.dart';
@@ -689,6 +688,11 @@ class ThemePicker extends StatelessWidget {
       children: [
         Text('Theme', style: TextStyle(color: Clay.bone, fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
+        if (scope.prefs.gaveUpOn case final t?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('${t.name} didn\'t finish loading last time, so Starloom went back to Moonlit.', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+          ),
         Wrap(
           spacing: 10,
           runSpacing: 10,
@@ -711,8 +715,8 @@ class ThemePicker extends StatelessWidget {
                       clipBehavior: Clip.antiAlias,
                       child: t.plate != null
                           ? Image.asset(t.plate!, fit: BoxFit.cover, cacheWidth: 300)
-                          : sceneFor(t) != null
-                              ? ScenePreview(theme: t, make: sceneFor(t)!)
+                          : t.backdrop == BackdropKind.scene
+                              ? ScenePreview(theme: t)
                           : t.id == kMoonlit.id
                               ? Center(child: Icon(Icons.nightlight_round, color: t.accent, size: 44))
                               : t.backdrop == BackdropKind.lightShow

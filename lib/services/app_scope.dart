@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
+import '../scenes/theme_trial.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart';
 import '../widgets/panels.dart';
@@ -24,6 +27,12 @@ class AppPrefs extends ChangeNotifier {
   bool reduceMotion = false;
   SortMode sort = SortMode.title;
   String themeId = kThemes.first.id;
+
+  /// The scene theme that was picked but hasn't been seen drawn yet, and the
+  /// one that never was (see ThemeTrial): the app is back on Moonlit then.
+  String? _onTrial;
+  ThemeTrial? _trial;
+  StarTheme? gaveUpOn;
   double volume = 100;
   bool haptics = true;
 
@@ -53,6 +62,12 @@ class AppPrefs extends ChangeNotifier {
       reduceMotion = (raw['reduceMotion'] as bool?) ?? false;
       sort = SortMode.values.firstWhere((s) => s.name == raw['sort'], orElse: () => SortMode.title);
       themeId = (raw['theme'] as String?) ?? themeId;
+      if (raw['themeOnTrial'] == themeId) {
+        // The app never got as far as showing it.
+        gaveUpOn = theme;
+        themeId = kThemes.first.id;
+        unawaited(_storage.write('prefs.json', {...raw, 'theme': themeId, 'themeOnTrial': null}));
+      }
       volume = (raw['volume'] as num?)?.toDouble() ?? 100;
       haptics = (raw['haptics'] as bool?) ?? true;
       animateUnfocused = (raw['animateUnfocused'] as bool?) ?? false;
@@ -81,6 +96,7 @@ class AppPrefs extends ChangeNotifier {
         'reduceMotion': reduceMotion,
         'sort': sort.name,
         'theme': themeId,
+        if (_onTrial != null) 'themeOnTrial': _onTrial,
         'volume': volume,
         'haptics': haptics,
         'animateUnfocused': animateUnfocused,
@@ -143,6 +159,18 @@ class AppPrefs extends ChangeNotifier {
   Future<void> setTheme(String id) {
     themeId = id;
     Clay.current = theme;
+    gaveUpOn = null;
+    _trial?.stop();
+    _trial = null;
+    _onTrial = null;
+    if (ThemeTrial.enabled && theme.backdrop == BackdropKind.scene) {
+      _onTrial = id;
+      _trial = ThemeTrial(id, () {
+        _trial = null;
+        _onTrial = null;
+        _storage.write('prefs.json', _json());
+      });
+    }
     return _save();
   }
 
