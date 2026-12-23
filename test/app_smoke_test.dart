@@ -357,6 +357,32 @@ void main() {
     });
   }
 
+  // Build 138 went black on a PC that opened small and was then maximized.
+  for (final theme in ['moonlit', 'chrome', 'frostpane', 'snowglobe', 'evergreen', 'menorah', 'sleigh']) {
+    testWidgets('opening small then maximizing redraws everything ($theme)', skip: noFonts, (tester) async {
+      tester.view.physicalSize = const Size(1200, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final app = await tester.runAsync(scope);
+      await tester.runAsync(() => app!.prefs.setTheme(theme));
+      await tester.pumpWidget(app!);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(tester.takeException(), isNull, reason: 'small window, $theme');
+      for (final size in const [Size(1600, 900), Size(2560, 1377), Size(2560, 1440)]) {
+        tester.view.physicalSize = size;
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(tester.takeException(), isNull, reason: '$size, $theme');
+      }
+      await tester.runAsync(() => app.prefs.setTheme(kThemes.first.id));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5));
+    });
+  }
+
   testWidgets('every theme draws Home and Now Playing', skip: noFonts, (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
