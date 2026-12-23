@@ -30,7 +30,8 @@ class AuroraStory {
   /// Eased presence of each act (crossfade ~4 s).
   final weight = Float64List(acts)..[0] = 1;
 
-  /// The drop: 0..1, eased in over ~1.5 s and out over ~3 s.
+  /// The drop's corona: 0..1, blooms in ~1 s, holds [dropHold] s, then
+  /// fades out over [dropFade] s (see [dropEnvelope]).
   double crown = 0;
 
   /// The camera tilt, eased behind [crown] (smoothstep of a slower value).
@@ -40,10 +41,33 @@ class AuroraStory {
   /// How far down (fraction of the height) the horizon moves at full tilt.
   static const tiltSpan = 0.11;
 
-  double _liftSlow = 0, _boost = 0;
+  /// How far above the horizon (fraction of the height) the stars' pole
+  /// sits: near the top of the screen, so time-lapse trails read as arcs
+  /// round it. The shader's sky uses the same pole.
+  static const poleUp = 0.6;
+
+  double _liftSlow = 0, _lowFor = 0;
+  bool _armed = true;
+
+  /// Seconds since the last drop event began (999 = long ago).
+  double dropAge = 999;
+
+  /// How long a corona holds at full, and fades out after that (s).
+  static const dropHold = 8.0, dropFade = 4.5;
+
+  /// After this long a smaller dip in the song re-arms the drop.
+  static const rearmAfter = 36.0;
+
+  /// The corona's envelope [age] s into a drop event: full for [dropHold],
+  /// then a smooth fade over [dropFade].
+  static double dropEnvelope(double age) => 1 - _smooth(dropHold, dropHold + dropFade, age);
 
   /// Star wheel angle (rad) and its current speed (rad/s): a time-lapse.
   double starRot = 0, starSpin = 0.004;
+
+  /// Length (rad) of the stars' time-lapse arcs: they draw themselves out
+  /// through a drop and shrink away after it.
+  double trail = 0;
 
   /// The corona's slow spiral turn.
   double crownSpin = 0;
@@ -90,8 +114,14 @@ class AuroraStory {
     crown = _smooth(0.52, 0.74, f.lift) * f.play;
     tiltRaw = crown;
     _liftSlow = f.lift;
+    if (crown > 0.3) {
+      // A preview of the drop: a second into the event.
+      dropAge = 1;
+      _armed = false;
+    }
     starSpin = 0.004 + 0.012 * f.play * f.energy + 0.05 * crown;
     foxSit = crown > 0.45 ? 1 : 0;
+    trail = 0.12 * crown;
   }
 
   void step(SceneFrame f, Size size, {required bool newKick}) {
@@ -108,18 +138,35 @@ class AuroraStory {
       weight[i] += (want - weight[i]) * math.min(1.0, dt * 0.45);
     }
 
-    // The drop: lift past ~0.6, or a sudden jump in lift.
+    // The drop: lift past ~0.6, or a sudden jump in lift, starts a corona
+    // EVENT: it blooms in ~1 s, holds while the hook hits, then fades out
+    // even if the song stays loud (Juice WRLD songs are loud start to
+    // finish: nothing may sit railed at full for minutes). It re-arms once
+    // the song eases off for a moment, or after a long while on a smaller
+    // dip.
     _liftSlow += (f.lift - _liftSlow) * math.min(1.0, dt * 0.25);
-    if (f.lift - _liftSlow > 0.22 && play > 0.5) _boost = 5;
-    _boost = math.max(0, _boost - dt);
-    final want = math.max(_smooth(0.52, 0.74, f.lift), _boost > 0 ? 1.0 : 0.0) * play;
-    crown += (want - crown) * math.min(1.0, dt * (want > crown ? 0.9 : 0.4));
-    tiltRaw += (crown - tiltRaw) * math.min(1.0, dt * 0.7);
+    final jump = f.lift - _liftSlow > 0.22;
+    dropAge = math.min(999, dropAge + dt);
+    final easeOff = dropAge > rearmAfter ? 0.56 : 0.45;
+    _lowFor = f.lift < easeOff ? _lowFor + dt : 0;
+    if (!_armed && _lowFor > 1.6) _armed = true;
+    if (_armed && play > 0.5 && (f.lift > 0.62 || jump)) {
+      _armed = false;
+      dropAge = 0;
+      _lowFor = 0;
+    }
+    // A hook that ends early ends its corona early too.
+    final gate = math.max(_smooth(0.3, 0.5, f.lift), dropAge < 2.5 ? 1.0 : 0.0);
+    final want = dropEnvelope(dropAge) * gate * play;
+    crown += (want - crown) * math.min(1.0, dt * (want > crown ? 2.2 : 0.6));
+    tiltRaw += (crown - tiltRaw) * math.min(1.0, dt * 0.9);
 
     // The stars wheel round the pole, faster as the music drives.
     final spinT = 0.004 + 0.012 * play * f.energy + 0.05 * crown;
     starSpin += (spinT - starSpin) * math.min(1.0, dt * 0.8);
     starRot += starSpin * dt;
+    final trailT = 0.4 * crown * play;
+    trail += (trailT - trail).clamp(-dt * 0.3, dt * 0.085);
     if (starRot > 1000) starRot -= 200 * math.pi;
     crownSpin += dt * (0.04 + 0.22 * crown * (0.5 + 0.5 * f.energy));
 
