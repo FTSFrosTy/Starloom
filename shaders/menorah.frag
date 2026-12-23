@@ -113,7 +113,7 @@ float pillow(vec2 q, vec2 size, float r) {
   float d = min(e.x, e.y);
   vec2 c = clamp(1.0 - e / r, 0.0, 1.0);
   float round_ = clamp(1.0 - length(c), 0.0, 1.0);
-  return d < 0.0 ? 0.0 : sqrt(round_ * (2.0 - round_));
+  return d < 0.0 ? 0.0 : mix(round_, sqrt(round_ * (2.0 - round_)), 0.75) * smoothstep(0.0, 0.22, round_);
 }
 
 // The wall's height at p, and the block it belongs to.
@@ -139,7 +139,7 @@ float wallH(vec2 p, out vec2 id) {
     float across = d < 0.0 ? (d + REVEAL) / REVEAL : d / RING;
     float wide = d < 0.0 ? REVEAL : RING;
     h = pillow(vec2(fract(along + (warp.x - 0.025) * 0.25), clamp(across, 0.0, 1.0)), vec2(len, wide), 0.13);
-    h = h * 0.13 + 0.10 * smoothstep(0.0, 0.10, d);
+    h = h * 0.085 + 0.08 * smoothstep(0.0, 0.10, d);
   } else {
     // Coursed blocks.
     vec2 q = p + warp;
@@ -155,7 +155,7 @@ float wallH(vec2 p, out vec2 id) {
       if (fx < c) { fx = fx / c; bw = w * c; }
       else { fx = (fx - c) / (1.0 - c); bw = w * (1.0 - c); id.x += 0.5; }
     }
-    h = pillow(vec2(fx, fract(q.y / 1.25)), vec2(bw, 1.25), 0.14) * 0.11;
+    h = pillow(vec2(fx, fract(q.y / 1.25)), vec2(bw, 1.25), 0.12) * 0.070;
     h += 0.03 * (hash1(id + 2.0) - 0.5);
     // The ring stands a little proud of the wall.
     h *= smoothstep(RING, RING + 0.10, d);
@@ -165,7 +165,7 @@ float wallH(vec2 p, out vec2 id) {
   vec2 dq = mat2(cos(r), sin(r), -sin(r), cos(r)) * p;
   h += 0.030 * (fbm(p * 2.6 + id * 3.0) - 0.5) + 0.016 * (noise(vec2(dq.x * 11.0, dq.y * 3.0)) - 0.5);
   float pit = noise(p * 9.0 + id);
-  h -= 0.009 * smoothstep(0.74, 0.95, pit);
+  h -= 0.012 * pit * pit;
   return h;
 }
 
@@ -246,8 +246,8 @@ vec3 marble(vec2 g) {
   float v = abs(fbm(q * 1.1 + w * 1.5 + 4.0) - 0.47);
   float v2 = abs(fbm(q * 2.6 + w * 2.2 + 14.0) - 0.5);
   vec3 c = mix(vec3(0.030, 0.036, 0.062), vec3(0.085, 0.100, 0.150), smoothstep(0.25, 0.75, cloud));
-  c += vec3(0.42, 0.46, 0.56) * (1.0 - smoothstep(0.0, 0.016, v)) * 0.26 * smoothstep(0.35, 0.7, w.x + 0.15);
-  c += vec3(0.50, 0.40, 0.26) * (1.0 - smoothstep(0.0, 0.010, v2)) * 0.16 * smoothstep(0.4, 0.65, w.y);
+  c += vec3(0.42, 0.46, 0.56) * (1.0 - smoothstep(0.0, 0.030, v)) * 0.22 * smoothstep(0.35, 0.7, w.x + 0.15);
+  c += vec3(0.50, 0.40, 0.26) * (1.0 - smoothstep(0.0, 0.024, v2)) * 0.12 * smoothstep(0.4, 0.65, w.y);
   return c;
 }
 
@@ -295,7 +295,7 @@ vec4 bakeRelief(vec2 p) {
     return vec4(min(s * hi, 1.0), ph, 0.0, 1.0);
   }
   vec2 id, id2;
-  float e = max(0.012, 0.75 / uMap.z);
+  float e = max(0.014, 1.0 / uMap.z);
   float h = wallH(p, id);
   float hx = wallH(p + vec2(e, 0.0), id2), hy = wallH(p + vec2(0.0, e), id2);
   vec3 n = vec3(-(hx - h) / e, -(hy - h) / e, 1.0);
@@ -305,7 +305,7 @@ vec4 bakeRelief(vec2 p) {
     n = vec3(in_ * 1.6, 0.0) + n * 0.75;
   }
   n = normalize(n);
-  float ao = smoothstep(-0.01, 0.07, h) * 0.65 + 0.35;
+  float ao = smoothstep(-0.01, 0.055, h) * 0.65 + 0.35;
   ao *= 0.6 + 0.4 * smoothstep(0.0, 1.2, p.y - uRoom.x);
   if (d < 0.0) ao *= 0.55 + 0.45 * smoothstep(-REVEAL, -REVEAL * 0.2, d);
   return vec4(n.xy * 0.5 + 0.5, 0.3 + 0.7 * ao, 1.0);
@@ -359,7 +359,7 @@ vec3 roomSeen(vec3 r, float gain) {
   float win = smoothstep(0.10, 0.16, r.y) * smoothstep(0.78, 0.70, r.y) * smoothstep(0.50, 0.42, abs(r.x + 0.42 + 0.2 * r.y) * 1.6);
   c += vec3(0.42, 0.56, 0.86) * win * smoothstep(0.0, 0.3, r.z) * 0.50;
   // The table below, lit by the candles, with a dark line at its edge.
-  c += vec3(0.50, 0.27, 0.10) * gain * smoothstep(0.02, -0.35, r.y) * (0.45 + 0.55 * smoothstep(-1.0, -0.2, r.y));
+  c += vec3(0.50, 0.27, 0.10) * gain * smoothstep(0.02, -0.35, r.y) * (0.45 + 0.55 * smoothstep(-1.0, -0.2, r.y)) * (0.30 + 0.70 * exp(-2.6 * sq(r.x + 0.12)));
   // Overhead: the glow of the flames themselves.
   c += vec3(0.42, 0.24, 0.095) * gain * smoothstep(0.62, 0.98, r.y);
   // Behind: the blue night through the arch.
@@ -632,7 +632,7 @@ vec3 flame(vec2 p, float x, float y, vec4 F, float blur) {
   float in_ = step(-0.05, t) * step(t, 1.0);
   float soft = 0.22 + 0.5 * blur + 0.25 * up;
   float shape = smoothstep(1.0 + 0.15 * soft, 1.0 - soft, e) * in_;
-  float core = exp(-e * e * 2.1) * smoothstep(0.02, 0.30, t) * smoothstep(1.02, 0.45, t) * in_;
+  float core = exp(-e * e * 3.1) * smoothstep(0.02, 0.30, t) * smoothstep(1.02, 0.45, t) * in_;
   // Clear and blue where the wax burns, gold above, white in the heart.
   vec3 fl = mix(vec3(1.0, 0.34, 0.05), vec3(1.0, 0.70, 0.25), clamp(core * 1.5, 0.0, 1.0)) * shape * (0.25 + 1.5 * smoothstep(0.0, 0.32, t));
   fl += vec3(1.0, 0.86, 0.58) * core * 2.3;
@@ -751,7 +751,7 @@ vec3 paintTop(vec3 q, vec4 D, vec4 A, vec4 B, float kind, float sg) {
   float ao = 0.45 + 0.55 * smoothstep(0.0, 0.7 * S, P.y);
   // Candles from above, their light back off the table and the wall behind
   // the viewer, and the cool night.
-  vec3 lit = WARM * vec3(1.0, 1.1, 1.3) * (pool(P, n) * 6.5 + uMode.y * 9.0 / (9.0 + 0.13 * dot(P.xz, P.xz)) * (0.30 + 0.22 * n.z - 0.12 * n.y));
+  vec3 lit = WARM * vec3(1.0, 1.1, 1.3) * (pool(P, n) * 6.5 + uMode.y * 9.0 / (9.0 + 0.075 * dot(P.xz, P.xz)) * (0.30 + 0.22 * n.z - 0.12 * n.y));
   lit += vec3(0.060, 0.090, 0.18) * (0.6 + 0.4 * n.y);
   vec3 c = base * lit * ao;
   float metalK = smoothstep(0.55, 0.9, shine);
@@ -909,6 +909,11 @@ vec3 picture(vec2 frag, vec2 p) {
   vec2 uv = vec2(bg.x * px + uMap.x, uMap.y - bg.y * px) / uSize;
   vec3 col = texture(uWall, uv).rgb;
   vec3 rel = texture(uRelief, uv).rgb;
+  // The polish is not perfect: what stands far off is mirrored softly.
+  float haze = table ? smoothstep(edge - 0.1, edge - 2.4, p.y) : 0.0;
+  vec2 sm = vec2(0.10, 0.30) * haze * px / uSize;
+  vec3 more = texture(uWall, uv + sm).rgb + texture(uWall, uv + vec2(sm.x, -sm.y)).rgb + texture(uWall, uv - sm).rgb;
+  col = mix(col, (col + more) * 0.25, haze);
   float wall = smoothstep(0.06, 0.30, rel.b);
   {
     float tw = 0.72 + 0.28 * sin(uTime * (1.2 + 2.5 * rel.g) + rel.g * 40.0);
@@ -916,7 +921,8 @@ vec3 picture(vec2 frag, vec2 p) {
     vec3 sky = col + vec3(0.80, 0.90, 1.12) * s * (1.0 + 1.6 * uMode.z) + vec3(0.6, 0.7, 1.0) * s * s * uMode.z;
     vec3 n = vec3(rel.rg * 2.0 - 1.0, 0.0);
     n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
-    float ao = max((rel.b - 0.3) / 0.7, 0.0);
+    n = normalize(mix(n, vec3(n.xy * 0.3, 1.0), haze * 0.8));
+    float ao = mix(max((rel.b - 0.3) / 0.7, 0.0), 0.72, haze * 0.75);
     float e = roomLight(vec3(bg, -4.2), n);
     vec3 moon = vec3(0.050, 0.078, 0.16) * (0.35 + 0.65 * max(dot(n, vec3(-0.4, 0.65, 0.64)), 0.0));
     vec3 lit = col * (WARM * vec3(1.0, 1.02, 1.12) * e * (0.35 + 0.65 * ao) + moon * ao);

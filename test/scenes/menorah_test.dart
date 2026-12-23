@@ -3,6 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starloom/scenes/menorah/menorah_dreidel.dart';
+import 'package:starloom/scenes/menorah/menorah_flames.dart';
+import 'package:starloom/scenes/menorah/menorah_layout.dart';
 import 'package:starloom/scenes/menorah/menorah_scene.dart';
 import 'package:starloom/scenes/scene.dart';
 import 'package:starloom/scenes/scenes.dart';
@@ -151,6 +154,189 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('nine lights: eight level in a row, the shamash higher in the middle', () {
+    expect(MenorahFlames.count, 9);
+    final row = [for (var i = 1; i < 9; i++) candleX(i)];
+    expect(row, [-4, -3, -2, -1, 1, 2, 3, 4]);
+    expect({for (var i = 1; i < 9; i++) candleY(i)}, {kRow});
+    expect(candleX(0), 0);
+    expect(candleY(0), greaterThan(kRow + 0.5));
+  });
+
+  test('a tapped candle goes out and the shamash lights it again by itself', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, phone, 10);
+    tapAt(f, s.layout.toPx(-3, 5));
+    go(s, f, phone, 30);
+    expect(s.flames.lit[2], isFalse);
+    expect(s.flames.bright[2], 0);
+    expect(s.fx.curls.any((c) => c.live && c.n > 4), isTrue, reason: 'smoke');
+    go(s, f, phone, (60 * (MenorahFlames.darkFor + 2)).round());
+    expect(s.flames.lit[2], isTrue);
+    expect(s.flames.bright[2], greaterThan(0.5));
+  });
+
+  test('candles are lit again in order from the left', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, pc, 5);
+    for (final x in [3.0, -2.0, 1.0, -4.0]) {
+      tapAt(f, s.layout.toPx(x, 5));
+      go(s, f, pc, 1);
+    }
+    expect(s.flames.lit.where((l) => !l).length, 4);
+    final order = <int>[];
+    for (var i = 0; i < 60 * 12; i++) {
+      final was = [...s.flames.lit];
+      go(s, f, pc, 1);
+      for (var c = 0; c < 9; c++) {
+        if (!was[c] && s.flames.lit[c]) order.add(c);
+      }
+    }
+    expect(order, [1, 3, 5, 7]);
+  });
+
+  test('tapping a dark candle, or the shamash, lights at once; the shamash stays lit', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, phone, 5);
+    tapAt(f, s.layout.toPx(2, 5));
+    go(s, f, phone, 20);
+    tapAt(f, s.layout.toPx(2, 5));
+    go(s, f, phone, 60);
+    expect(s.flames.lit[6], isTrue);
+    tapAt(f, s.layout.toPx(-1, 5));
+    go(s, f, phone, 5);
+    tapAt(f, s.layout.toPx(0, 6.3));
+    go(s, f, phone, 60);
+    expect(s.flames.lit, everyElement(isTrue));
+  });
+
+  test('taps on the app itself change nothing', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, phone, 5);
+    tapAt(f, s.layout.toPx(-3, 5), free: false);
+    tapAt(f, s.layout.toPx(s.layout.spots[0].x, s.layout.spots[0].y + 0.5), free: false);
+    tapAt(f, s.layout.toPx(0.5, -2.2), free: false);
+    go(s, f, phone, 5, play: 0);
+    expect(s.flames.lit, everyElement(isTrue));
+    expect(s.dreidels[0].state, DreidelState.rest);
+    expect(s.gelt.flying, 0);
+  });
+
+  test('flames lean away from the finger', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, pc, 60, each: (_) => f.touch.move(s.layout.toPx(-2.5, 5.5)));
+    expect(s.flames.lean[2], lessThan(-0.2), reason: 'candle left of it');
+    expect(s.flames.lean[3], greaterThan(0.2), reason: 'candle right of it');
+    expect(s.flames.lean[8].abs(), lessThan(0.25), reason: 'far away');
+  });
+
+  test('a dreidel spins, falls flat on a side and shows that letter', () {
+    final seen = <DreidelLetter>{};
+    for (var k = 0; k < 24; k++) {
+      final d = Dreidel(k)..flick(0.7 + (k % 5) * 0.15, dir: k.isEven ? 1 : -1);
+      var spun = 0.0, steps = 0;
+      while (steps++ < 60 * 40) {
+        final landed = d.step(1 / 60);
+        spun = spun > d.blur ? spun : d.blur;
+        d.pose();
+        expect(d.lift.isFinite && d.lift >= -1e-9 && d.lift < 3, isTrue);
+        if (landed) break;
+      }
+      expect(d.state, DreidelState.rest, reason: 'comes to rest');
+      expect(steps, greaterThan(60 * 2));
+      expect(spun, greaterThan(0.3));
+      expect(d.lean, closeTo(1.5708, 0.4));
+      // Lying flat: one side's outward normal points straight up, and it is
+      // the side the letter is on.
+      final cy = d.az * d.bx - d.ax * d.bz;
+      final up = {DreidelLetter.nun: cy, DreidelLetter.shin: d.ay, DreidelLetter.hei: -cy, DreidelLetter.gimel: -d.ay};
+      expect(up[d.letter]!, greaterThan(0.9));
+      seen.add(d.letter);
+    }
+    expect(seen, DreidelLetter.values.toSet());
+  });
+
+  test('gimel, and only gimel, spills gelt', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, phone, 1, play: 0);
+    final d = s.dreidels[0];
+    final got = <DreidelLetter>{};
+    for (var tries = 0; tries < 30 && got.length < 4; tries++) {
+      d.flick(0.5);
+      while (d.state != DreidelState.rest) {
+        go(s, f, phone, 1, play: 0);
+      }
+      got.add(d.letter);
+      expect(s.gelt.flying > 0, d.letter == DreidelLetter.gimel);
+      go(s, f, phone, 60 * 9, play: 0);
+    }
+    expect(got, contains(DreidelLetter.gimel));
+  });
+
+  test('tap or flick spins a dreidel; tapping the table flips a coin', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, pc, 5, play: 0);
+    final spot = s.layout.spots[1];
+    tapAt(f, s.layout.toPx(spot.x, spot.y + 0.5));
+    go(s, f, pc, 5, play: 0);
+    expect(s.dreidels[1].state, DreidelState.spin);
+    final at = s.layout.toPx(s.layout.spots[0].x, s.layout.spots[0].y + 0.4);
+    f.touch.press(at - const Offset(60, 0), free: true);
+    go(s, f, pc, 10, play: 0, each: (i) => f.touch.move(at + Offset(-60 + i * 14, 0)));
+    f.touch.release(mouse: false);
+    expect(s.dreidels[0].state, DreidelState.spin);
+    tapAt(f, s.layout.toPx(-3.5, -1));
+    go(s, f, pc, 5, play: 0);
+    expect(s.gelt.flying, 1);
+    go(s, f, pc, 200, play: 0);
+    expect(s.gelt.flying, 0);
+  });
+
+  test('a drop comes once: flames flare, gelt rains and clears, dreidels spin', () {
+    final s = MenorahScene(), f = SceneFrame();
+    go(s, f, phone, 60);
+    final rest = s.gelt.live;
+    go(s, f, phone, 40, lift: 0.9);
+    expect(s.drops, 1);
+    expect(s.flames.flare, greaterThan(0.5));
+    expect(s.gelt.live, greaterThan(rest + 20));
+    expect(s.dreidels[0].state, DreidelState.spin);
+    go(s, f, phone, 60 * 6, lift: 0.9);
+    expect(s.drops, 1);
+    go(s, f, phone, 60 * 8, lift: 0.2);
+    expect(s.gelt.live, lessThan(rest + 26));
+    expect(s.flames.flare, 0);
+  });
+
+  test('stays finite at odd sizes, through resizes, restarts and silence', () {
+    final s = MenorahScene(), f = SceneFrame();
+    for (final size in const [Size.zero, Size(1, 1), phone, Size(132, 132), Size(3840, 700), pc, Size(20, 900), Size(2560, 1440)]) {
+      f.touch.move(Offset(size.width * 0.4, size.height * 0.5));
+      tapAt(f, Offset(size.width * 0.5, size.height * 0.7));
+      go(s, f, size, 40, lift: 0.8);
+      f.kicks = f.snares = f.hats = 0;
+      go(s, f, size, 20, play: 0);
+      expect(s.flames.finite, isTrue);
+      final u = s.uniformValues(f, Size(size.width < 1 ? 1 : size.width, size.height < 1 ? 1 : size.height));
+      expect(u.length, MenorahScene.uniformCount);
+      expect(u.every((v) => v.isFinite), isTrue, reason: '$size');
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec);
+      s.paintFront(c, size, f, kMenorah);
+      s.paintStrip(c, size, f, kMenorah);
+      rec.endRecording().dispose();
+    }
+  });
+
+  test('the hanukkiah fits the picture on phones, PCs and cards', () {
+    for (final size in const [phone, Size(320, 568), pc, Size(1920, 1080), Size(2560, 1440), Size(132, 132), Size(1024, 768)]) {
+      final l = MenorahLayout(size);
+      for (final p in [l.toPx(-4.5, 0), l.toPx(4.5, 0), l.toPx(0, kTop + 1.3)]) {
+        expect((Offset.zero & size).contains(p), isTrue, reason: '$size $p');
+      }
+    }
+  });
 
   test('timing against other scenes', () async {
     if (Platform.environment['STARLOOM_TIMING'] == null) return;
