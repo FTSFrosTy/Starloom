@@ -18,6 +18,7 @@ import 'package:starloom/screens/spotify_screen.dart';
 import 'package:starloom/screens/sync_screen.dart';
 import 'package:starloom/screens/watch_screen.dart';
 import 'package:starloom/screens/now_playing_screen.dart';
+import 'package:starloom/screens/rewind_screen.dart';
 import 'package:starloom/services/app_scope.dart';
 import 'package:starloom/services/connect.dart';
 import 'package:starloom/services/cover_finder.dart';
@@ -26,9 +27,11 @@ import 'package:starloom/services/guess_audio.dart';
 import 'package:starloom/services/guess_game.dart';
 import 'package:starloom/services/library.dart';
 import 'package:starloom/services/music_videos.dart';
+import 'package:starloom/services/listen_log.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/playlists.dart';
+import 'package:starloom/services/rewind_stats.dart';
 import 'package:starloom/services/share.dart';
 import 'package:starloom/services/sync.dart';
 import 'package:starloom/services/user_data.dart';
@@ -129,6 +132,55 @@ void main() {
     await library.init();
     await playlists.init();
     await user.init();
+    storage.files['listens-2026-12.json'] = {
+      'v': 1,
+      'listens': [
+        {'id': 'a', 'startedMs': 1765900800000, 'tzMin': -420, 'songId': 'm::s1', 'title': 'One', 'artist': 'A', 'album': '', 'durationMs': 200000, 'listenedMs': 90000, 'end': 'finished', 'device': 'pc'},
+        // Made-up listens for Rewind (never real history: the repo is
+        // public): a month of December 2026 with long titles, an uploader
+        // name, a song no longer in the library and a Spotify import.
+        for (var i = 0; i < 60; i++)
+          {
+            'id': 'r$i',
+            'startedMs': DateTime.utc(2026, 12, 1 + i % 15, 3 + i % 20).millisecondsSinceEpoch + 420 * 60000,
+            'tzMin': -420,
+            'songId': i % 9 == 0 ? 'm::gone' : 'm::s${i % 6}',
+            'title': i % 9 == 0
+                ? 'A deleted song with a really long title that keeps going (Remix)'
+                : (i % 6 == 3 ? 'A really long unreleased leak title (prod. somebody) [V2 CDQ snippet] 2018' : 'Song ${i % 6}'),
+            'artist': i % 6 == 1 ? '999leaksmusic' : 'Juice WRLD',
+            'album': 'Album ${i % 4}',
+            'durationMs': 200000,
+            'listenedMs': i % 7 == 0 ? 8000 : 190000,
+            'end': 'finished',
+            'device': 'phone',
+            if (i % 5 == 0) 'source': 'spotify',
+          },
+      ],
+    };
+    // Older history, then a gap: forgotten favorites, eras, on this day.
+    storage.files['listens-2024-12.json'] = {
+      'v': 1,
+      'listens': [
+        for (var i = 0; i < 12; i++)
+          {
+            'id': 'o$i',
+            'startedMs': DateTime.utc(2024, 12, 10 + i, 20).millisecondsSinceEpoch,
+            'tzMin': 0,
+            'songId': 'm::s${10 + i % 2}',
+            'title': 'Song ${10 + i % 2}',
+            'artist': 'An artist with a long name from years ago',
+            'album': '',
+            'durationMs': 200000,
+            'listenedMs': 200000,
+            'end': 'finished',
+            'device': 'pc',
+            'source': 'spotify',
+          },
+      ],
+    };
+    final listens = ListenLog.instance = ListenLog(storage, device: 'pc');
+    await listens.init();
     final sync = SyncService(storage, library, playlists, user, player);
     PartyService.instance = PartyService(storage, library, player);
     return AppScope(
@@ -397,6 +449,38 @@ void main() {
         ..visitors.clear()
         ..linked.clear();
       await page('watch', const WatchScreen());
+      final rewindNow = DateTime(2026, 12, 16, 20);
+      Nav.root.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(body: RewindScreen(now: rewindNow))));
+      await settle();
+      expect(find.text('Top songs'), findsOneWidget, reason: 'Rewind worked out on a $name');
+      for (final part in ['Eras', 'Forgotten favorites']) {
+        await tester.scrollUntilVisible(find.text(part), 300, scrollable: find.byType(Scrollable).last);
+        await settle();
+      }
+      await tester.enterText(find.byType(TextField).last, 'juice');
+      await settle();
+      expect(find.textContaining('First play'), findsWidgets, reason: 'First time search on a $name');
+      expect(tester.takeException(), isNull, reason: 'rewind on a $name');
+      Nav.root.currentState!.pop();
+      await settle();
+      await page('rewind (all time)', RewindScreen(now: rewindNow, period: const RewindPeriod.all()));
+      final listens = (await tester.runAsync(() => ListenLog.instance!.all()))!;
+      await page('rewind with little data', RewindScreen(now: rewindNow, listens: listens.take(4).toList()));
+      await page('rewind with nothing', RewindScreen(now: rewindNow, listens: const []));
+      // Every story card, tapped through to the last (the one you save).
+      for (final period in [const RewindPeriod.year(2026), const RewindPeriod.all(), const RewindPeriod.year(2024)]) {
+        final stats = computeRewind(listens, period, now: rewindNow);
+        unawaited(showRewindStory(ctx(), stats, music: false));
+        await settle();
+        for (var i = 0; i < 8; i++) {
+          await tester.tapAt(tester.getCenter(find.byType(RewindStory)) + const Offset(100, 0));
+          await settle();
+        }
+        expect(find.text('Save as image'), findsOneWidget, reason: 'last story card (${period.label}) on a $name');
+        expect(tester.takeException(), isNull, reason: 'Rewind story (${period.label}) on a $name');
+        Nav.root.currentState!.pop();
+        await settle();
+      }
       await check('song actions', () => showSongActions(ctx(), s3));
       await check('add to playlist', () => showAddToPlaylist(ctx(), [s3]));
       await check('sleep timer', () => showSleepTimer(ctx(), player));

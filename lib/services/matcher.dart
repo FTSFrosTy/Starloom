@@ -4,6 +4,7 @@
 library;
 
 import 'dart:math';
+import 'dart:typed_data';
 
 import '../models/models.dart';
 import 'scanner.dart' show guessFromFileName, looksLikeUploader, stripMarkers;
@@ -162,6 +163,48 @@ class SongMatcher {
   final List<_Entry> _all = [];
   final Map<String, List<_Entry>> _byKey = {};
 
+  /// Letter pair -> entries (by index in [_all]) whose core/stem title has it.
+  Map<String, List<int>>? _coreIndex, _stemIndex;
+
+  /// The entries whose core or stem title is at least [_fuzzyBar] alike to
+  /// [q] by letter pairs: the same entries the fuzzy title test keeps, found
+  /// without comparing against the whole library.
+  Iterable<_Entry> _near(Set<String> q) sync* {
+    if (_coreIndex == null) {
+      final core = <String, List<int>>{}, stem = <String, List<int>>{};
+      for (var i = 0; i < _all.length; i++) {
+        for (final g in _all[i].coreGrams) {
+          (core[g] ??= []).add(i);
+        }
+        for (final g in _all[i].stemGrams) {
+          (stem[g] ??= []).add(i);
+        }
+      }
+      _coreIndex = core;
+      _stemIndex = stem;
+    }
+    if (q.isEmpty) return;
+    final nc = Int32List(_all.length), ns = Int32List(_all.length);
+    for (final g in q) {
+      for (final i in _coreIndex![g] ?? const <int>[]) {
+        nc[i]++;
+      }
+      for (final i in _stemIndex![g] ?? const <int>[]) {
+        ns[i]++;
+      }
+    }
+    for (var i = 0; i < _all.length; i++) {
+      if (nc[i] == 0 && ns[i] == 0) continue;
+      final e = _all[i];
+      // Same sum as _dice, so the same entries pass.
+      final c = 2 * nc[i] / (q.length + e.coreGrams.length);
+      final s = 2 * ns[i] / (q.length + e.stemGrams.length);
+      if (max(c, s) >= _fuzzyBar) yield e;
+    }
+  }
+
+  static const _fuzzyBar = 0.55;
+
   /// The file for [w], or null when nothing is a confident match.
   Song? match(Wanted w) {
     final best = _rank(w, limit: 1, fuzzy: true);
@@ -201,9 +244,15 @@ class SongMatcher {
       ...?_byKey[guessedCore],
     };
     final indexed = candidates.isNotEmpty;
-    if ((!indexed && fuzzy) || everything) candidates.addAll(_all);
-
     final coreGrams = _bigrams(core);
+    if (everything) {
+      candidates.addAll(_all);
+    } else if (!indexed && fuzzy) {
+      // Only files whose title could pass the fuzzy bar below (a big
+      // import asks for thousands of songs the library doesn't have).
+      candidates.addAll(_near(coreGrams));
+    }
+
     final scored = <Suggestion>[];
     for (final e in candidates) {
       final s = e.song;
@@ -215,7 +264,7 @@ class SongMatcher {
         t = 0.92;
       } else {
         t = max(_dice(coreGrams, e.coreGrams), _dice(coreGrams, e.stemGrams));
-        if (t < 0.55) continue;
+        if (t < _fuzzyBar) continue;
         t *= 0.9;
       }
       var score = t;

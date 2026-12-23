@@ -137,6 +137,19 @@ final class WatchLibrary: NSObject, ObservableObject, WCSessionDelegate {
       // what's here, so it re-sends anything it thinks it already copied.
       DispatchQueue.main.async { self.reportHave() }
     }
+    // Listens the phone hasn't confirmed yet go (again) now.
+    DispatchQueue.main.async { WatchListens.shared.sendPending() }
+  }
+
+  /// The phone saved these listens: they can be deleted here.
+  func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+    guard let ids = userInfo["ackListens"] as? [String] else { return }
+    DispatchQueue.main.async { WatchListens.shared.acknowledge(ids) }
+  }
+
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+    guard let ids = message["ackListens"] as? [String] else { return }
+    DispatchQueue.main.async { WatchListens.shared.acknowledge(ids) }
   }
 
   func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {

@@ -20,6 +20,11 @@ class PlayerService extends ChangeNotifier {
 
   /// Called when a new song starts (for play counts / recently played).
   void Function(String songId)? onSongStarted;
+
+  /// You moved the position yourself (seek bar, back to restart), so the
+  /// listening history doesn't take a jump to the start for a repeat-one
+  /// loop.
+  void Function()? onUserSeek;
   final Player player = Player();
   final List<StreamSubscription<Object?>> _subs = [];
 
@@ -379,8 +384,16 @@ class PlayerService extends ChangeNotifier {
       _hostDecides();
       return Future.value();
     }
+    onUserSeek?.call();
     _output?.seek(d);
     return player.seek(d);
+  }
+
+  /// Repeat-one starting the song over by itself (YouTube songs, whose
+  /// silent track runs longer than the video): a new listen, not a seek.
+  Future<void> restartForRepeat() {
+    _output?.seek(Duration.zero);
+    return player.seek(Duration.zero);
   }
 
   Future<void> jumpTo(int i) async {

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/services/library.dart';
+import 'package:starloom/services/listen_log.dart';
 import 'package:starloom/services/playlists.dart';
 import 'package:starloom/services/user_data.dart';
 import 'package:starloom/services/watch_bridge.dart';
@@ -16,10 +17,13 @@ void main() {
   late List<MethodCall> calls;
   // Each file copy takes a moment, like the real WatchConnectivity call.
   var sendDelay = Duration.zero;
+  // Listens waiting on the native side (what "takeListens" hands over).
+  late List<Map<String, Object?>> inbox;
 
   setUp(() {
     WatchBridge.debugAvailable = true;
     calls = [];
+    inbox = [];
     sendDelay = Duration.zero;
     support = Directory.systemTemp.createTempSync('starloom_watch');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -28,12 +32,18 @@ void main() {
       calls.add(call);
       if (call.method == 'status') return {'supported': true, 'paired': true, 'installed': true, 'reachable': true, 'pending': 0};
       if (call.method == 'sendFile') await Future<void>.delayed(sendDelay);
+      if (call.method == 'takeListens') return [...inbox];
+      if (call.method == 'ackListens') {
+        final ids = {...((call.arguments as Map)['ids'] as List)};
+        inbox.removeWhere((l) => ids.contains(l['id']));
+      }
       return null;
     });
   });
 
   tearDown(() {
     WatchBridge.debugAvailable = false;
+    ListenLog.instance = null;
     support.deleteSync(recursive: true);
   });
 
@@ -107,5 +117,81 @@ void main() {
     final context = calls.lastWhere((c) => c.method == 'context').arguments as Map;
     final sent = [for (final pl in context['playlists'] as List) (pl as Map)['name']];
     expect(sent, ['Gym']);
+  });
+
+  group('listens from the watch', () {
+    Map<String, Object?> watchListen(String id, {int listened = 40000, String key = 's1.mp3|1001'}) => {
+          'id': id,
+          'startedMs': DateTime.utc(2026, 12, 10, 20).millisecondsSinceEpoch,
+          'tzMin': 60,
+          'songId': 'key:$key',
+          'key': key,
+          'title': 'Song 1',
+          'artist': 'Juice WRLD',
+          'album': '',
+          'durationMs': 200000,
+          'listenedMs': listened,
+          'end': 'finished',
+          'device': 'watch',
+          'source': 'starloom',
+        };
+
+    // The native side telling Dart that listens arrived.
+    Future<void> arrive() async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      await messenger.handlePlatformMessage(
+        'starloom/watch',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('listens')),
+        (_) {},
+      );
+    }
+
+    List<List<Object?>> acks() => [for (final c in calls) if (c.method == 'ackListens') (c.arguments as Map)['ids'] as List];
+
+    test('are merged once even if delivered twice, then confirmed', () async {
+      final log = ListenLog.instance = ListenLog(FakeStorage(), device: 'phone');
+      await log.init();
+      final (watch, _) = await setup();
+      inbox = [watchListen('w1'), watchListen('w2', key: 'gone.mp3|5')];
+      await arrive();
+      expect(acks(), [
+        ['w1', 'w2'],
+      ]);
+      // The watch didn't get the confirmation and sends both again, plus a
+      // newer one; the same listen also comes in twice in one delivery.
+      inbox = [watchListen('w1'), watchListen('w2', key: 'gone.mp3|5'), watchListen('w3'), watchListen('w3')];
+      await Future.wait([arrive(), arrive(), watch.takeListens()]);
+      final all = await log.all();
+      expect(all.map((l) => l.id).toList()..sort(), ['w1', 'w2', 'w3']);
+      expect(all.every((l) => l.device == 'watch'), isTrue);
+      // Pointed at the phone's copy of the song; one the phone doesn't
+      // have keeps its key.
+      expect(all.firstWhere((l) => l.id == 'w1').songId, 'm::s1.mp3');
+      expect(all.firstWhere((l) => l.id == 'w2').songId, 'key:gone.mp3|5');
+      expect(all.firstWhere((l) => l.id == 'w1').isPlay, isTrue);
+      expect(acks().expand((a) => a).toSet(), {'w1', 'w2', 'w3'});
+      expect(inbox, isEmpty);
+    });
+
+    test('a listen that played longer on a later send is updated, not added', () async {
+      final log = ListenLog.instance = ListenLog(FakeStorage(), device: 'phone');
+      await log.init();
+      await setup();
+      inbox = [watchListen('w1', listened: 10000)];
+      await arrive();
+      inbox = [watchListen('w1', listened: 90000)];
+      await arrive();
+      final all = await log.all();
+      expect(all, hasLength(1));
+      expect(all.single.listenedMs, 90000);
+    });
+
+    test('nothing is confirmed while there is no history to merge into', () async {
+      await setup();
+      inbox = [watchListen('w1')];
+      await arrive();
+      expect(acks(), isEmpty);
+      expect(inbox, hasLength(1));
+    });
   });
 }

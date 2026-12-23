@@ -143,11 +143,37 @@ class Storage {
     } catch (_) {}
   }
 
+  /// Names of the files whose name starts with [prefix].
+  Future<List<String>> list(String prefix) async {
+    try {
+      final names = <String>[];
+      await for (final e in _dir.list()) {
+        if (e is! File) continue;
+        final n = p.basename(e.path);
+        if (n.startsWith(prefix) && n.endsWith('.json')) names.add(n);
+      }
+      return names..sort();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Deletes a file (after any write to it in flight).
+  Future<void> delete(String name) async {
+    _pending.remove(name);
+    await _writing[name];
+    try {
+      final f = _file(name);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
   // -------------------------------------------------------------------
   // Backups of the things you can't get back by rescanning
   // -------------------------------------------------------------------
 
-  /// Files worth keeping copies of: likes/plays and playlists.
+  /// Files worth keeping copies of: likes/plays and playlists (and the
+  /// listening history, see [_backUpHistory]).
   static const backedUp = ['user.json', 'playlists.json'];
 
   Directory get _backupDir => Directory(p.join(_dir.path, 'backups'));
@@ -163,11 +189,40 @@ class Storage {
         final f = _file(name);
         if (await f.exists()) await f.copy(p.join(dir.path, name));
       }
+      await _backUpHistory(dir);
       final all = await listSnapshots();
       for (final old in all.skip(20)) {
         await old.dir.delete(recursive: true);
       }
     } catch (_) {}
+  }
+
+  /// Listening history (`listens-YYYY-MM.json`, see ListenLog). Months
+  /// changed in the last 40 days go in each backup, like likes do. Older
+  /// months hardly ever change, so instead of 20 copies of years of
+  /// history they keep one copy in `history-backup/`, refreshed if the
+  /// file changes.
+  Future<void> _backUpHistory(Directory snapshotDir) async {
+    final keep = Directory(p.join(_dir.path, 'history-backup'));
+    final recent = DateTime.now().subtract(const Duration(days: 40));
+    for (final name in await list('listens-')) {
+      try {
+        final f = _file(name);
+        final stat = await f.stat();
+        if (stat.modified.isAfter(recent)) {
+          await f.copy(p.join(snapshotDir.path, name));
+        } else {
+          final copy = File(p.join(keep.path, name));
+          if (await copy.exists()) {
+            final had = await copy.length();
+            // Same, or much smaller (damaged?): keep the copy we have.
+            if (had == stat.size || stat.size < had * 0.9) continue;
+          }
+          await keep.create(recursive: true);
+          await f.copy(copy.path);
+        }
+      } catch (_) {}
+    }
   }
 
   /// One backup a day, taken at startup before anything is loaded.

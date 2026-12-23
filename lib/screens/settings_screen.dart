@@ -1,11 +1,16 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:file_selector/file_selector.dart' as fs;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import '../services/auto_lyrics.dart';
+import '../services/listen_log.dart';
 import '../services/online_lyrics.dart';
+import '../services/spotify_history.dart';
 import '../services/app_scope.dart';
 import '../services/spotify_api.dart';
 import '../services/updater.dart';
@@ -343,6 +348,16 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ],
             ),
+            if (ListenLog.instance != null)
+              _Section(
+                title: 'Listening history',
+                seed: 1013,
+                children: [
+                  const _ListeningHistory(),
+                  // Spotify's export is a folder of files: PC only.
+                  if (!Platform.isIOS) const _SpotifyImport(),
+                ],
+              ),
             if (AutoLyrics.instance.supported)
               const _Section(
                 title: 'Lyrics',
@@ -833,6 +848,302 @@ class _MusicVideosRow extends StatelessWidget {
         ),
         value: mv.enabled,
         onChanged: (v) => mv.setEnabled(v),
+      ),
+    );
+  }
+}
+
+/// Settings > Listening history: what Starloom keeps for Rewind, with
+/// pause, export and delete. It all stays on this device.
+class _ListeningHistory extends StatefulWidget {
+  const _ListeningHistory();
+
+  @override
+  State<_ListeningHistory> createState() => _ListeningHistoryState();
+}
+
+class _ListeningHistoryState extends State<_ListeningHistory> {
+  ({int listens, int plays, int minutes, DateTime? since})? _sum;
+  bool _busy = false;
+
+  ListenLog get _log => ListenLog.instance!;
+
+  @override
+  void initState() {
+    super.initState();
+    _log.addListener(_refresh);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _log.removeListener(_refresh);
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final s = await _log.summary();
+    if (mounted) setState(() => _sum = s);
+  }
+
+  void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _export() async {
+    setState(() => _busy = true);
+    try {
+      final json = await _log.exportJson();
+      final d = DateTime.now();
+      final name = 'Starloom listening history ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.json';
+      if (Platform.isIOS || Platform.isAndroid) {
+        final docs = await getApplicationDocumentsDirectory();
+        await File(p.join(docs.path, name)).writeAsString(json, flush: true);
+        _say('Saved to Files › On My iPhone › Starloom › $name');
+      } else {
+        final at = await fs.getSaveLocation(
+          suggestedName: name,
+          acceptedTypeGroups: const [fs.XTypeGroup(label: 'JSON', extensions: ['json'])],
+        );
+        if (at == null) return;
+        await File(at.path).writeAsString(json, flush: true);
+        _say('Saved ${p.basename(at.path)}');
+      }
+    } catch (e) {
+      _say('Couldn\'t export: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (d) => AlertDialog(
+        title: Text('Delete listening history?', style: Clay.title(22)),
+        content: Text(
+          'Every listen kept on this device is deleted, and Rewind starts over from now. This can\'t be undone. '
+          'Your likes, playlists and play counts stay.',
+          style: TextStyle(color: Clay.bone),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _log.deleteAll();
+    _say('Listening history deleted');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _sum;
+    final since = s?.since;
+    String n(int v) => v.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+    return ListenableBuilder(
+      listenable: _log,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Starloom keeps when you listen and for how long, for your Rewind. It stays on this device and is never uploaded.',
+            style: Clay.book(14.5),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            s == null
+                ? 'Counting…'
+                : s.listens == 0
+                    ? 'Nothing kept yet. Play a song for 30 seconds and it counts.'
+                    : '${n(s.plays)} ${s.plays == 1 ? 'play' : 'plays'}, ${n(s.minutes)} min'
+                        '${since == null ? '' : ' since ${since.month}/${since.day}/${since.year}'}'
+                        '  ·  ${n(s.listens - s.plays)} skipped',
+            style: TextStyle(color: Clay.ash, fontSize: 12.5),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            activeThumbColor: Clay.candle,
+            title: Text('Keep listening history', style: TextStyle(color: Clay.bone)),
+            subtitle: Text(
+              _log.paused ? 'Paused: nothing new is kept.' : 'A song counts as a play after 30 seconds. Shorter is a skip.',
+              style: TextStyle(color: Clay.ash, fontSize: 12.5),
+            ),
+            value: !_log.paused,
+            onChanged: (v) => _log.setPaused(!v),
+          ),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            ClayButton(
+              label: _busy ? 'Exporting…' : 'Export',
+              icon: Icons.ios_share_rounded,
+              seed: 1014,
+              onTap: _busy || (s?.listens ?? 0) == 0 ? null : _export,
+            ),
+            ClayButton(
+              label: 'Delete history',
+              icon: Icons.delete_outline_rounded,
+              color: Clay.rose,
+              seed: 1016,
+              onTap: (s?.listens ?? 0) == 0 ? null : _delete,
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+/// Settings → Listening history → Import Spotify history (PC only). Reads
+/// Spotify's Extended Streaming History folder on this PC; nothing is
+/// uploaded.
+class _SpotifyImport extends StatefulWidget {
+  const _SpotifyImport();
+
+  @override
+  State<_SpotifyImport> createState() => _SpotifyImportState();
+}
+
+class _SpotifyImportState extends State<_SpotifyImport> {
+  String? _phase;
+  double _progress = 0;
+  SpotifyImportReport? _report;
+  String? _error;
+
+  Future<void> _pick() async {
+    final library = AppScope.of(context).library;
+    final dir = await fs.getDirectoryPath(confirmButtonText: 'Use this folder');
+    if (dir == null || !mounted) return;
+    setState(() {
+      _phase = 'Reading';
+      _progress = 0;
+      _report = null;
+      _error = null;
+    });
+    try {
+      final result = await readSpotifyFolderInBackground(dir, library.songs, onProgress: (phase, f) {
+        if (!mounted) return;
+        setState(() {
+          _phase = phase;
+          _progress = f;
+        });
+      });
+      if (result == null) {
+        _error = 'No Streaming_History_Audio files in that folder. Pick my_spotify_data, '
+            'or the "$spotifyHistoryFolder" folder inside it.';
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _phase = 'Saving';
+          _progress = 0;
+        });
+      }
+      final report = await saveSpotifyImport(ListenLog.instance!, result, onProgress: (f) {
+        if (mounted) setState(() => _progress = f);
+      });
+      _report = report;
+    } catch (e) {
+      _error = 'Couldn\'t import: $e';
+    } finally {
+      if (mounted) setState(() => _phase = null);
+    }
+  }
+
+  static String _n(int v) => v.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  static String _date(DateTime d) => '${_months[d.month - 1]} ${d.day} ${d.year}';
+
+  static String _time(DateTime d) {
+    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    return '$h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  static String _len(int ms) {
+    final s = (ms / 1000).round();
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  static String _record(SpotifyCheckRecord? r) {
+    if (r == null) return '-';
+    final s = r.localStart;
+    return '"${r.title}" ${_date(s)}, ${_time(s)} to ${_time(r.localEnd)}, played ${_len(r.msPlayed)}';
+  }
+
+  List<Widget> _summary(SpotifyImportReport r) {
+    final small = TextStyle(color: Clay.ash, fontSize: 12.5);
+    String day(int? ms) => ms == null ? '?' : _date(DateTime.fromMillisecondsSinceEpoch(ms));
+    return [
+      const SizedBox(height: 8),
+      Text(
+        '${_n(r.records)} records read from ${r.files} ${r.files == 1 ? 'file' : 'files'}. '
+        '${_n(r.listens)} songs kept (${_n(r.added)} new)'
+        '${r.listens > 0 ? ', ${day(r.firstMs)} to ${day(r.lastMs)}' : ''}.',
+        style: TextStyle(color: Clay.bone, fontSize: 13.5),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        'Skipped: ${_n(r.podcasts)} podcast/audiobook, ${_n(r.noName)} with no song name'
+        '${r.duplicates > 0 ? ', ${_n(r.duplicates)} repeated in the export' : ''}'
+        '${r.badTime > 0 ? ', ${_n(r.badTime)} with no time' : ''}.\n'
+        'Local files: ${_n(r.localFiles)} kept, ${_n(r.localNoTitle)} with no title (left out).\n'
+        'Songs: ${_n(r.distinctSongs)} different, ${_n(r.matchedSongs)} found in your library, '
+        '${_n(r.unmatchedSongs)} not (they still count, they just can\'t play).'
+        '${r.badFiles.isEmpty ? '' : '\nCouldn\'t read: ${r.badFiles.join(', ')}'}',
+        style: small,
+      ),
+      if (r.topArtists.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Check (raw records, all lengths, times in this PC\'s time zone)', style: TextStyle(color: Clay.bone, fontSize: 13)),
+        for (final a in r.topArtists)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${a.artist}: ${_n(a.records)}\n  first ${_record(a.first)}\n  last ${_record(a.last)}',
+              style: small,
+            ),
+          ),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _phase != null;
+    final r = _report;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Spotify history', style: TextStyle(color: Clay.bone, fontSize: 15)),
+          const SizedBox(height: 4),
+          Text(
+            'Ask Spotify for your Extended Streaming History (Account › Privacy), then pick the my_spotify_data folder. '
+            'It\'s read on this PC and never uploaded. Only time, song, artist, album and time played are kept. '
+            'Importing again adds nothing twice.',
+            style: TextStyle(color: Clay.ash, fontSize: 12.5),
+          ),
+          const SizedBox(height: 8),
+          ClayButton(
+            label: busy ? 'Importing…' : 'Import Spotify history',
+            icon: Icons.history_rounded,
+            seed: 1017,
+            onTap: busy ? null : _pick,
+          ),
+          if (busy) ...[
+            const SizedBox(height: 8),
+            Text('$_phase… ${(_progress * 100).round()}%', style: TextStyle(color: Clay.ash, fontSize: 12.5)),
+            const SizedBox(height: 4),
+            LinearProgressIndicator(value: _progress.clamp(0.0, 1.0), minHeight: 6, color: Clay.candle, backgroundColor: Clay.bruise),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(color: Clay.rose, fontSize: 12.5)),
+          ],
+          if (r != null && !busy) ..._summary(r),
+        ],
       ),
     );
   }
