@@ -242,7 +242,7 @@ class SnowSim {
       if (fade[i] < 1) fade[i] = math.min(1, fade[i] + dt * 0.9);
       phase[i] += dt * (1.2 + size[i] + 5 * wild + 2 * (fu.abs() + fv.abs()));
       // Fine curls: a field without sources, so flakes never bunch up.
-      final a = py * 5.1 + t1 + i % 31 * 0.11, b = pz * 4.3 - t1 * 0.8 + i % 23 * 0.15, c = px * 4.7 + t1 * 0.6 + i % 19 * 0.17;
+      final a = py * 5.1 + t1 + i % 31 * 0.055, b = pz * 4.3 - t1 * 0.8 + i % 23 * 0.07, c = px * 4.7 + t1 * 0.6 + i % 19 * 0.08;
       final cu = math.sin(a) + 0.6 * math.cos(b * 1.7), cv = math.sin(b) * 0.7 + 0.5 * math.cos(c * 1.6), cw = math.sin(c) + 0.6 * math.cos(a * 1.8);
       final sink = 0.050 + 0.045 * size[i];
       final tu = fu + spin * pz + curl * cu, tw = -spin * px + curl * cw;

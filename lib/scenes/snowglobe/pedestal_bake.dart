@@ -107,7 +107,7 @@ FootBake bakePedestal(int r, {int ss = 2}) {
     final (r2, y2, m2) = _line[i + 1];
     final (r0, y0, m0) = _line[math.max(0, i - 1)];
     final (r3, y3, m3) = _line[math.min(_line.length - 1, i + 2)];
-    final steps = m1 == 2 ? 9 : 5;
+    final steps = r < 200 ? 2 : (m1 == 2 ? 9 : 5);
     for (var s = 0; s < steps; s++) {
       final t = s / steps;
       double cr(double a, double b, double c, double d) => m0 == m1 && m2 == m1 && m3 == m1 ? 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t) : b + (c - b) * t;
@@ -118,7 +118,7 @@ FootBake bakePedestal(int r, {int ss = 2}) {
     }
   }
   final np = pr.length;
-  const na = 420; // all the way round; the back shows beside the glass
+  final na = r < 200 ? 140 : 420; // all the way round; the back shows beside the glass
   final z = Float32List(sw * sh)..fillRange(0, sw * sh, -9);
   final sa = Float32List(sw * sh), sp = Float32List(sw * sh);
   // Points on screen.

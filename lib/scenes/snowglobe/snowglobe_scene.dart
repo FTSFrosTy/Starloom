@@ -521,7 +521,7 @@ class SnowGlobeScene extends Scene {
       final vx = s.vxOf(i), vy = s.vyOf(i), fast = vx * vx + vy * vy;
       if (fast > 0.20 && kind != Sprite.soft && _lines < _streaks.length - 4) {
         // Quick ones smear into streaks.
-        final e = 0.030 * r * (1 + 0.3 * zv);
+        final e = 0.021 * r * (1 + 0.3 * zv);
         _streaks[_lines++] = cx - vx * e;
         _streaks[_lines++] = cy + vy * e;
         _streaks[_lines++] = cx + vx * e * 0.4;
@@ -580,8 +580,8 @@ class SnowGlobeScene extends Scene {
         ui.PointMode.lines,
         Float32List.sublistView(_streaks, 0, _lines),
         ui.Paint()
-          ..color = const ui.Color(0x4DCFE0FF)
-          ..strokeWidth = math.max(1, r * 0.0052)
+          ..color = const ui.Color(0x3DCFE0FF)
+          ..strokeWidth = math.max(0.9, r * 0.0040)
           ..strokeCap = ui.StrokeCap.round,
       );
     }

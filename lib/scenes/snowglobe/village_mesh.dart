@@ -564,16 +564,22 @@ class VillageMesh {
         _tri(a, b, c, look, wall, -1);
       }
     }
-    // A course of field stones round the foot, one by one.
+    // A course of field stones round the foot, one by one (too small to see
+    // in the coarse village, but the dice are thrown the same).
+    void stone(double x, double y, double z, double rx, double rz, int shade) {
+      if (detail < 0.5) return;
+      _ball(x, y, z, rx, 0.011, rz, Mat.stone, 0x6C6A74 + shade * 0x0A0A0A, seg: 7, lump: 0.4);
+    }
+
     final n = (w / 0.021).round(), m = (d / 0.021).round();
     for (var i = 0; i < n; i++) {
       for (final s in [1.0, -1.0]) {
-        _ball(-w / 2 + w * (i + 0.5) / n, 0.004 + _rr(-0.002, 0.003), s * d / 2, 0.0115, 0.011, 0.006, Mat.stone, 0x6C6A74 + _r.nextInt(4) * 0x0A0A0A, seg: 7, lump: 0.4);
+        stone(-w / 2 + w * (i + 0.5) / n, 0.004 + _rr(-0.002, 0.003), s * d / 2, 0.0115, 0.006, _r.nextInt(4));
       }
     }
     for (var i = 0; i < m; i++) {
       for (final s in [1.0, -1.0]) {
-        _ball(s * w / 2, 0.004 + _rr(-0.002, 0.003), -d / 2 + d * (i + 0.5) / m, 0.006, 0.011, 0.0115, Mat.stone, 0x6C6A74 + _r.nextInt(4) * 0x0A0A0A, seg: 7, lump: 0.4);
+        stone(s * w / 2, 0.004 + _rr(-0.002, 0.003), -d / 2 + d * (i + 0.5) / m, 0.006, 0.0115, _r.nextInt(4));
       }
     }
   }
