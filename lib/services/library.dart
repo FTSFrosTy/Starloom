@@ -35,6 +35,9 @@ class Library extends ChangeNotifier {
   late final String artDir;
 
   List<Song> get songs => _songs;
+  /// Whether [id] is one of your own files (not a stream).
+  bool owns(String id) => _byId.containsKey(id);
+
   Song? byId(String id) => _byId[id] ?? extraLookup?.call(id);
 
   /// Songs that aren't files in your folders (YouTube songs), by id.

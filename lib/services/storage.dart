@@ -178,7 +178,19 @@ class Storage {
 
   Directory get _backupDir => Directory(p.join(_dir.path, 'backups'));
 
-  /// Copies [backedUp] into `backups/<time>-<reason>/`. Keeps the newest 20.
+  /// Which backups stay, given their names newest first: the newest 20, and
+  /// the first one of each of the last 30 days that have any. Syncing backs
+  /// up every time, so the newest 20 alone could all be from the last hour.
+  static Set<String> snapshotsToKeep(List<String> newestFirst) {
+    final firstOfDay = <String, String>{};
+    for (final n in newestFirst) {
+      if (n.length >= 10) firstOfDay[n.substring(0, 10)] = n; // the oldest ends up last
+    }
+    return {...newestFirst.take(20), ...firstOfDay.values.take(30)};
+  }
+
+  /// Copies [backedUp] into `backups/<time>-<reason>/`, and clears out old
+  /// ones (see [snapshotsToKeep]).
   /// Never throws: a failed backup must not stop the app.
   Future<void> snapshot(String reason) async {
     try {
@@ -191,8 +203,9 @@ class Storage {
       }
       await _backUpHistory(dir);
       final all = await listSnapshots();
-      for (final old in all.skip(20)) {
-        await old.dir.delete(recursive: true);
+      final keep = snapshotsToKeep([for (final b in all) b.name]);
+      for (final old in all) {
+        if (!keep.contains(old.name)) await old.dir.delete(recursive: true);
       }
     } catch (_) {}
   }

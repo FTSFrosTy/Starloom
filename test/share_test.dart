@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -168,6 +169,41 @@ void main() {
       expect(host.playlists.playlists.map((p) => p.name), containsAll(['Trip 3', 'From phone 2']));
       // The guest doesn't have the song yet: it waits as a placeholder.
       expect(guest.playlists.playlists.firstWhere((p) => p.name == 'Trip 3').songIds.single, startsWith('key:'));
+
+      // Both add to the same playlist, then sync again: both keep both.
+      final onHost = host.playlists.byId('p1')!, onGuest = guest.playlists.byId('p1')!;
+      await guest.playlists.addSong(onGuest, 'key:guest.mp3|1');
+      await host.playlists.addSong(onHost, 'key:host.mp3|1');
+      expect(await guest.share.syncWith(l), isNull);
+      expect(onHost.songIds.toSet(), {'m::Lucid.mp3', 'key:guest.mp3|1', 'key:host.mp3|1'});
+      expect(onGuest.songIds, hasLength(3));
+      expect(onGuest.songIds.skip(1), onHost.songIds.skip(1));
+
+      // An older Starloom (no version header) isn't offered our list as
+      // newer until it has sent its own.
+      Future<Map<String, Object?>> old(String method, [Object? body]) async {
+        final c = HttpClient();
+        final r = await c.openUrl(method, Uri.parse('http://127.0.0.1:47811/share/state'));
+        r.headers.set('x-starloom-share', l.token);
+        r.headers.set('x-starloom-id', 'old-phone');
+        if (body != null) r.write(jsonEncode(body));
+        final text = await utf8.decoder.bind(await r.close()).join();
+        c.close(force: true);
+        return (jsonDecode(text) as Map).cast<String, Object?>();
+      }
+
+      Map<String, Object?> p1(Map<String, Object?> state) =>
+          (state['playlists'] as List).cast<Map<String, Object?>>().firstWhere((p) => p['id'] == 'p1');
+      expect(p1(await old('GET'))['modifiedMs'], 0);
+      await old('POST', {
+        'playlists': [
+          {'id': 'p1', 'name': 'Trip 3', 'songIds': ['key:old.mp3|1'], 'createdMs': 1, 'modifiedMs': 50},
+        ],
+        'deleted': {'p1': 9999999999999},
+        'likeEvents': <String, int>{},
+      });
+      expect(onHost.songIds, hasLength(4));
+      expect(p1(await old('GET'))['modifiedMs'], 51);
 
       // A request this device sends to itself is refused, not merged.
       final client = HttpClient();

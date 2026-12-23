@@ -35,18 +35,22 @@ void main() {
     expect(pc.liked.toSet(), {'a', 'b'});
   });
 
-  test('an unlike on one side sticks on the other', () async {
+  test('a sync never takes a like away', () async {
     final phone = await _user(), pc = await _user();
     phone.toggleLike('a');
     pc.mergeLikeEvents(Map.of(phone.likeEvents));
     expect(pc.isLiked('a'), isTrue);
-    await Future<void>.delayed(const Duration(milliseconds: 5));
     pc.toggleLike('a'); // unlike on the PC
     phone.mergeLikeEvents(Map.of(pc.likeEvents));
-    expect(phone.isLiked('a'), isFalse);
-    // An old event can't bring it back.
-    expect(phone.mergeLikeEvents({'a': 5}), isFalse);
-    expect(phone.isLiked('a'), isFalse);
+    expect(phone.isLiked('a'), isTrue); // still liked where it was liked
+    pc.mergeLikeEvents(Map.of(phone.likeEvents));
+    expect(pc.isLiked('a'), isFalse); // and your unlike isn't undone here
+  });
+
+  test('an unlike left behind by an older sync does not hide a like', () async {
+    final u = await _user({'likeEvents': {'key:a.mp3|1': -99999, 'm::a.mp3': 5}, 'liked': ['m::a.mp3']});
+    u.renameLikes({'key:a.mp3|1': 'm::a.mp3'});
+    expect(u.isLiked('m::a.mp3'), isTrue);
   });
 
   test('old saved lists get de-duplicated and keep their order', () async {

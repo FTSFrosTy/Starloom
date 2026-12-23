@@ -14,6 +14,7 @@ import 'listen_log.dart';
 import 'listen_sync.dart';
 import 'online_lyrics.dart';
 import 'player_service.dart';
+import 'playlist_merge.dart';
 import 'playlists.dart';
 import 'share.dart';
 import 'storage.dart';
@@ -44,6 +45,14 @@ class RemoteSong {
       );
 }
 
+/// A liked or playlist song whose file isn't on this device.
+class AwaySong {
+  const AwaySong(this.fileName);
+  final String fileName;
+
+  String get label => p.basenameWithoutExtension(fileName).replaceAll('_', ' ');
+}
+
 /// Starloom-to-Starloom sync over home Wi-Fi.
 ///
 /// The PC runs a tiny HTTP service (only while "Let my phone sync" is on,
@@ -51,7 +60,11 @@ class RemoteSong {
 /// connects to it to merge playlists and likes, copy songs either way, and
 /// stream the PC's library.
 class SyncService extends ChangeNotifier {
-  SyncService(this._storage, this._library, this._playlists, this._user, this._player);
+  SyncService(this._storage, this._library, this._playlists, this._user, this._player) {
+    _playlists.keyFor = _toKey;
+    _playlists.canonical = _canonical;
+    _user.canonical = _canonical;
+  }
 
   final Storage _storage;
   final Library _library;
@@ -145,6 +158,15 @@ class SyncService extends ChangeNotifier {
       phoneAddress = raw['phoneAddress'] as String?;
       phoneName = raw['phoneName'] as String?;
       pcName = raw['pcName'] as String?;
+      if (raw['oldSeen'] case final Map seen) {
+        for (final e in seen.entries) {
+          if (e.value is! Map) continue;
+          _oldSeen[e.key as String] = {
+            for (final x in (e.value as Map).entries)
+              if (x.value is num) x.key as String: (x.value as num).toInt(),
+          };
+        }
+      }
     }
     if (code.isEmpty) code = _newCode();
     await _save();
@@ -156,15 +178,102 @@ class SyncService extends ChangeNotifier {
 
   void _resolve() {
     if (_library.scanning) return;
-    final byKey = {for (final s in _library.songs) keyOf(s): s.id};
+    final byKey = _byKey;
     _playlists.resolvePending((k) => byKey[k]);
     final renames = <String, String>{};
     for (final id in _user.likeEvents.keys) {
-      if (!id.startsWith('key:')) continue;
-      final real = byKey[id.substring(4)];
-      if (real != null) renames[id] = real;
+      final real = _canonical(id);
+      if (real != id) renames[id] = real;
     }
     _user.renameLikes(renames);
+    _relinkLikes();
+  }
+
+  /// A like whose file is gone (deleted, or its folder was left out) also
+  /// counts for the same-named file elsewhere in the library, if there's
+  /// just one such song. The old like stays, in case the file comes back.
+  void _relinkLikes() {
+    final lost = [for (final id in _user.liked) if (id.contains('::') && !_library.owns(id)) id];
+    if (lost.isEmpty || _library.songs.isEmpty) return;
+    final byName = <String, List<Song>>{};
+    for (final s in _library.songs) {
+      (byName[p.basename(s.path).toLowerCase()] ??= []).add(s);
+    }
+    final add = <String, int>{};
+    for (final id in lost) {
+      final same = byName[_fileNameOf(id)];
+      if (same == null || same.map((s) => s.size).toSet().length != 1) continue;
+      if (same.any((s) => _user.likeEvents.containsKey(s.id))) continue; // liked or unliked since
+      add[same.first.id] = _user.likeEvents[id]!;
+    }
+    _user.mergeLikeEvents(add);
+  }
+
+  Map<String, String> _byKeyCache = const {};
+  List<Song>? _byKeyFor;
+
+  /// Sync key -> this device's song id.
+  Map<String, String> get _byKey {
+    if (!identical(_byKeyFor, _library.songs)) {
+      _byKeyFor = _library.songs;
+      _byKeyCache = {for (final s in _library.songs) keyOf(s): s.id};
+    }
+    return _byKeyCache;
+  }
+
+  static final _streamId = RegExp(r'^(?:pc::|peer::|share::.*?::)');
+
+  /// Songs streaming from another device and songs that came by sync, as
+  /// this device's own song if it has the file, else as `key:...`.
+  String _canonical(String id) {
+    var key = '';
+    if (id.startsWith('key:')) {
+      key = id.substring(4);
+    } else {
+      final m = _streamId.firstMatch(id);
+      if (m == null || _library.owns(id)) return id;
+      key = id.substring(m.end);
+      if (!key.contains('|')) return id;
+    }
+    return _byKey[key] ?? 'key:$key';
+  }
+
+  static String _fileNameOf(String id) {
+    var s = id.startsWith('key:') ? id.substring(4) : id.split('::').last;
+    if (id.startsWith('key:') && s.contains('|')) s = s.substring(0, s.lastIndexOf('|'));
+    return p.posix.basename(s).toLowerCase();
+  }
+
+  /// The songs in [ids] that this device has no file for: they're kept, but
+  /// can't be played here.
+  List<AwaySong> away(Iterable<String> ids) {
+    final here = {for (final id in ids) if (_library.byId(id) != null) _fileNameOf(id)};
+    final out = <String, AwaySong>{};
+    for (final id in ids) {
+      if (_library.byId(id) != null || !(id.startsWith('key:') || id.contains('::'))) continue;
+      final file = _fileNameOf(id);
+      if (here.contains(file)) continue; // the same song shows already
+      out[file] ??= AwaySong(file);
+    }
+    return out.values.toList();
+  }
+
+  /// Phone: copy these songs over from the PC.
+  Future<String?> fetchAway(List<AwaySong> songs) async {
+    try {
+      final want = {for (final s in songs) s.fileName};
+      // One of each name, and only what isn't here yet.
+      final seen = <String>{};
+      await loadPcLibrary();
+      final get = [
+        for (final r in await missingHere())
+          if (want.contains(r.fileName.toLowerCase()) && seen.add(r.fileName.toLowerCase())) r,
+      ];
+      if (get.isEmpty) return 'Your PC doesn\'t have ${songs.length == 1 ? 'this file' : 'these files'} either.';
+      return await copyFromPc(get);
+    } catch (e) {
+      return '$e';
+    }
   }
 
   Future<void> _save() => _storage.write('sync.json', {
@@ -177,6 +286,7 @@ class SyncService extends ChangeNotifier {
         'phoneAddress': phoneAddress,
         'phoneName': phoneName,
         'pcName': pcName,
+        if (_oldSeen.isNotEmpty) 'oldSeen': _oldSeen,
       });
 
   /// PC side: remember where the phone is so the PC can hand music to it.
@@ -204,99 +314,155 @@ class SyncService extends ChangeNotifier {
   // Shared state (playlists + likes) in a device-independent form
   // =====================================================================
 
-  Map<String, Object?> _localState() {
-    final keyById = {for (final s in _library.songs) s.id: keyOf(s)};
-    String toKey(String id) => id.startsWith('key:') ? id : (keyById[id] != null ? 'key:${keyById[id]}' : id);
+  String _toKey(String id) {
+    if (!_library.owns(id)) {
+      final c = _canonical(id);
+      if (!_library.owns(c)) return c;
+      id = c;
+    }
+    return 'key:${keyOf(_library.byId(id)!)}';
+  }
+
+  Map<String, Object?> _wire(Playlist pl) =>
+      wirePlaylist({...pl.toJson(), 'songIds': [for (final id in pl.songIds) _toKey(id)]});
+
+  /// Playlists, likes and lyrics in a form another device understands.
+  /// [oldPeer] names the device asking when it runs a Starloom from before
+  /// syncs only added (see [_oldSeen]).
+  Map<String, Object?> exportState({String? oldPeer}) {
+    // Likes only: an unlike stays on the device it was made on. With two
+    // copies of a file, its newest like counts.
+    final likes = <String, int>{};
+    _user.likeEvents.forEach((id, t) {
+      if (t <= 0) return;
+      final k = _toKey(id);
+      if (t > (likes[k] ?? 0)) likes[k] = t;
+    });
+    final seen = _oldSeen[oldPeer] ?? const {};
     return {
       'playlists': [
         for (final pl in _playlists.playlists)
-          {...pl.toJson(), 'songIds': [for (final id in pl.songIds) toKey(id)]},
+          {
+            ..._wire(pl),
+            if (oldPeer != null) 'modifiedMs': seen[pl.id] == null ? 0 : min(pl.modifiedMs, seen[pl.id]! + 1),
+          },
       ],
-      'deleted': _playlists.deleted,
-      'liked': [for (final id in _user.liked) toKey(id)],
+      // Older Starloom deletes the playlists named here. A sync never
+      // deletes, so there are none.
+      'deleted': const <String, int>{},
+      'liked': {for (final id in _user.liked) _toKey(id)}.toList(),
       'likesModifiedMs': _user.likesModifiedMs,
-      'likeEvents': {for (final e in _user.likeEvents.entries) toKey(e.key): e.value},
+      'likeEvents': likes,
       // Lyrics found or added (keyed by song name + artist) and timing made
       // on the PC (keyed by song file). Older Starloom ignores these.
       'lyrics': OnlineLyrics.instance.exportFound(),
       'lyricTiming': {
         for (final e in AutoLyrics.instance.exportTimed().entries)
-          if (keyById[e.key] != null) 'key:${keyById[e.key]}': e.value,
+          if (_library.owns(e.key)) _toKey(e.key): e.value,
       },
     };
   }
 
-  /// Merge [remote] into this device: newer playlist wins, deletions stick,
-  /// newer likes list wins. Song keys become local ids where we have the file.
-  /// Playlists, likes and lyrics in a form another device understands.
-  Map<String, Object?> exportState() => _localState();
+  /// Sent with every sync request, so the other side knows this Starloom
+  /// adds playlists together.
+  static const syncVersionHeader = 'x-starloom-sync';
+  static const syncVersion = '2';
 
-  /// Merges another device's [exportState] into this one.
-  Future<void> mergeState(Map<String, Object?> remote) => _applyMerged(remote);
+  /// [who] if the request comes from an older Starloom, else null.
+  static String? oldPeerOf(HttpRequest req, String who) =>
+      req.headers.value(syncVersionHeader) == null ? who : null;
 
-  Future<void> _applyMerged(Map<String, Object?> remote) async {
+  /// Older Starloom fetches our playlists and keeps whichever whole list is
+  /// newer, so it would drop songs added there that we haven't seen yet.
+  /// Remember how new each of its lists was when it last sent them, and
+  /// offer ours as only just newer than that: it takes ours if it changed
+  /// nothing since, and otherwise keeps its own and sends that to us.
+  /// Device -> playlist id -> its modifiedMs.
+  final Map<String, Map<String, int>> _oldSeen = {};
+
+  /// Merges another device's [exportState] into this one. Only adds:
+  /// nothing the other device lacks, deleted or unliked disappears here.
+  /// Song keys become local ids where we have the file.
+  Future<void> mergeState(Map<String, Object?> remote, {String? oldPeer}) async {
     // Keep a copy of likes and playlists from before the merge.
     await _storage.snapshot('before-sync');
-    final local = _localState();
-    final byKey = {for (final s in _library.songs) keyOf(s): s.id};
+    final byKey = <String, String>{};
+    final copies = <String, List<String>>{};
+    for (final s in _library.songs) {
+      final k = keyOf(s);
+      byKey[k] = s.id;
+      (copies[k] ??= []).add(s.id);
+    }
     String toLocal(String id) {
       if (!id.startsWith('key:')) return id;
       return byKey[id.substring(4)] ?? id;
     }
 
-    final deleted = <String, int>{
-      ...(local['deleted'] as Map).cast<String, int>(),
+    final incoming = <String, Map<String, Object?>>{
+      for (final e in ((remote['playlists'] as List?) ?? const []).whereType<Map>())
+        if (e['id'] is String && e['name'] is String) e['id'] as String: e.cast<String, Object?>(),
     };
-    (remote['deleted'] as Map? ?? const {}).forEach((k, v) {
-      final t = (v as num).toInt();
-      if ((deleted[k as String] ?? 0) < t) deleted[k] = t;
-    });
-
-    final merged = <String, Map<String, Object?>>{};
-    for (final src in [local['playlists'] as List, (remote['playlists'] as List?) ?? const []]) {
-      for (final e in src) {
-        final j = (e as Map).cast<String, Object?>();
-        final id = j['id']! as String;
-        final mod = (j['modifiedMs'] as num?)?.toInt() ?? 0;
-        final cur = merged[id];
-        if (cur == null || ((cur['modifiedMs'] as num?)?.toInt() ?? 0) < mod) merged[id] = j;
-      }
+    if (oldPeer != null) {
+      _oldSeen[oldPeer] = {for (final e in incoming.entries) e.key: (e.value['modifiedMs'] as num?)?.toInt() ?? 0};
+      await _save();
     }
+
     final lists = <Playlist>[];
-    for (final j in merged.values) {
-      final id = j['id']! as String;
-      final mod = (j['modifiedMs'] as num?)?.toInt() ?? 0;
-      if ((deleted[id] ?? -1) >= mod) continue; // deleted after its last edit
-      final pl = Playlist.fromJson(j);
-      for (var i = 0; i < pl.songIds.length; i++) {
-        pl.songIds[i] = toLocal(pl.songIds[i]);
+    for (final pl in _playlists.playlists) {
+      final theirs = incoming.remove(pl.id);
+      if (theirs == null) {
+        lists.add(pl);
+        continue;
       }
+      // Keep our own ids (two copies of one file share a key).
+      final mine = <String, List<String>>{};
+      for (final id in pl.songIds) {
+        (mine[_toKey(id)] ??= []).add(id);
+      }
+      final merged = Playlist.fromJson(mergePlaylist(_wire(pl), theirs));
+      final ids = {for (final k in merged.songIds) ...mine[k] ?? [toLocal(k)]};
+      merged.songIds
+        ..clear()
+        ..addAll(ids);
+      lists.add(merged);
+    }
+    for (final j in incoming.values) {
+      final mod = (j['modifiedMs'] as num?)?.toInt() ?? 0;
+      // You deleted it on this device, and nobody changed it since.
+      if ((_playlists.deleted[j['id']] ?? -1) >= mod) continue;
+      final pl = Playlist.fromJson(adoptPlaylist(j));
+      final ids = {for (final k in pl.songIds) toLocal(k)};
+      pl.songIds
+        ..clear()
+        ..addAll(ids);
       lists.add(pl);
     }
     lists.sort((a, b) => b.createdMs.compareTo(a.createdMs));
-    await _playlists.replaceAll(lists, deleted);
+    await _playlists.replaceAll(lists);
 
-    final rLikesMs = (remote['likesModifiedMs'] as num?)?.toInt() ?? 0;
     final events = remote['likeEvents'];
+    final likes = <String, int>{};
     if (events is Map) {
-      // Song by song: newest like/unlike wins, nothing gets lost.
-      final incoming = <String, int>{};
       events.forEach((k, v) {
-        if (k is! String || v is! num) return;
-        final id = toLocal(k);
-        final t = v.toInt();
-        final cur = incoming[id];
-        if (cur == null || t.abs() > cur.abs()) incoming[id] = t;
+        if (k is String && v is num && v > 0) likes[k] = v.toInt();
       });
-      _user.mergeLikeEvents(incoming);
     } else {
-      // The other device runs an older Starloom: add its likes, drop none.
-      final liked = [for (final id in ((remote['liked'] as List?) ?? const []).cast<String>()) toLocal(id)];
-      _user.mergeLikeEvents({
-        for (var i = 0; i < liked.length; i++)
-          if (!_user.likeEvents.containsKey(liked[i])) liked[i]: max(1, rLikesMs - i),
-      });
+      // The other device runs a very old Starloom: just a list of likes.
+      final rLikesMs = (remote['likesModifiedMs'] as num?)?.toInt() ?? 0;
+      final liked = ((remote['liked'] as List?) ?? const []).whereType<String>().toList();
+      for (var i = 0; i < liked.length; i++) {
+        likes[liked[i]] = max(1, rLikesMs - i);
+      }
     }
+    final add = <String, int>{};
+    likes.forEach((k, t) {
+      // Any copy of the file will do: liked already, or unliked here since.
+      final same = k.startsWith('key:') ? copies[k.substring(4)] ?? const <String>[] : const <String>[];
+      if (same.any((id) => _user.isLiked(id) || (_user.likeEvents[id] ?? 0) <= -t)) return;
+      final id = toLocal(k);
+      if (t > (add[id] ?? 0)) add[id] = t;
+    });
+    _user.mergeLikeEvents(add);
     try {
       _applyLyrics(remote, toLocal);
     } catch (_) {} // lyrics never stop playlists and likes from syncing
@@ -555,11 +721,12 @@ class SyncService extends ChangeNotifier {
         case ('GET', '/library'):
           await _json(res, [for (final s in _myLibrary()) s.toJson()]);
         case ('GET', '/state'):
-          await _json(res, _localState());
+          await _json(res, exportState(oldPeer: oldPeerOf(req, 'phone ${phoneName ?? from}')));
         case ('POST', '/state'):
           final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, Object?>;
-          await _applyMerged(body);
-          await _json(res, _localState());
+          final old = oldPeerOf(req, 'phone ${phoneName ?? from}');
+          await mergeState(body, oldPeer: old);
+          await _json(res, exportState(oldPeer: old));
         case ('GET', '/file') || ('HEAD', '/file'):
           await _sendFile(req, res, req.uri.queryParameters['key'] ?? '');
         case ('PUT', '/file'):
@@ -779,6 +946,7 @@ class SyncService extends ChangeNotifier {
     try {
       final req = await client.openUrl(method, _uri(path, null, host));
       req.headers.set('x-starloom-code', withCode ?? pcCode ?? '');
+      req.headers.set(syncVersionHeader, syncVersion);
       if (body != null) {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
@@ -1098,8 +1266,8 @@ class SyncService extends ChangeNotifier {
     try {
       await reachPc();
       final remote = (await _call('GET', '/state', timeout: const Duration(seconds: 12)) as Map).cast<String, Object?>();
-      await _applyMerged(remote);
-      await _call('POST', '/state', body: _localState(), timeout: const Duration(seconds: 15)); // the PC merges the same way
+      await mergeState(remote);
+      await _call('POST', '/state', body: exportState(), timeout: const Duration(seconds: 15)); // the PC merges the same way
       await _syncHistory();
       lastSyncMs = DateTime.now().millisecondsSinceEpoch;
       await _save();

@@ -82,7 +82,7 @@ void main() {
     expect((storage.files['user.json'] as Map)['liked'], ['a']);
   });
 
-  test('restoreLikes only adds, and respects later unlikes', () async {
+  test('restoreLikes brings back everything that was liked, also what was unliked since', () async {
     final d = await open({'liked': ['a'], 'likesModifiedMs': 100});
     d.toggleLike('b');
     d.toggleLike('b'); // unliked just now
@@ -90,10 +90,10 @@ void main() {
       'liked': ['b', 'c', 'a'],
       'likesModifiedMs': 50,
     });
-    expect(n, 1); // only c: b was unliked after the backup, a is still liked
+    expect(n, 2); // b and c; a is still liked
     expect(d.isLiked('c'), isTrue);
     expect(d.isLiked('a'), isTrue);
-    expect(d.isLiked('b'), isFalse);
+    expect(d.isLiked('b'), isTrue);
   });
 
   test('a moved song keeps its plays and is listed once in recents', () async {

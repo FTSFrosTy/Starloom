@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/app_scope.dart';
 import '../theme/palette.dart';
+import '../widgets/away_songs.dart';
 import '../widgets/clay.dart';
 import '../widgets/cover.dart';
 import '../widgets/fix_missing.dart';
@@ -299,11 +300,13 @@ class _LikedScreenState extends State<LikedScreen> with _RecordsVisit<LikedScree
       listenable: Listenable.merge([scope.library, scope.user]),
       builder: (context, _) {
         final songs = [for (final id in scope.user.liked) ?scope.library.byId(id)];
+        final away = scope.sync.away(scope.user.liked);
         return CollectionView(
           title: 'Liked Songs',
           subtitle: songCount(songs.length),
           art: Mosaic(artKeys: const [], seedText: 'liked', size: 190, icon: Icons.favorite_rounded),
           songs: songs,
+          footer: away.isEmpty ? null : AwaySongs(songs: away, liked: true),
           emptyText: 'Tap the heart on any song to save it here.',
         );
       },
@@ -380,6 +383,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> with _RecordsVisit<Play
 
         final missing = pl.missing.where((m) => !m.streaming).toList();
         final streaming = pl.missing.where((m) => m.streaming).length;
+        final away = scope.sync.away(pl.songIds);
+        final awayTile = away.isEmpty ? null : AwaySongs(songs: away);
         return CollectionView(
           title: pl.name,
           subtitle: [songCount(songs.length), if (songs.isNotEmpty) totalLength(songs)].join('  ·  '),
@@ -410,8 +415,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> with _RecordsVisit<Play
             ),
           ],
           footer: missing.isEmpty && streaming == 0
-              ? null
-              : Padding(
+              ? awayTile
+              : Column(children: [?awayTile, Padding(
                   padding: const EdgeInsets.fromLTRB(8, 12, 8, 24),
                   child: Theme(
                     data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -460,7 +465,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> with _RecordsVisit<Play
                       ],
                     ),
                   ),
-                ),
+                )]),
         );
       },
     );

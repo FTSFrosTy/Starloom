@@ -29,9 +29,9 @@ class UserData extends ChangeNotifier {
   int likesModifiedMs = 0;
 
   /// For syncing likes song by song: when each song was liked (positive
-  /// ms since epoch) or unliked (negative). The newest event per song wins,
-  /// so a like on the phone and a different like on the PC both survive,
-  /// and an unlike on one side sticks on the other.
+  /// ms since epoch) or unliked (negative). A sync only ever adds likes: an
+  /// unlike counts on the device you made it on, and never takes a like
+  /// away on another one.
   final Map<String, int> likeEvents = {};
 
   Timer? _saveTimer;
@@ -68,9 +68,15 @@ class UserData extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool isLiked(String id) => _likedSet.contains(id);
+  /// The id a like is kept under. A song that's streaming from another
+  /// device has a temporary id; its like belongs to the song itself (set by
+  /// [SyncService]).
+  String Function(String id) canonical = (id) => id;
+
+  bool isLiked(String id) => _likedSet.contains(id) || _likedSet.contains(canonical(id));
 
   void toggleLike(String id) {
+    if (!_likedSet.contains(id)) id = canonical(id);
     final now = DateTime.now().millisecondsSinceEpoch;
     // Always move forward, even if the clock was set back.
     final t = max(now, (likeEvents[id]?.abs() ?? 0) + 1);
@@ -93,9 +99,10 @@ class UserData extends ChangeNotifier {
   /// Saved copies of your likes and playlists, newest first.
   Future<List<Snapshot>> backups() => _storage.listSnapshots();
 
-  /// Brings back likes from a backup of user.json. Only adds: a song you
-  /// liked or unliked since then keeps what you did last. Returns how many
-  /// songs came back.
+  /// Brings back every like in a backup of user.json, also ones that were
+  /// taken away since (you're asking for them back, and an older Starloom's
+  /// sync could unlike songs by itself). Only adds. Returns how many came
+  /// back.
   int restoreLikes(Object? saved) {
     if (saved is! Map) return 0;
     final incoming = <String, int>{};
@@ -113,11 +120,9 @@ class UserData extends ChangeNotifier {
     var n = 0;
     incoming.forEach((id, t) {
       final cur = likeEvents[id];
-      if (cur != null && cur.abs() >= t) return; // you changed it since
-      if (cur == null || cur < 0) {
-        likeEvents[id] = t;
-        n++;
-      }
+      if (cur != null && cur > 0) return; // still liked
+      likeEvents[id] = max(t, (cur?.abs() ?? 0) + 1); // newer than the unlike
+      n++;
     });
     if (n > 0) {
       _rebuildLiked();
@@ -147,13 +152,14 @@ class UserData extends ChangeNotifier {
     _changed();
   }
 
-  /// Sync: fold in the other device's like/unlike events (newest per song
-  /// wins). Returns true if anything changed here.
+  /// Sync: add the other device's likes. Its unlikes are ignored, and a
+  /// song you unliked here after that like stays unliked here. Returns true
+  /// if anything changed here.
   bool mergeLikeEvents(Map<String, int> incoming) {
     var changed = false;
     incoming.forEach((id, t) {
       final cur = likeEvents[id];
-      if (t != 0 && (cur == null || t.abs() > cur.abs())) {
+      if (t > 0 && (cur == null || t > cur.abs())) {
         likeEvents[id] = t;
         changed = true;
       }
@@ -169,6 +175,8 @@ class UserData extends ChangeNotifier {
       final t = likeEvents.remove(from);
       if (t == null) return;
       final cur = likeEvents[to];
+      // An unlike an older sync left behind doesn't take a like away.
+      if (t < 0 && from.startsWith('key:') && (cur ?? 0) > 0) return;
       if (cur == null || t.abs() > cur.abs()) likeEvents[to] = t;
     });
     _rebuildLiked();
