@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starloom/screens/now_playing_screen.dart';
 import 'package:starloom/services/library.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/queue_plan.dart';

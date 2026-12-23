@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starloom/scenes/lava/lava_director.dart';
 import 'package:starloom/scenes/lava/lava_sim.dart';
 
 /// Runs [sim] for [seconds] at 60 fps with [music] filling the input.
@@ -27,7 +28,7 @@ void expectSane(LavaSim sim) {
     }
     expect(b.x, inInclusiveRange(sim.xMin, sim.xMax));
     expect(b.y, inInclusiveRange(-0.6, 0.5));
-    expect(b.r, inInclusiveRange(0.0, sim.rMax * 1.2 + 1e-9));
+    expect(b.r, inInclusiveRange(0.0, sim.rLimit(b) + 1e-9));
     expect(b.heat, inInclusiveRange(0.0, 1.0));
     expect(b.wob.abs(), lessThanOrEqualTo(0.3));
   }
@@ -169,5 +170,182 @@ void main() {
     }
     expect(dropCount, greaterThan(calmCount));
     expect(drop.heatShift, greaterThan(calm.heatShift));
+  });
+
+  test('the drop: a giant surges up out of the pool and bursts into many blobs', () {
+    for (final size in const [(390.0, 844.0), (1400.0, 900.0), (132.0, 132.0)]) {
+      final sim = LavaSim()..setSize(size.$1, size.$2);
+      run(sim, 6, trap);
+      final before = sim.liveCount;
+      sim.boil();
+      expect(sim.giantIdx, greaterThanOrEqualTo(0));
+      final g = sim.blobs[sim.giantIdx];
+      final y0 = g.y;
+      var maxR = 0.0, maxY = y0;
+      final m = LavaInput();
+      for (var k = 0; k < 60 * 4 && sim.giantIdx >= 0; k++) {
+        m
+          ..dt = 1 / 60
+          ..play = 1
+          ..lift = 0.9
+          ..sub = 0.6
+          ..swirl = 0.8;
+        sim.step(m);
+        expectSane(sim);
+        if (sim.giantIdx >= 0) {
+          maxR = math.max(maxR, sim.blobs[sim.giantIdx].r);
+          maxY = math.max(maxY, sim.blobs[sim.giantIdx].y);
+        }
+      }
+      expect(sim.giantIdx, -1, reason: 'the giant bursts within a few seconds');
+      expect(maxR, greaterThan(sim.rMax * 1.3), reason: 'it is giant');
+      expect(maxY, greaterThan(y0 + 0.2), reason: 'it surges up');
+      expect(sim.liveCount, greaterThanOrEqualTo(math.min(before, 4)), reason: 'into many blobs');
+      expect(sim.blobs.where((b) => b.live && b.burst > 0).length, greaterThanOrEqualTo(3));
+      // And the lamp settles back to normal.
+      run(sim, 20, trap);
+      expectSane(sim);
+      expect(sim.blobs.where((b) => b.giant), isEmpty);
+    }
+  });
+
+  test('boiling over and over, with resizes and garbage, stays sane', () {
+    final sim = LavaSim()..setSize(1400, 900);
+    for (var k = 0; k < 12; k++) {
+      sim.boil();
+      run(sim, 0.7 + 0.37 * k, (m, t) {
+        trap(m, t);
+        m
+          ..swirl = (k % 3) / 2
+          ..phase = (t * 2.3) % 1.0;
+      });
+      expectSane(sim);
+      if (k == 5) sim.setSize(390, 844);
+      if (k == 8) sim.setSize(132, 132);
+    }
+    sim.boil();
+    run(sim, 1, (m, t) {
+      m
+        ..dt = double.nan
+        ..swirl = double.infinity
+        ..phase = -4;
+    });
+    expectSane(sim);
+  });
+
+  test('between kicks the wax draws itself up tall with the beat', () {
+    final sim = LavaSim()..setSize(390, 844);
+    run(sim, 4, (m, t) {
+      m
+        ..play = 1
+        ..drive = 1
+        ..phase = 0.95;
+    });
+    final tall = sim.blobs.where((b) => b.live && !b.giant).map((b) => b.wob).reduce((a, b) => a + b);
+    expect(tall, lessThan(-0.05 * sim.liveCount * 0.5));
+  });
+
+  group('director', () {
+    /// Steps [d] for [seconds] at 60 fps; returns the most zoomed-out value.
+    double go(LavaDirector d, double seconds, {double play = 1, double Function(double t)? lift, double sub = 0.5, List<int>? boils}) {
+      var z = 1.0;
+      for (var t = 0.0; t < seconds; t += 1 / 60) {
+        d.step(1 / 60, play: play, lift: lift?.call(t) ?? 0.2, sub: sub);
+        if (d.boilNow) boils?.add(1);
+        z = math.max(z, d.zoom);
+        for (final v in [d.zoom, d.camY, d.reveal, d.swirl, d.shimmer, d.flare, d.build, d.fade]) {
+          expect(v.isFinite, isTrue);
+        }
+        expect(d.reveal, inInclusiveRange(0.0, 1.0));
+        expect(d.swirl, inInclusiveRange(0.0, 1.0));
+        expect(d.zoom, inInclusiveRange(0.9, 1.6));
+      }
+      return z;
+    }
+
+    test('a build-up pushes in, the drop boils once: pull back, reveal, swirl, next act', () {
+      final d = LavaDirector();
+      final boils = <int>[];
+      go(d, 10, lift: (t) => 0.2 + 0.035 * t, boils: boils); // build to 0.55
+      expect(boils, isEmpty);
+      expect(d.zoom, lessThan(0.98), reason: 'push-in while building');
+      final act = d.act;
+      var maxReveal = 0.0, maxSwirl = 0.0;
+      for (var t = 0.0; t < 4; t += 1 / 60) {
+        d.step(1 / 60, play: 1, lift: 0.9, sub: 0.6);
+        if (d.boilNow) boils.add(1);
+        maxReveal = math.max(maxReveal, d.reveal);
+        maxSwirl = math.max(maxSwirl, d.swirl);
+      }
+      expect(boils.length, 1);
+      expect(maxReveal, closeTo(1, 1e-6), reason: 'the lamp is seen from outside');
+      expect(maxSwirl, greaterThan(0.9));
+      expect(d.act, (act + 1) % kLavaActs.length);
+      // Stays on the drop: no second boil; the camera comes back in.
+      go(d, 12, lift: (t) => 0.9, boils: boils);
+      expect(boils.length, 1);
+      expect(d.zoom, closeTo(1, 0.01));
+      expect(d.reveal, 0);
+      expect(d.swirl, lessThan(0.01));
+      // Down and back up after the cooldown: boils again.
+      go(d, 10, lift: (t) => 0.3, boils: boils);
+      go(d, 2, lift: (t) => 0.9, boils: boils);
+      expect(boils.length, 2);
+    });
+
+    test('paused or quiet: no boil, the camera rests, acts move on only with music', () {
+      final d = LavaDirector();
+      final boils = <int>[];
+      go(d, 70, play: 0, lift: (t) => 1, boils: boils);
+      expect(boils, isEmpty);
+      expect(d.zoom, closeTo(1, 1e-6));
+      expect(d.act, 0);
+      // A long stretch of music with no drop changes act gently.
+      final z = go(d, 70, lift: (t) => 0.3, boils: boils);
+      expect(boils, isEmpty);
+      expect(d.act, 1);
+      expect(z, lessThan(1.001));
+    });
+
+    test('garbage input', () {
+      final d = LavaDirector();
+      for (var k = 0; k < 600; k++) {
+        d.step(k.isEven ? double.nan : 9, play: double.infinity, lift: double.nan, sub: -1);
+      }
+      d.startBoil();
+      for (var k = 0; k < 600; k++) {
+        d.step(1 / 60, play: double.nan, lift: 40, sub: double.infinity);
+        final (x, y) = d.toScreen(0.1, 0.2, 0.5);
+        expect(x.isFinite && y.isFinite, isTrue);
+      }
+      expect(d.colors().expand((c) => c).every((v) => v.isFinite), isTrue);
+    });
+
+    test('at rest the camera is the identity; points in the lamp map to the screen', () {
+      final d = LavaDirector();
+      final (x, y) = d.toScreen(0.12, -0.3, 0.46);
+      expect(x, closeTo(0.12, 1e-9));
+      expect(y, closeTo(-0.3, 1e-9));
+      expect(d.inGlass(0.2, 0.45, 0.46), isTrue);
+    });
+
+    test('every act has a full palette and the colours cross-fade', () {
+      for (final p in kLavaActs) {
+        expect(p.vecs.length, 16, reason: p.name);
+        for (final c in [...p.vecs, p.glitter, p.bubble]) {
+          expect(c.length, 3);
+          for (final v in c) {
+            expect(v, inInclusiveRange(0.0, 1.3), reason: p.name);
+          }
+        }
+      }
+      final d = LavaDirector()..nextAct();
+      final start = d.colors()[0];
+      expect(start[0], closeTo(kLavaActs[0].wax[0][0], 1e-9));
+      for (var k = 0; k < 60 * 4; k++) {
+        d.step(1 / 60, play: 0, lift: 0, sub: 0);
+      }
+      expect(d.colors()[0][0], closeTo(kLavaActs[1].wax[0][0], 1e-9));
+    });
   });
 }

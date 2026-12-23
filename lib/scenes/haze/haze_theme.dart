@@ -7,7 +7,7 @@ import '../../theme/palette.dart';
 const StarTheme kHaze = StarTheme(
   id: 'haze',
   name: 'Velvet Smoke',
-  blurb: 'A clay ember bowl in a room of violet smoke. The 808 swells it, the kick flares the coals.',
+  blurb: 'A clay ember bowl in a room of smoke. Kicks blow smoke rings, drops spin it into a vortex of embers.',
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,

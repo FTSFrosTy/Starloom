@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/scenes/aurora/aurora_land.dart';
 import 'package:starloom/scenes/aurora/aurora_scene.dart';
+import 'package:starloom/scenes/aurora/aurora_story.dart';
 import 'package:starloom/scenes/scene.dart';
 import 'package:starloom/theme/palette.dart';
 
@@ -77,6 +78,116 @@ void main() {
       scene.paintStrip(c, s, quiet, kAurora);
       scene.paintFront(c, s, quiet, kAurora);
       rec.endRecording().dispose();
+    }
+  });
+
+  SceneFrame song(SceneFrame f, int i, {double lift = 0.3}) {
+    f
+      ..dt = 1 / 60
+      ..time += 1 / 60
+      ..flow += 1 / 60
+      ..play = 1
+      ..sub = (i % 30) / 30
+      ..lift = lift
+      ..energy = 0.7
+      ..phase = (i % 26) / 26;
+    if (i % 26 == 0) f.kicks++;
+    if (i % 52 == 13) f.snares++;
+    if (i % 7 == 0) f.hats++;
+    return f;
+  }
+
+  test('aurora: the acts advance only while music plays, and crossfade', () {
+    final scene = AuroraScene();
+    final st = scene.story;
+    const size = Size(390, 844);
+    final f = SceneFrame();
+    var i = 0;
+    final seen = <int>{};
+    for (; i < 60 * (AuroraStory.actLength * 4 + 5).round(); i++) {
+      scene.step(song(f, i), size);
+      seen.add(st.act);
+      final sum = st.weight.fold<double>(0, (a, b) => a + b);
+      expect(sum, closeTo(1, 0.05));
+    }
+    expect(seen, {0, 1, 2, 3});
+    // Paused: the clock stops.
+    final clock = st.actClock;
+    f.play = 0;
+    for (var k = 0; k < 600; k++) {
+      f
+        ..dt = 1 / 60
+        ..time += 1 / 60;
+      scene.step(f, size);
+    }
+    expect(st.actClock, clock);
+  });
+
+  test('aurora: a drop tilts the camera into the corona, then lets go', () {
+    final scene = AuroraScene();
+    final st = scene.story;
+    const size = Size(1400, 900);
+    final f = SceneFrame();
+    st.jumpTo(0, 10);
+    for (var i = 0; i < 60 * 4; i++) {
+      scene.step(song(f, i, lift: 0.2), size);
+    }
+    expect(st.crown, lessThan(0.05));
+    final h0 = scene.horizonAt(size);
+    var maxMeteors = 0;
+    for (var i = 0; i < 60 * 6; i++) {
+      scene.step(song(f, i, lift: 0.9), size);
+      maxMeteors = maxMeteors > scene.props.liveMeteors ? maxMeteors : scene.props.liveMeteors;
+    }
+    expect(st.crown, greaterThan(0.9));
+    expect(st.tilt, greaterThan(0.6));
+    expect(scene.horizonAt(size), greaterThan(h0 + size.height * 0.05), reason: 'the world slides down');
+    expect(maxMeteors, greaterThan(1), reason: 'a meteor shower');
+    expect(st.starSpin, greaterThan(0.03), reason: 'stars wheel faster');
+    for (var i = 0; i < 60 * 12; i++) {
+      scene.step(song(f, i, lift: 0.1), size);
+    }
+    expect(st.crown, lessThan(0.1));
+  });
+
+  test('aurora: the fox crosses, sits for the corona, and leaves', () {
+    final scene = AuroraScene();
+    final st = scene.story;
+    const size = Size(390, 844);
+    final f = SceneFrame();
+    var out = false, sat = false, gone = false;
+    for (var i = 0; i < 60 * 40; i++) {
+      final drop = i > 60 * 9 && i < 60 * 13;
+      scene.step(song(f, i, lift: drop ? 0.95 : 0.2), size);
+      if (st.foxX >= 0) out = true;
+      if (st.foxSit > 0.8 && st.foxX >= 0) sat = true;
+      if (out && st.foxX < 0) gone = true;
+      if (i % 120 == 0) {
+        final rec = ui.PictureRecorder();
+        scene.paintFront(Canvas(rec), size, f, kAurora);
+        rec.endRecording().dispose();
+      }
+    }
+    expect(out, isTrue);
+    expect(sat, isTrue);
+    expect(gone, isTrue);
+  });
+
+  test('aurora: every act paints, and the moon rises', () async {
+    for (final act in [0, 1, 2, 3]) {
+      final scene = AuroraScene();
+      final f = SceneFrame.preview();
+      for (final s in const [Size(390, 844), Size(1400, 900), Size(132, 132)]) {
+        scene.step(f, s);
+        scene.story.jumpTo(act, 30);
+        scene.step(f, s);
+        final rec = ui.PictureRecorder();
+        scene.paintFront(Canvas(rec), s, f, kAurora);
+        rec.endRecording().dispose();
+      }
+      if (act == 2) expect(scene.story.moon, greaterThan(0.9));
+      if (act == 1) expect(scene.story.snow, greaterThan(0.9));
+      if (act == 3) expect(scene.story.iceGlow, greaterThan(0.9));
     }
   });
 }

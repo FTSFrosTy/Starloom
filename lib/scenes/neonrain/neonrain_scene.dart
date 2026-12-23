@@ -5,22 +5,35 @@ import 'dart:ui' as ui;
 import '../../theme/palette.dart';
 import '../scene.dart';
 
-/// Neon Rain: looking out of a rain-streaked window at a city at night.
+/// Neon Rain: riding through a rainy city at night, looking out of a
+/// rain-streaked car window.
 ///
-/// The shader draws everything: the out-of-focus city behind the glass
-/// (bokeh lights in four depths, hazy towers, two neon signs, traffic) and
-/// the water on the glass (beads, running drops and their wiped trails),
-/// each drop refracting the city like a tiny lens. This class keeps the
-/// slow musical state the shader can't (rain intensity, the rain clock,
-/// lightning, the neon sign's flicker) and paints the strip visualizer.
+/// The shader draws everything behind and on the glass: the out-of-focus
+/// city (bokeh lights in five depths sliding past at their own parallax
+/// speeds, hazy towers, an elevated railway, a giant neon heart with a
+/// heartbeat line, a chasing blade sign, traffic), tunnels with sodium
+/// lamps, and the water on the glass (beads, running drops and their
+/// wiped trails), each drop refracting the city like a tiny lens. This
+/// class keeps the slow musical state and the story (the drive, tunnels,
+/// trains, the wiper), and paints the crisp wiper blade, the downpour and
+/// the strip visualizer.
 ///
-/// * Kick: the bokeh blooms (bigger, brighter discs, bass-heavy near layer).
+/// * Kick: the bokeh blooms, the heart pulses, and the heartbeat line's
+///   spike lands right on it (the trace sweeps once per beat).
 /// * 808 sub: a warm glow swells low in the city.
-/// * Snare: the magenta sign brightens and sometimes stutters like real neon.
-/// * Hi-hats / energy: how hard it rains (more and faster running drops).
-/// * Lift (drops, hooks): lights surge and saturate, more windows light up,
-///   and now and then a soft, distant lightning glow rolls through the clouds.
-/// * Silence: a slow drizzle, calm lights, the sign humming.
+/// * Snare: the heart sign stutters like real neon, the blade sign's
+///   rings chase along.
+/// * Hi-hats / energy: how hard it rains.
+/// * Drops (lift jumps past ~0.6): the wiper sweeps the glass clear, the
+///   rain turns into a downpour with water sheeting down the glass, the
+///   giant heart breaks in two, and the city's blocks surge one after
+///   another on every kick.
+/// * The drive: lights slide past while music plays; every minute or two
+///   the car goes through a tunnel (rain stops, sodium lamps sweep across
+///   the glass once per beat) and a lit train passes on the viaduct now
+///   and then. A drop that hits in a tunnel bursts the car back out.
+/// * Silence: parked at the kerb, a slow drizzle, the sign humming, the
+///   heartbeat at rest.
 class NeonRainScene extends Scene {
   @override
   String get id => 'neonrain';
@@ -40,6 +53,32 @@ class NeonRainScene extends Scene {
   double _stutterT = -1, _buzzIn = 6, _glitchCool = 0;
   double _lightT = -1, _lightCool = 4, _lightX = 0.6;
   int _kicks = -1, _snares = -1, _hats = -1;
+
+  // The drive and the beat clock.
+  double _speed = 0, _travel = 0;
+  double _beats = 0, _lastPhase = 0;
+
+  // Drops: hysteresis on lift, the downpour level, the block surge.
+  bool _inDrop = false;
+  double _drop = 0, _surge = 0, _surgeAge = 9;
+
+  // The story clock (seconds of music) and its events.
+  double _story = 0, _nextTunnel = 45, _nextTrain = 16;
+  double _tunnelT = -1, _tunnelLen = 9, _tunnelExit = -1;
+  double _trainP = -1;
+
+  // The wiper: seconds since the sweep started (99 = resting).
+  double _wipeT = 99, _wipeCool = 0;
+
+  /// One stroke of the wiper (there, then back), seconds.
+  static const wipeStroke = 0.42;
+
+  /// The wiper's resting angles either side of straight up (radians).
+  static const wipeA = 1.66;
+
+  // Outside rain streaks (downpour), as line pairs for drawRawPoints.
+  static const _streakCount = 90;
+  final _streaks = Float32List(_streakCount * 4);
 
   // Strip: peak caps per band and the beads sliding down the tubes.
   final _peaks = List<double>.filled(8, 0);
@@ -61,6 +100,29 @@ class NeonRainScene extends Scene {
     return (hump(_lightT, 0, 0.12, 0.4) + 0.5 * hump(_lightT, 0.45, 0.15, 0.6)).clamp(0.0, 1.0);
   }
 
+  static double _ease(double x) {
+    final t = x.clamp(0.0, 1.0);
+    return t * t * (3 - 2 * t);
+  }
+
+  /// Where the tunnel covers the window, as screen fractions [a, b]
+  /// (a > 1: no tunnel). The mouth sweeps in from the right and the city
+  /// comes back from the right, like driving past a wall.
+  (double, double) get _tunnelSpan {
+    if (_tunnelT < 0) return (2, 3);
+    const entry = 0.75, exit = 0.95;
+    final a = 1.08 - 1.16 * _ease(_tunnelT / entry);
+    if (_tunnelExit < 0) return (a, 3);
+    final b = 1.08 - 1.16 * _ease((_tunnelT - _tunnelExit) / exit);
+    return (a, b);
+  }
+
+  /// How much of the window the tunnel covers (0…1), for tests.
+  double get tunnel {
+    final (a, b) = _tunnelSpan;
+    return (b.clamp(0.0, 1.0) - a.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+  }
+
   @override
   void step(SceneFrame f, ui.Size size) {
     final dt = f.dt.clamp(0.0, 0.05);
@@ -72,18 +134,74 @@ class NeonRainScene extends Scene {
     _snares = f.snares;
     _hats = f.hats;
 
-    // Rain: hats per second and the mix's fullness decide how hard it rains.
+    // A continuous beat count from the wrapping phase (never backwards).
+    var dp = f.phase - _lastPhase;
+    if (dp < -0.5) dp += 1;
+    if (dp > 0.5) dp -= 1;
+    _lastPhase = f.phase;
+    _beats += dp.clamp(0.0, 0.5);
+    if (_beats > 4096) _beats -= 4096;
+
+    // Drops: on when the song lifts well above itself, off when it falls.
+    final wasDrop = _inDrop;
+    if (!_inDrop && f.lift > 0.62 && play > 0.6) _inDrop = true;
+    if (_inDrop && (f.lift < 0.45 || play < 0.3)) _inDrop = false;
+    final onset = _inDrop && !wasDrop;
+    _drop += ((_inDrop ? 1.0 : 0.0) - _drop) * math.min(1.0, dt * (_inDrop ? 1.6 : 0.3));
+    if (_drop < 1e-4) _drop = 0;
+
+    // The story: tunnels and trains, on a clock that only runs with music.
+    if (play > 0.5) _story += dt;
+    _stepTunnel(dt, onset);
+    if (_trainP >= 0) {
+      _trainP += dt / 6.0;
+      if (_trainP > 1) _trainP = -1;
+    } else if (_story > _nextTrain && _tunnelT < 0 && play > 0.5) {
+      _trainP = 0;
+      _nextTrain = _story + 28 + 22 * _rnd.nextDouble();
+    }
+    final inside = tunnel;
+
+    // The drive: parked when silent, cruising with the music.
+    final cruise = play * (0.45 + 0.3 * f.energy + 0.25 * f.lift) * (1 + 0.6 * inside);
+    _speed += (cruise - _speed) * math.min(1.0, dt * 0.35);
+    _travel += dt * _speed;
+    // Wrap the distance (float precision in the shader) only where it
+    // can't be seen: deep inside a tunnel, or after a very long drive.
+    if ((inside > 0.999 && _travel > 50) || _travel > 3000) _travel = 0;
+
+    // Rain: hats per second and the mix's fullness decide how hard it
+    // rains; a drop makes it pour; inside a tunnel it stops.
     if (newHat) _hatDensity += 1;
     _hatDensity *= math.exp(-1.4 * dt);
     final hats = (_hatDensity / 6).clamp(0.0, 1.0);
-    final target = 0.22 + play * (0.2 * f.energy + 0.38 * hats + 0.2 * f.lift);
-    _rain += (target - _rain) * math.min(1.0, dt * 0.9);
-    _rainClock += dt * (0.35 + 1.1 * _rain) * (0.5 + 0.5 * play + 0.5 * f.drive * play);
+    var target = 0.22 + play * (0.2 * f.energy + 0.38 * hats + 0.2 * f.lift) + 0.35 * _drop;
+    target *= 1 - 0.75 * inside;
+    _rain += (target - _rain) * math.min(1.0, dt * (target > _rain ? 1.4 : 0.9));
+    _rainClock += dt * (0.35 + 1.1 * math.min(_rain, 1.0)) * (0.5 + 0.5 * play + 0.5 * f.drive * play);
 
     // Kick bloom: instant up, smooth release.
     final k = f.kick * play;
     _bloom = k > _bloom ? k : math.max(0.0, _bloom - dt * 3.2);
     _glow += (f.sub * play - _glow) * math.min(1.0, dt * 6);
+
+    // The block surge: in a drop every kick lights the next block.
+    _surgeAge += dt;
+    if (newKick && _drop > 0.25) {
+      _surge = (_surge + 1) % 64;
+      _surgeAge = 0;
+    }
+
+    // The wiper: on the drop's first kick, then again on a kick every
+    // ~10 s while it lasts, and once when the car leaves a tunnel.
+    _wipeCool -= dt;
+    if (_wipeT < 50) _wipeT += dt;
+    if (onset) _wipeCool = math.min(_wipeCool, 0);
+    final wantWipe = (_inDrop && newKick && _wipeCool <= 0) || (_tunnelExit >= 0 && _tunnelT - _tunnelExit > 0.5 && _wipeCool <= 0 && _rain > 0.3);
+    if (wantWipe && _wipeT > wipeStroke * 2) {
+      _wipeT = 0;
+      _wipeCool = 9 + 3 * _rnd.nextDouble();
+    }
 
     // The neon sign: a steady hum, a jump on every snare, and now and then
     // a stutter (off-on-off) like a tired transformer.
@@ -103,7 +221,7 @@ class NeonRainScene extends Scene {
       _stutterT = 0;
     }
     _signBoost = math.max(0.0, _signBoost - dt * 4.5);
-    var lvl = 0.82 + 0.1 * play + 0.2 * _signBoost * play;
+    var lvl = 0.82 + 0.1 * play + 0.08 * _signBoost * play;
     if (_stutterT >= 0) {
       _stutterT += dt;
       final s = _stutterT;
@@ -117,18 +235,58 @@ class NeonRainScene extends Scene {
       _glitch = math.max(0.0, _glitch - dt * 10);
     }
 
-    // Lightning: only in big parts of a song, on a kick, at most every ~7 s.
+    // Lightning: only in big parts of a song, on a kick, at most every ~7 s,
+    // and never in a tunnel.
     _lightCool -= dt;
     if (_lightT >= 0) {
       _lightT += dt;
       if (_lightT > 3) _lightT = -1;
-    } else if (newKick && f.lift > 0.55 && play > 0.6 && _lightCool <= 0) {
+    } else if (newKick && f.lift > 0.55 && play > 0.6 && _lightCool <= 0 && _tunnelT < 0) {
       _lightT = 0;
       _lightCool = 7 + 8 * _rnd.nextDouble();
       _lightX = 0.2 + 0.6 * _rnd.nextDouble();
     }
 
+    _stepStreaks(size);
     _stepStrip(f, dt, play, newKick);
+  }
+
+  void _stepTunnel(double dt, bool onset) {
+    if (_tunnelT < 0) {
+      if (_story > _nextTunnel && _trainP < 0 && !_inDrop) {
+        _tunnelT = 0;
+        _tunnelExit = -1;
+        _tunnelLen = 8 + 4 * _rnd.nextDouble();
+        _nextTunnel = _story + 70 + 40 * _rnd.nextDouble();
+      }
+      return;
+    }
+    _tunnelT += dt;
+    // Out at the end, or burst out early when a drop hits.
+    if (_tunnelExit < 0 && (_tunnelT > _tunnelLen || (onset && _tunnelT > 2))) {
+      _tunnelExit = _tunnelT;
+      _wipeCool = 0;
+    }
+    if (_tunnelExit >= 0 && _tunnelT - _tunnelExit > 1.0) {
+      _tunnelT = -1;
+      _tunnelExit = -1;
+    }
+  }
+
+  void _stepStreaks(ui.Size size) {
+    final w = size.width, h = size.height;
+    if (w <= 0 || h <= 0) return;
+    final len = h * 0.05;
+    for (var i = 0; i < _streakCount; i++) {
+      final sp = 0.8 + 0.5 * _hash(i * 1.37 + 3.1);
+      final yy = ((_hash(i * 2.71 + 0.3) + _rainClock * sp * 0.9) % 1.0) * (h + len) - len;
+      final xx = (_hash(i * 4.13 + 7.7) * (w + 40) - 20 - _travel * h * 0.3 * sp) % (w + 40) - 20;
+      final j = i * 4;
+      _streaks[j] = xx;
+      _streaks[j + 1] = yy;
+      _streaks[j + 2] = xx - len * 0.22;
+      _streaks[j + 3] = yy + len * sp;
+    }
   }
 
   void _stepStrip(SceneFrame f, double dt, double play, bool newKick) {
@@ -163,7 +321,7 @@ class NeonRainScene extends Scene {
     }
   }
 
-  /// How hard it rains (0…1), for tests.
+  /// How hard it rains (0…~1.2), for tests.
   double get rain => _rain;
 
   /// The lightning glow (0…1), for tests.
@@ -175,10 +333,45 @@ class NeonRainScene extends Scene {
   /// The kick bloom (0…1), for tests.
   double get bloom => _bloom;
 
+  /// The downpour / drop level (0…1), for tests.
+  double get drop => _drop;
+
+  /// Seconds since the wiper started its sweep (large when resting).
+  double get wipe => _wipeT;
+
+  /// The train's progress across the window (0…1), or -1.
+  double get train => _trainP;
+
+  /// How fast the car is going (0 parked … ~1.5), for tests.
+  double get speed => _speed;
+
+  /// The wiper's angle from straight up (radians), or null when parked.
+  double? get wiperAngle {
+    if (_wipeT >= wipeStroke * 2) return null;
+    final x = _wipeT < wipeStroke ? _wipeT / wipeStroke : 2 - _wipeT / wipeStroke;
+    final s = 0.5 - 0.5 * math.cos(math.pi * x);
+    return -wipeA + 2 * wipeA * s;
+  }
+
+  /// Starts a wipe now (tests and previews).
+  void debugWipe([double at = 0]) => _wipeT = at;
+
+  /// Jumps the story (tests and previews): a tunnel at [tunnelAt] seconds
+  /// into it, or a train at progress [trainAt].
+  void debugStory({double? tunnelAt, double? trainAt}) {
+    if (tunnelAt != null) {
+      _tunnelT = tunnelAt;
+      _tunnelExit = -1;
+      _tunnelLen = 9;
+    }
+    if (trainAt != null) _trainP = trainAt;
+  }
+
   @override
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, ui.Size size) {
     void put(double v) => shader.setFloat(i++, v.isFinite ? v : 0);
-    put(_rain);
+    final (ta, tb) = _tunnelSpan;
+    put(_rain.clamp(0.0, 1.0));
     put(_rainClock);
     put(_lightning);
     put(_sign);
@@ -186,6 +379,172 @@ class NeonRainScene extends Scene {
     put(_glow);
     put(_glitch);
     put(_lightX);
+    put(_travel);
+    put(_beats % 64);
+    put(_drop);
+    put(_surgeAge);
+    put(ta);
+    put(tb);
+    put(_trainP);
+    put(math.min(_wipeT, 99));
+    put(_surge % 8);
+    put(_speed);
+    put(0);
+    put(0);
+  }
+
+  @override
+  void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
+    final w = size.width, h = size.height;
+    if (w <= 0 || h <= 0) return;
+    // The downpour outside: thin streaks catching the city's light.
+    final heavy = ((_rain - 0.55) / 0.45).clamp(0.0, 1.0) * (1 - tunnel);
+    if (heavy > 0.02) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        _streaks,
+        ui.Paint()
+          ..color = const ui.Color(0xFFBFD6FF).withValues(alpha: 0.12 * heavy)
+          ..strokeWidth = math.max(1.0, h / 900)
+          ..strokeCap = ui.StrokeCap.round,
+      );
+    }
+    // The wiper blade, crisp, on its arm from below the window.
+    final ang = wiperAngle;
+    if (ang != null) _paintWiper(canvas, w, h, ang);
+  }
+
+  /// The wiper, drawn in its own frame (the blade points up, local -y):
+  /// a wet arc where it has just passed, water piled up ahead of the
+  /// rubber, a soft shadow, the arm and a beam blade with real thickness.
+  void _paintWiper(ui.Canvas canvas, double w, double h, double ang) {
+    final reach = math.sqrt(w * w * 0.25 + h * h * 1.12 * 1.12) * 0.99;
+    final r0 = reach * 0.22, r1 = reach;
+    final bw = math.max(10.0, h * 0.026);
+    // +1: moving toward local +x (first stroke), -1 on the way back.
+    final ahead = _wipeT < wipeStroke ? 1.0 : -1.0;
+    // How fast it moves (0 at the turn, 1 mid-stroke): the wet trail is
+    // longest at full speed.
+    final x = _wipeT < wipeStroke ? _wipeT / wipeStroke : 2 - _wipeT / wipeStroke;
+    final pace = math.sin(math.pi * x.clamp(0.0, 1.0));
+    canvas.save();
+    canvas.translate(w * 0.5, h * 1.12);
+    canvas.rotate(ang);
+    const up = 1.5 * math.pi;
+    final outer = ui.Rect.fromCircle(center: ui.Offset.zero, radius: r1 + bw * 0.4);
+    final inner = ui.Rect.fromCircle(center: ui.Offset.zero, radius: reach * 0.05);
+    ui.Path sector(double a0, double sweep) => ui.Path()
+      ..arcTo(outer, a0, sweep, true)
+      ..arcTo(inner, a0 + sweep, -sweep, false)
+      ..close();
+    // The wet arc behind the blade: a film of water catching the light.
+    final trail = 0.18 + 0.32 * pace;
+    final ta = ahead > 0 ? up - trail : up;
+    const wet = ui.Color(0x24D6E4FF), mid = ui.Color(0x0AD6E4FF), dry = ui.Color(0x00D6E4FF);
+    canvas.drawPath(
+      sector(ta, trail),
+      ui.Paint()
+        ..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [dry, mid, wet] : const [wet, mid, dry], ahead > 0 ? const [0.0, 0.75, 1.0] : const [0.0, 0.25, 1.0], ui.TileMode.clamp, ta, ta + trail),
+    );
+    // Fine streaks the rubber leaves in the film (a few concentric arcs).
+    final streak = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, h / 700)
+      ..color = const ui.Color(0x1AE8F0FF);
+    for (var i = 0; i < 6; i++) {
+      final rr = r0 + (r1 - r0) * (0.12 + 0.15 * i + 0.04 * math.sin(i * 7.3));
+      final sw = trail * (0.45 + 0.4 * ((i * 0.37) % 1));
+      canvas.drawArc(ui.Rect.fromCircle(center: ui.Offset.zero, radius: rr), ahead > 0 ? up - sw : up, sw, false, streak);
+    }
+    // Water piled up ahead of the rubber: a bright bulge and beads.
+    final bulge = 0.06;
+    final ba = ahead > 0 ? up : up - bulge;
+    const pile = ui.Color(0x38E6F0FF), none = ui.Color(0x00E6F0FF);
+    canvas.drawPath(
+      sector(ba, bulge),
+      ui.Paint()
+        ..shader = ui.Gradient.sweep(ui.Offset.zero, ahead > 0 ? const [pile, none] : const [none, pile], null, ui.TileMode.clamp, ba, ba + bulge),
+    );
+    // The ridge of water riding along the rubber's leading edge.
+    final rx = ahead * bw * 0.72;
+    canvas.drawLine(
+      ui.Offset(rx, -r1),
+      ui.Offset(rx, -r0),
+      ui.Paint()
+        ..color = const ui.Color(0x2EDCE8FF)
+        ..strokeWidth = bw * 0.32
+        ..strokeCap = ui.StrokeCap.round,
+    );
+    canvas.drawLine(
+      ui.Offset(rx + ahead * bw * 0.06, -r1 + bw),
+      ui.Offset(rx + ahead * bw * 0.06, -r0 - bw),
+      ui.Paint()
+        ..color = const ui.Color(0x66F4F8FF)
+        ..strokeWidth = math.max(1.0, bw * 0.06),
+    );
+    // A soft shadow so the blade reads as a solid thing on the glass.
+    canvas.drawRRect(
+      ui.RRect.fromLTRBR(-bw * 0.9 + bw * 0.35, -r1 - bw * 0.3, bw * 0.9 + bw * 0.35, -r0 * 0.4, ui.Radius.circular(bw)),
+      ui.Paint()
+        ..color = const ui.Color(0x8C000000)
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, bw * 0.9),
+    );
+    // The arm: tapered, with a lit edge.
+    final arm = ui.Path()
+      ..moveTo(-bw * 0.5, 0)
+      ..lineTo(bw * 0.5, 0)
+      ..lineTo(bw * 0.3, -reach * 0.6)
+      ..lineTo(-bw * 0.3, -reach * 0.6)
+      ..close();
+    canvas.drawPath(arm, ui.Paint()..color = const ui.Color(0xFF0A0A11));
+    canvas.drawLine(
+      ui.Offset(-ahead * bw * 0.48, 0),
+      ui.Offset(-ahead * bw * 0.28, -reach * 0.6),
+      ui.Paint()
+        ..color = const ui.Color(0x66545468)
+        ..strokeWidth = math.max(1.0, bw * 0.1),
+    );
+    // The blade: a beam with a rounded profile (lit along one side),
+    // the rubber squeegee on the glass below it.
+    final rubber = ui.RRect.fromLTRBR(-bw * 0.62, -r1 - bw * 0.1, -bw * 0.62 + bw * 0.3, -r0 + bw * 0.1, ui.Radius.circular(bw * 0.15));
+    canvas.drawRRect(ahead > 0 ? rubber : rubber.shift(ui.Offset(bw * 0.94, 0)), ui.Paint()..color = const ui.Color(0xFF020203));
+    final beam = ui.RRect.fromLTRBR(-bw * 0.5, -r1, bw * 0.5, -r0, ui.Radius.circular(bw * 0.45));
+    canvas.drawRRect(
+      beam,
+      ui.Paint()
+        ..shader = ui.Gradient.linear(
+          ui.Offset(-bw * 0.5 * ahead, 0),
+          ui.Offset(bw * 0.5 * ahead, 0),
+          const [ui.Color(0xFF07070B), ui.Color(0xFF1C1C27), ui.Color(0xFF3B3A4C), ui.Color(0xFF101017), ui.Color(0xFF040406)],
+          const [0.0, 0.25, 0.42, 0.62, 1.0],
+        ),
+    );
+    // Clips where the arm grips the beam, and the end caps.
+    final clip = ui.Paint()..color = const ui.Color(0xFF15151E);
+    final clipHi = ui.Paint()
+      ..color = const ui.Color(0x55707088)
+      ..strokeWidth = math.max(1.0, bw * 0.08);
+    for (final t in const [0.3, 0.5]) {
+      final y = -(r0 + (r1 - r0) * t);
+      canvas.drawRRect(ui.RRect.fromLTRBR(-bw * 0.62, y - bw * 0.5, bw * 0.62, y + bw * 0.5, ui.Radius.circular(bw * 0.18)), clip);
+      canvas.drawLine(ui.Offset(-bw * 0.55, y - bw * 0.5), ui.Offset(bw * 0.55, y - bw * 0.5), clipHi);
+    }
+    // Neon glints from the city along the beam's edges.
+    canvas.drawLine(
+      ui.Offset(bw * 0.4 * ahead, -r1 + bw * 0.4),
+      ui.Offset(bw * 0.4 * ahead, -r0 - bw * 0.4),
+      ui.Paint()
+        ..color = const ui.Color(0xFFFF4FB0).withValues(alpha: 0.35)
+        ..strokeWidth = math.max(1.0, bw * 0.08),
+    );
+    canvas.drawLine(
+      ui.Offset(-bw * 0.4 * ahead, -r1 + bw * 0.4),
+      ui.Offset(-bw * 0.4 * ahead, -r0 - bw * 0.4),
+      ui.Paint()
+        ..color = const ui.Color(0xFF5FE6FF).withValues(alpha: 0.25)
+        ..strokeWidth = math.max(1.0, bw * 0.07),
+    );
+    canvas.restore();
   }
 
   @override

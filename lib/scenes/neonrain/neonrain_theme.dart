@@ -7,7 +7,7 @@ import '../../theme/palette.dart';
 const StarTheme kNeonRain = StarTheme(
   id: 'neonrain',
   name: 'Neon Rain',
-  blurb: 'Rain on the window, city lights blurred behind it, pulsing to the beat.',
+  blurb: 'A night drive in the rain: city lights slide past the wet glass, pulsing to the beat.',
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,

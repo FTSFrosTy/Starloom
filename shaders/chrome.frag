@@ -28,6 +28,18 @@ uniform vec4 uRingFront; // radius of the last 4 kicks' ring fronts
 uniform vec4 uRingAmp;   // their height now (already faded in and out)
 uniform vec4 uFx;        // spikes (eased 808), wild (eased lift), snare age, sparkle
 uniform vec4 uFx2;       // light hue drift, crown turn, snare strength, calm undulation
+uniform vec4 uCam;       // camera orbit angle, distance, height, look-at height
+uniform vec4 uFx3;       // erupt (the drop's sculpture), shatter, sculpture spin, rig brightness
+uniform vec4 uRig;       // rig sweep phase, rig kick, 808, the pool's clock
+uniform vec4 uDrop0;     // floating droplets: centre xyz, radius (0 = none)
+uniform vec4 uDrop1;
+uniform vec4 uDrop2;
+uniform vec4 uDrop3;
+uniform vec4 uDrop4;
+uniform vec4 uBeamA;     // the rig's 4 beams: azimuth at the horizon
+uniform vec4 uBeamL;     // and how far each leans per unit of elevation
+uniform vec4 uCyan;      // the studio's two colours this frame (they drift and
+uniform vec4 uViolet;    // swing on drops; worked out once a frame), w: horizon sway
 
 out vec4 fragColor;
 
@@ -76,7 +88,7 @@ float gline(float x, float k, float b) {
 // lo, hi: how much of each wave survives at this pixel size (1 = all,
 // 0 = finer than a pixel).
 float pool(vec2 p, float far, vec4 lo, vec4 hi, out vec2 g) {
-  float T = uMisc.y * 0.55 + uTime * 0.25;
+  float T = uRig.w;
   float calm = uFx2.w;
   float wild = uFx.y;
   float fade = 0.3 + 0.7 * far;
@@ -110,6 +122,17 @@ float pool(vec2 p, float far, vec4 lo, vec4 hi, out vec2 g) {
     h += a * sin(ph);
     g += a * cos(ph) * vec2(5.795, 1.83);
   }
+  // The mirror shattering: a burst of crossing chop.
+  float shat = uFx3.y;
+  if (shat > 0.001) {
+    a = 0.010 * shat * far * hi.w;
+    ph = dot(p, vec2(4.3, -5.1)) + T * 5.0;
+    h += a * sin(ph);
+    g += a * cos(ph) * vec2(4.3, -5.1);
+    ph = dot(p, vec2(-6.2, 2.4)) - T * 4.0;
+    h += a * sin(ph);
+    g += a * cos(ph) * vec2(-6.2, 2.4);
+  }
   // Kick rings from the centre.
   if (dot(uRingAmp, vec4(1.0)) > 1e-5) {
     float r = length(p);
@@ -139,7 +162,7 @@ float pool(vec2 p, float far, vec4 lo, vec4 hi, out vec2 g) {
 
 // pool() without the gradient, for the search (keep the two in step).
 float poolH(vec2 p, float far, vec4 lo, vec4 hi) {
-  float T = uMisc.y * 0.55 + uTime * 0.25;
+  float T = uRig.w;
   float calm = uFx2.w;
   float wild = uFx.y;
   float fade = 0.3 + 0.7 * far;
@@ -151,6 +174,10 @@ float poolH(vec2 p, float far, vec4 lo, vec4 hi) {
   h += 0.012 * (calm + wild) * far * lo.w * sin(dot(p, vec2(0.74, -3.626)) + T * 1.7);
   if (wild > 0.001) {
     h += 0.010 * wild * far * hi.x * sin(dot(p, vec2(5.795, 1.83)) - T * 2.3);
+  }
+  if (uFx3.y > 0.001) {
+    float a = 0.010 * uFx3.y * far * hi.w;
+    h += a * (sin(dot(p, vec2(4.3, -5.1)) + T * 5.0) + sin(dot(p, vec2(-6.2, 2.4)) - T * 4.0));
   }
   if (dot(uRingAmp, vec4(1.0)) > 1e-5) {
     float r = length(p);
@@ -203,12 +230,13 @@ vec3 hue(float t) {
 // A dark studio: a thin light line on the horizon, tall strip lights
 // standing round the pool, a softbox overhead, all on black so the chrome
 // gets crisp highlights. The colours drift and swing on drops. b blurs
-// every light by that angle (rough or sub-pixel ripples).
-vec3 studio(vec3 r, float b) {
+// every light by that angle (rough or sub-pixel ripples). direct: 1 when
+// the room is seen straight on (the drop's low camera), where the broad
+// lights made for reflections stay dim and the rig's beams take over.
+vec3 studio(vec3 r, float b, float direct) {
   float lift = uFx.y;
-  float drift = uFx2.x;
-  vec3 cyan = mix(vec3(0.16, 0.82, 1.0), hue(0.1 + drift), 0.5 * lift);
-  vec3 violet = mix(vec3(0.55, 0.28, 1.0), hue(0.6 + drift), 0.5 * lift);
+  vec3 cyan = uCyan.rgb;
+  vec3 violet = uViolet.rgb;
   vec3 silver = vec3(0.88, 0.92, 1.0);
   float el = r.y;
   float az = atan(r.x, r.z);
@@ -216,7 +244,7 @@ vec3 studio(vec3 r, float b) {
   // A faint wash from above so the near pool still shows its ripples.
   c += vec3(0.08, 0.09, 0.13) * smoothstep(0.2, 0.95, el);
   // The horizon: a thin bright line with a soft coloured glow.
-  vec3 line = mix(cyan, violet, smoothstep(0.15, 1.1, abs(az + 0.5 * sin(drift * 5.0))));
+  vec3 line = mix(cyan, violet, smoothstep(0.15, 1.1, abs(az + uCyan.w)));
   float ad = max(0.0, abs(az) - 0.7);
   float ahead = exp(-ad * ad * 3.0);
   float kl = 70.0 / (1.0 + 70.0 * b);
@@ -228,7 +256,8 @@ vec3 studio(vec3 r, float b) {
       + mix(silver, cyan, 0.65) * gline(el - 0.19, 40.0, b) * 0.95
       + silver * gline(el - 0.34, 30.0, b) * 0.55
       + mix(silver, violet, 0.7) * gline(el - 0.56, 22.0, b) * 0.2;
-  c += bars * exp(-ad * ad * 1.5) * (0.85 + 0.3 * lift);
+  float dim = 1.0 - 0.88 * direct;
+  c += bars * exp(-ad * ad * 1.5) * (0.85 + 0.3 * lift) * dim;
   // Strip lights standing round the pool (blur in azimuth grows near the pole).
   float vert = smoothstep(-0.1, 0.06, el) * (1.0 - smoothstep(0.4, 0.7, el));
   float ba = b * inversesqrt(max(1.0 - el * el, 0.1));
@@ -237,7 +266,7 @@ vec3 studio(vec3 r, float b) {
       + cyan * gline(az - 2.0, 4.243, ba) * 2.4
       + violet * gline(az + 2.05, 4.243, ba) * 2.4
       + silver * gline(abs(az) - 3.14159, 2.646, ba) * 2.2;
-  c += strips * vert;
+  c += strips * vert * dim;
   // A thin ring light high overhead: crisp rims on the domes and spike
   // shoulders, a faint wandering line in the near pool.
   c += mix(silver, cyan, 0.25) * gline(el - 0.8, 26.0, b) * 0.4;
@@ -248,6 +277,21 @@ vec3 studio(vec3 r, float b) {
     float w = 0.15 + 2.0 * b / el;
     float box = 1.0 - smoothstep(-w, w, max(d.x, d.y));
     c += silver * box * 1.7;
+  }
+  // The concert rig: four beams fanning up from behind the horizon,
+  // sweeping and leaning in time, in the act's colours. In the pool they
+  // become bright streaks sliding across the chrome.
+  float rig = uFx3.w;
+  if (rig > 0.01 && el > -0.03) {
+    float rise = smoothstep(-0.03, 0.04, el) * exp(-el * (1.6 + 1.4 * direct));
+    float kick = 1.0 + 0.7 * uRig.y;
+    vec4 x = az - uBeamA - uBeamL * el;
+    // A crisp core (blurred like every light) in a soft haze.
+    float s = inversesqrt(1.0 + pow2(26.0 * ba));
+    vec4 core = exp(-pow2v(x * 26.0 * s)) * s * 1.3 + (0.06 + 0.1 * direct) / (1.0 + pow2v(x * 6.0));
+    vec3 beams = (mix(cyan, silver, 0.25) * core.x + mix(violet, silver, 0.25) * core.y
+        + mix(violet, cyan, 0.3) * core.z + mix(cyan, violet, 0.5) * core.w);
+    c += beams * rig * rise * kick;
   }
   return c;
 }
@@ -263,7 +307,7 @@ vec3 shade(vec3 pos, vec3 n, vec3 rd, float t, float blur, float fw) {
   // itself: keep them on the horizon line.
   r.y = max(r.y, -0.02);
   float ndv = clamp(dot(n, v), 0.0, 1.0);
-  vec3 env = studio(r, blur);
+  vec3 env = studio(r, blur, 0.85 * clamp((1.0 - uFx2.w) * 1.08, 0.0, 1.0));
   // Polished chrome: bright everywhere, a touch brighter at grazing angles.
   float fres = 0.62 + 0.38 * pow(1.0 - ndv, 4.0);
   vec3 col = env * vec3(0.86, 0.9, 0.98) * fres;
@@ -301,9 +345,201 @@ vec3 shade(vec3 pos, vec3 n, vec3 rd, float t, float blur, float fw) {
   // Distance haze into the horizon.
   float fog = 1.0 - exp(-max(0.0, t - 6.0) * 0.045);
   if (fog > 0.001) {
-    col = mix(col, studio(normalize(vec3(rd.x, 0.02, rd.z)), blur) * 0.7, fog);
+    col = mix(col, studio(normalize(vec3(rd.x, 0.02, rd.z)), blur, 0.0) * 0.7, fog);
   }
   return col;
+}
+
+// ---- the drop: a twisting ferrofluid spire and floating droplets -------
+
+const float SR = 0.42;   // the spire's foot radius
+
+// Its height, and its foot (under the liquid): it rises out of the pool
+// as it grows and sinks back into it as the drop fades.
+// As the drop fades it melts: lower, wider, rounder, the flutes smoothing
+// out, until it is a bead of chrome settling back into the crown.
+float spireMelt() { return 1.0 - smoothstep(0.5, 0.9, uFx3.x); }
+// Breathes with the 808 (uFx.x): tall on a hit, sinking between them.
+float spireH() { return (0.5 + 0.7 * uFx.x) * (0.55 + 0.45 * uFx3.x) * (0.93 + 0.07 * uRig.z) * (1.0 - 0.45 * spireMelt()); }
+float spireY(float H) { return -0.12 - (1.0 - uFx3.x) * 0.62 * H; }
+
+// The spire's twisting ridges at p (1 on a ridge, 0 in a groove).
+float spireRidge(vec3 p) {
+  float ax = abs(p.x) < 1e-6 ? 1e-6 : p.x;
+  return 0.5 + 0.5 * cos(3.0 * atan(p.z, ax) + 4.5 * p.y - 2.0 * uFx3.z);
+}
+
+// A (conservative) distance to the spire: a cone with a gentle belly and
+// three flutes twisting tightly up it to a needle tip, like a drill.
+float spire(vec3 p, float H) {
+  float m = spireMelt();
+  float y = p.y - spireY(H);
+  float yn = clamp(y / H, 0.0, 1.0);
+  float r0 = SR * pow(1.0 - yn, 1.5) * (1.0 + 0.05 * uHits.x);
+  float rg = spireRidge(p);
+  float rho = length(p.xz);
+  float dc = y > H ? length(vec2(rho, y - H)) : (rho - r0 * (0.78 + 0.26 * mix(rg * rg, 0.6, m))) * 0.5;
+  if (m < 0.001) return dc;
+  // The melted bead: a squat ellipsoid on the same foot.
+  vec3 er = vec3(SR * 1.25, H, SR * 1.25);
+  vec3 q = vec3(p.x, y, p.z) / er;
+  float de = (length(q) - 1.0) * SR * 1.25 * 0.8;
+  return mix(dc, de, m);
+}
+
+vec3 spireN(vec3 p, float H, float e) {
+  vec2 k = vec2(1.0, -1.0);
+  vec3 v = k.xyy * spire(p + k.xyy * e, H) + k.yyx * spire(p + k.yyx * e, H)
+      + k.yxy * spire(p + k.yxy * e, H) + k.xxx * spire(p + k.xxx * e, H);
+  return v * inversesqrt(max(dot(v, v), 1e-12));
+}
+
+// Sphere-traces the spire inside its bounding cylinder. Returns the hit t
+// (or -1) and, in miss, the closest near miss (t, gap in pixels).
+float traceSpire(vec3 ro, vec3 rd, float H, float tMax, float pa, int n, out vec2 miss) {
+  miss = vec2(0.0, 1e3);
+  float rb = (1.2 + 0.1 * spireMelt()) * SR;
+  vec2 o = ro.xz;
+  vec2 d = rd.xz;
+  float a = dot(d, d);
+  if (a < 1e-8) return -1.0;
+  float b = dot(o, d);
+  float disc = b * b - a * (dot(o, o) - rb * rb);
+  if (disc <= 0.0) return -1.0;
+  float sq = sqrt(disc);
+  float t0 = (-b - sq) / a;
+  float t1 = (-b + sq) / a;
+  float y0 = max(spireY(H), -0.2);
+  float yTop = spireY(H) + H + 0.01;
+  if (yTop < -0.05) return -1.0;
+  if (abs(rd.y) > 1e-6) {
+    float ya = (y0 - ro.y) / rd.y;
+    float yb = (yTop - ro.y) / rd.y;
+    t0 = max(t0, min(ya, yb));
+    t1 = min(t1, max(ya, yb));
+  }
+  t0 = max(t0, 0.0);
+  t1 = min(t1, tMax);
+  if (t0 >= t1) return -1.0;
+  float t = t0;
+  for (int i = 0; i < 48; i++) {
+    if (i >= n || t > t1) break;
+    float dd = spire(ro + rd * t, H);
+    float gap = dd / max(t * pa, 1e-5);
+    if (gap < miss.y) miss = vec2(t, gap);
+    if (gap < 0.2) return t;
+    t += dd;
+  }
+  return -1.0;
+}
+
+// Chrome that hangs in the air: below the horizon it sees the pool, which
+// is itself a mirror of the studio.
+vec3 shadeObj(vec3 pos, vec3 n, vec3 rd, float blur) {
+  vec3 r = reflect(rd, n);
+  float under = smoothstep(0.0, 0.08, -r.y);
+  vec3 env = studio(vec3(r.x, abs(r.y), r.z), blur + 0.03 * under, 0.0) * mix(1.0, 0.45, under);
+  float ndv = clamp(-dot(n, rd), 0.0, 1.0);
+  float fres = 0.62 + 0.38 * pow(1.0 - ndv, 4.0);
+  vec3 col = env * vec3(0.86, 0.9, 0.98) * fres;
+  float lum = dot(env, vec3(0.3, 0.5, 0.2));
+  vec3 film = hue(ndv * 1.3 + 0.25 * pos.y + uFx2.x);
+  col += film * smoothstep(0.1, 1.2, lum) * (0.35 + 0.3 * uFx.y);
+  return mix(col, col * film * 1.7, 0.3 * (1.0 - ndv));
+}
+
+vec3 shadeSpire(vec3 pos, vec3 rd, float H, float t, float pa) {
+  vec3 n = spireN(pos, H, 0.0015 + t * pa);
+  vec3 col = shadeObj(pos, n, rd, 0.5 * pa + 0.01);
+  // The grooves between the ridges catch less of the studio.
+  return col * mix(0.78 + 0.22 * spireRidge(pos), 1.0, spireMelt());
+}
+
+// A droplet's wobbling, slightly oblate radii: liquid, not a bearing.
+// It squashes and stretches on its own clock, a little more with the 808.
+vec3 dropRad(vec4 s, float k) {
+  float w = (0.07 + 0.06 * uHits.w * uMisc.x) * sin(uTime * (6.1 + 0.9 * k) + k * 2.3);
+  float w2 = 0.04 * sin(uTime * (4.3 + 0.7 * k) + k * 1.1);
+  return s.w * vec3(1.06 + 0.5 * w + w2, 0.9 - w, 1.06 + 0.5 * w - w2);
+}
+
+// One droplet against a ray: keeps the nearest, with how much of this
+// pixel it covers (a soft, exact edge) and the t of that.
+void drop(vec4 s, float k, vec3 ro, vec3 rd, float pa, inout vec4 best, inout vec3 bt, inout vec3 brad) {
+  if (s.w < 0.003) return;
+  vec3 rad = dropRad(s, k);
+  vec3 oc = (ro - s.xyz) / rad;
+  vec3 dq = rd / rad;
+  float a = dot(dq, dq);
+  float b = dot(oc, dq);
+  float tc = -b / a;
+  if (tc < 0.05) return;
+  float c2 = dot(oc, oc) - b * b / a;
+  float gap = (sqrt(max(c2, 0.0)) - 1.0) * s.w / (tc * pa);
+  float cov = clamp(0.5 - gap, 0.0, 1.0);
+  if (cov <= 0.0 || tc >= bt.x) return;
+  float h = (1.0 - c2) / a;
+  bt = vec3(h > 0.0 ? tc - sqrt(h) : tc, cov, k);
+  best = s;
+  brad = rad;
+}
+
+// Liquid chrome hanging in the air: the studio, the rig's two colours
+// wrapped round it, a bright coloured rim, and the pool's glow underneath.
+vec3 shadeDrop(vec3 pos, vec3 n, vec3 rd, float blur, float k) {
+  // The skin is never quite still: a slow, soft ripple over the normal.
+  vec3 wq = pos * 38.0 + vec3(uTime * 1.7, k * 3.1, -uTime * 1.3);
+  n = normalize(n + 0.06 * vec3(sin(wq.y + wq.z), sin(wq.z * 1.3 - wq.x), sin(wq.x * 0.9 + wq.y)));
+  vec3 r = reflect(rd, n);
+  float ndv = clamp(-dot(n, rd), 0.0, 1.0);
+  // Its lower half mirrors the bright, rippling pool (softly), not a void.
+  float under = smoothstep(0.0, 0.1, -r.y);
+  vec3 env = studio(vec3(r.x, abs(r.y), r.z), blur + 0.035 + 0.06 * under + 0.06 * smoothstep(0.0, -0.8, r.z), 0.0) * mix(1.0, 0.7, under);
+  float fres = 0.66 + 0.34 * pow(1.0 - ndv, 4.0);
+  vec3 col = env * vec3(0.88, 0.92, 0.98) * fres;
+  float lum = dot(env, vec3(0.3, 0.5, 0.2));
+  vec3 film = hue(ndv * 1.1 + 0.3 * pos.y + uFx2.x);
+  col += film * smoothstep(0.1, 1.2, lum) * 0.22;
+  vec3 rig = mix(uCyan.rgb, uViolet.rgb, 0.5 + 0.5 * sin(atan(r.x, r.z) * 1.5 + uFx2.x * 6.0));
+  // The coloured room, wrapped softly round the bead.
+  vec3 silver = vec3(0.85, 0.9, 1.0);
+  col += mix(rig, silver, 0.35) * (0.3 + 0.15 * uFx3.w) * smoothstep(-0.05, 0.75, r.y);
+  // Underneath it sees the lit pool, not black.
+  col += mix(uViolet.rgb, uCyan.rgb, 0.4) * 0.16 * smoothstep(0.05, -0.6, r.y);
+  // A thin, bright rim where the liquid turns away.
+  col += rig * pow(1.0 - ndv, 3.0) * 0.35;
+  return col;
+}
+
+// The droplets along a ray: returns the colour, with coverage in w.
+vec4 drops(vec3 ro, vec3 rd, float pa, float tMax, float blur) {
+  vec4 best = vec4(0.0);
+  vec3 bt = vec3(tMax, 0.0, 0.0);
+  vec3 brad = vec3(1.0);
+  drop(uDrop0, 0.0, ro, rd, pa, best, bt, brad);
+  drop(uDrop1, 1.0, ro, rd, pa, best, bt, brad);
+  drop(uDrop2, 2.0, ro, rd, pa, best, bt, brad);
+  drop(uDrop3, 3.0, ro, rd, pa, best, bt, brad);
+  drop(uDrop4, 4.0, ro, rd, pa, best, bt, brad);
+  if (bt.y <= 0.0) return vec4(0.0);
+  vec3 pos = ro + rd * bt.x;
+  vec3 n = (pos - best.xyz) / (brad * brad);
+  n *= inversesqrt(max(dot(n, n), 1e-10));
+  return vec4(shadeDrop(pos, n, rd, blur, bt.z), bt.y);
+}
+
+// The droplets' soft glow on the pool right under them (their contact
+// reflection): wide and faint when high, tight and brighter when low.
+vec3 dropGlow1(vec4 s, vec2 p) {
+  if (s.w < 0.003) return vec3(0.0);
+  float hgt = max(s.y, 0.0);
+  float sig = s.w * (1.2 + 1.6 * hgt);
+  vec2 d = p - s.xz;
+  return mix(uCyan.rgb, uViolet.rgb, 0.5) * exp(-dot(d, d) / (sig * sig)) / (1.0 + 3.0 * hgt);
+}
+
+vec3 dropGlow(vec2 p) {
+  return dropGlow1(uDrop0, p) + dropGlow1(uDrop1, p) + dropGlow1(uDrop2, p) + dropGlow1(uDrop3, p) + dropGlow1(uDrop4, p);
 }
 
 void main() {
@@ -317,8 +553,9 @@ void main() {
   uv.y = -uv.y;
 
   float play = uMisc.x;
-  vec3 ro = vec3(0.0, 1.55, -5.0);
-  vec3 ta = vec3(0.0, 0.3, 0.0);
+  // The camera: swoops lower and swings round the pool on a drop.
+  vec3 ro = vec3(sin(uCam.x) * uCam.y, uCam.z, -cos(uCam.x) * uCam.y);
+  vec3 ta = vec3(0.0, uCam.w, 0.0);
   vec3 fw = normalize(ta - ro);
   vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
   vec3 up = cross(fw, rt);
@@ -338,15 +575,27 @@ void main() {
   float tipN = 1.0 / max(pow(1.0 - sqrt(tipr) / FOOT, sharp), 0.1);
   float fr = 7.0 + 4.0 * uBandsLo.y;
   vec3 col;
+  float tScene = 1e9;
 
-  if (rd.y < -0.0005) {
+  // The drop's spire first: where it stands clear of the pool, nothing
+  // behind it needs tracing.
+  float H = spireH();
+  float tS = -1.0;
+  vec2 sMiss = vec2(0.0, 1e3);
+  if (uFx3.x > 0.01) tS = traceSpire(ro, rd, H, 60.0, pa, 48, sMiss);
+  bool clear = tS > 0.0 && ro.y + rd.y * tS > moundA + 0.14;
+
+  if (clear) {
+    col = shadeSpire(ro + rd * tS, rd, H, tS, pa);
+    tScene = tS;
+  } else if (rd.y < -0.0005) {
     float down = -rd.y;
     vec2 o = ro.xz;
     vec2 dxz = rd.xz;
     float dd = max(dot(dxz, dxz), 1e-6);
     // How far the pool can reach above / below 0 along this ray.
     float snareA = uFx.z < 1.2 ? 0.007 * uFx2.z * exp(-uFx.z * 3.0) : 0.0;
-    float wmax = 0.06 * uFx2.w + 0.012 * (uFx2.w + wild) + 0.01 * wild + dot(uRingAmp, vec4(1.0)) + snareA;
+    float wmax = 0.06 * uFx2.w + 0.012 * (uFx2.w + wild) + 0.01 * wild + dot(uRingAmp, vec4(1.0)) + snareA + 0.02 * uFx3.y;
     vec2 cl = o + dxz * max(0.0, -dot(o, dxz) / dd);
     float hiB = wmax + moundA * exp(-dot(cl, cl) / (R * R));
     float tLo = min((ro.y + wmax) / down, 90.0);
@@ -357,7 +606,7 @@ void main() {
     float stretch = inversesqrt(max(down, 0.03));
     float fwB = 0.5 * (tHi + tLo) * pa * stretch;
     vec4 k1 = vec4(1.3, 1.9, 2.9, 3.7);
-    vec4 k2 = vec4(6.1, fr, 13.6, 1.0);
+    vec4 k2 = vec4(6.1, fr, 13.6, 6.7);
     vec4 lo = exp(-0.5 * pow2(fwB) * k1 * k1);
     vec4 hi = exp(-0.5 * pow2(fwB) * k2 * k2);
 
@@ -396,7 +645,7 @@ void main() {
     vec4 edgeP = vec4(0.0);
     float hitD = 0.0, edgeD = 0.0;
     // The liquid's curvature bound, all but the kick rings (per cell).
-    float kapS = 0.31 * uFx2.w + 0.164 * (uFx2.w + wild) + 0.372 * wild + 185.0 * snareA + 2.0 * moundA / (R * R);
+    float kapS = 0.31 * uFx2.w + 0.164 * (uFx2.w + wild) + 0.372 * wild + 185.0 * snareA + 0.9 * uFx3.y + 2.0 * moundA / (R * R);
     float Rc = 1.8 * R + 0.6 * CELL;
     float cb = dot(o, dxz);
     float disc = cb * cb - dd * (dot(o, o) - Rc * Rc);
@@ -405,6 +654,7 @@ void main() {
       float topC = moundA + 1.2 * spike * tipN + wmax + 0.02;
       float t = max(max((-cb - sq) / dd, (ro.y - topC) / down), 0.0);
       float tEnd = min((-cb + sq) / dd, tBase);
+      if (tS > 0.0) tEnd = min(tEnd, tS);
       float ca = cos(uFx2.y), sa = sin(uFx2.y);
       // Ray in (rotated) cell units.
       vec2 qo = vec2(ca * o.x + sa * o.y, -sa * o.x + ca * o.y) / CELL;
@@ -436,6 +686,10 @@ void main() {
           // Tiny spikes would only be specks breaking the mirror: let them
           // sink right in.
           A *= smoothstep(0.012, 0.05, A) * tipN;
+          // The spire takes the middle of the crown.
+          // (As it melts into a wide bead, its hole in the crown widens.)
+          float sm = spireMelt() * smoothstep(0.2, 0.45, uFx3.x);
+          A *= 1.0 - 0.9 * max(uFx3.x, sm) * exp(-rc * rc * (10.0 - 6.0 * sm));
         }
         if (A > 0.002 && yOut < floorC + A) {
           vec2 cw = vec2(ca * cq.x - sa * cq.y, sa * cq.x + ca * cq.y);
@@ -529,12 +783,45 @@ void main() {
       float rp = length(pos.xz);
       vec4 rr = rp - uRingFront;
       float ringA = dot(uRingAmp, exp(-rr * rr * 6.0)) / (1.0 + 0.35 * rp);
-      vec4 s2 = vec4(0.061 * wild * far, ringA * fr, snareA * 13.6 * far, 0.0);
+      vec4 s2 = vec4(0.061 * wild * far, ringA * fr, snareA * 13.6 * far, 0.095 * uFx3.y * far);
       float lost = sqrt(max(0.0, dot(s1 * s1, max(vec4(0.0), 1.0 - lo * lo)) + dot(s2 * s2, max(vec4(0.0), 1.0 - hi * hi))));
       float curv = fwP * (dot(s1 * k1, lo) + dot(s2 * k2, hi));
       blur = 2.0 * (lost + curv) + 0.5 * pa;
     }
     col = shade(pos, n, rd, tHit, blur, fwP);
+    tScene = tHit;
+    // The spire and the droplets, mirrored in the pool.
+    if (!onSpike && (uFx3.x > 0.01 || uDrop0.w + uDrop1.w + uDrop2.w + uDrop3.w + uDrop4.w > 0.0)) {
+      // A clean mirror: the crown's broad mound would bend the image into
+      // a blob, so the reflection sees the pool as flat with only its
+      // ripples (softened) left to break it up.
+      float rp2 = dot(pos.xz, pos.xz);
+      vec2 gm = -2.0 * pos.xz / (R * R) * moundA * exp(-rp2 / (R * R));
+      vec3 nr = normalize(vec3(-0.14 * (g.x - gm.x), 1.0, -0.14 * (g.y - gm.y)));
+      vec3 rr = reflect(rd, nr);
+      rr.y = max(rr.y, 0.002);
+      float tR = 40.0;
+      // Clear near the spire's foot and in a still pool; further out the
+      // ripples break the image up, so it fades into the studio's.
+      float clearR = (1.0 - smoothstep(0.05, 0.3, blur)) * exp(-max(0.0, length(pos.xz) - 0.9) * 0.6);
+      if (uFx3.x > 0.01 && clearR > 0.01) {
+        vec2 m2;
+        float tr = traceSpire(pos, rr, H, 40.0, 2.0 * pa, 24, m2);
+        if (tr > 0.0) {
+          vec3 sp = pos + rr * tr;
+          // The image fades away from the foot towards the mirrored tip.
+          float up = clamp((sp.y - spireY(H)) / H, 0.0, 1.0);
+          float k = clearR * 0.8 * pow2(1.0 - up);
+          // Shaded as the camera sees it, so it reads as the spire's own
+          // image rather than its dark underside.
+          col = mix(col, shadeSpire(sp, normalize(vec3(rr.x, -rr.y, rr.z)), H, tr, 2.0 * pa + 0.01) * 0.8, k);
+          tR = tr;
+        }
+      }
+      vec4 rdc = drops(pos, rr, pa + 2.0 * blur, tR, blur + 0.01);
+      if (rdc.w > 0.0) col = mix(col, rdc.rgb * 0.7, rdc.w * mix(0.35, 0.85, 1.0 - uFx2.w) * (1.0 - smoothstep(0.02, 0.25, blur)));
+      col += dropGlow(pos.xz) * 0.5;
+    }
     // Where a spike meets the liquid it melts into the pool's own
     // reflection (a soft meniscus, not a hard, stair-stepped crease); far
     // off or tiny, more of the spike melts so it never turns to specks.
@@ -557,8 +844,21 @@ void main() {
     }
   } else {
     // Above the horizon: the dark studio itself.
-    col = studio(rd, 0.5 * pa);
+    col = studio(rd, 0.5 * pa, 1.0);
   }
+
+  if (!clear && uFx3.x > 0.01) {
+    if (tS > 0.0 && tS < tScene) {
+      col = shadeSpire(ro + rd * tS, rd, H, tS, pa);
+      tScene = tS;
+    } else if (tS < 0.0 && sMiss.y < 1.5 && sMiss.x < tScene) {
+      // Antialias the spire's silhouette from its closest near miss.
+      float cov = 0.5 * clamp(1.0 - (sMiss.y - 0.2) / 1.3, 0.0, 1.0);
+      col = mix(col, shadeSpire(ro + rd * sMiss.x, rd, H, sMiss.x, pa), cov);
+    }
+  }
+  vec4 dc = drops(ro, rd, pa, tScene, 0.5 * pa + 0.004);
+  col = mix(col, dc.rgb, dc.w);
 
   // The kick lifts the whole room only a little.
   col *= 1.0 + 0.1 * uHits.x * play + 0.06 * uHits.y * play;
@@ -572,6 +872,6 @@ void main() {
 
   // Keep every standard uniform live (unused ones must not be dropped).
   col += 1e-6 * (uHits.z + uHits.w + uLevels.x + uLevels.y + uLevels.z + uLevels.w
-      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.z + uMisc.w + aspect);
+      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.y + uMisc.z + uMisc.w + uTime + aspect + uRig.x + uViolet.w);
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

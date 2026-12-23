@@ -56,10 +56,18 @@ class WarpPlanet {
   }
 
   void paint(ui.Canvas canvas, ui.Size size, ui.Offset vp, SceneFrame f,
-      {required double breath, required double boost, required double warp, required double play}) {
+      {required double breath, required double boost, required double warp, required double play, double journey = 1, ui.Offset shake = ui.Offset.zero}) {
     final at = place(size);
-    if (at == null) return;
-    final (base, r) = at;
+    if (at == null || journey <= 0 || journey >= 2) return;
+    final (home, r0) = at;
+    // The journey: far ahead at the vanishing point (0), at home (1), then
+    // rushing past close by (2). Size and offset from the vanishing point
+    // both go as 1 / distance, like the stars.
+    final dist = journey < 1 ? 8 + (1 - 8) * journey : 1 + (0.28 - 1) * (journey - 1);
+    final g = 1 / dist;
+    final base = vp + (home + shake - vp) * g;
+    final r = r0 * g;
+    if (r < 1.5) return;
     final t = f.time;
     // A very slow float, and a little shove from the 808.
     final c = base + ui.Offset(r * 0.06 * math.sin(t * 0.17), r * 0.05 * math.sin(t * 0.23 + 1.0) - r * 0.03 * breath);
