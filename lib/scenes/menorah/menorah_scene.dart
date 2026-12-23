@@ -295,7 +295,6 @@ class MenorahScene extends Scene {
     toys.paint(canvas, _l, f, fx, light);
     fx.paint(canvas, _l, f, light);
     story.paint(canvas, _l, f);
-    toys.paintOver(canvas, _l);
   }
 
   @override

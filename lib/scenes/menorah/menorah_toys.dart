@@ -596,11 +596,6 @@ class MenorahToys {
     _letters(canvas, l);
   }
 
-  /// Things before the eye, over all the rest.
-  void paintOver(ui.Canvas canvas, MenorahLayout l) {
-    final coins = _coins;
-  }
-
   double _depth(int id, MenorahLayout l) => switch (id) {
         200 => -l.jug.y / kTilt,
         201 => -l.plate.y / kTilt,

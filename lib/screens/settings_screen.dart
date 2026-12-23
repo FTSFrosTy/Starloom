@@ -744,7 +744,8 @@ class ThemePicker extends StatelessWidget {
               'Moonlit is the original. Gothic Town, Ghost Town, Snow Village and Harvest are real 3D clay sets, built and lit in Blender. '
               'Music Box, Lantern Reef and Mushroom Hollow bring their own visualizers and particles. '
               'Light Show swaps the clay for glossy glass over a full-screen light show. '
-              'The newest themes are full-screen scenes drawn on the graphics card that follow the kick, snare, hi-hats and 808s.',
+              'The newest themes are full-screen scenes drawn on the graphics card that follow the kick, snare, hi-hats and 808s. '
+              'The Christmas and Hanukkah ones also follow your finger or mouse: wipe, swing, spin, tap, and brush the snow off the buttons.',
               style: Clay.book(14)),
         ),
         const SizedBox(height: 8),
