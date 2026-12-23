@@ -36,8 +36,8 @@ SceneFrame _run(ChromeScene scene, double seconds, {double stopAt = 999, FakeSon
 
 /// A quiet verse (0-8 s), a build, the drop (10 s on), a breakdown with no
 /// drums (24-28 s), then the drop again.
-FakeSong _songWithDrop() {
-  final t = FakeSong.trap(seconds: 60);
+FakeSong _songWithDrop({double seconds = 60}) {
+  final t = FakeSong.trap(seconds: seconds);
   bool gap(double x) => x >= 24 && x < 28;
   return FakeSong(
     kicksAt: t.kicksAt.where((x) => !gap(x)).toList(),
@@ -135,7 +135,7 @@ void main() {
     expect(births, greaterThan(5));
   });
 
-  test('the verse is the round-2 pool: camera at rest, no rig, no spire', () {
+  test('the verse is the round-2 pool: camera at rest, no rig, no droplets', () {
     final scene = ChromeScene();
     var worst = 0.0;
     _run(scene, 7.5, song: _songWithDrop(), each: (t, f) {
@@ -147,10 +147,9 @@ void main() {
     expect(worst, lessThan(1e-3));
   });
 
-  test('the drop: the spire erupts, droplets hang, the camera swoops, the rig lights', () {
+  test('the drop: the crown spreads, droplets hang, the camera swoops, the rig lights', () {
     final scene = ChromeScene();
-    // The spire stands only for a few seconds after the drop: look at the
-    // moment it is tallest.
+    // The drop is an event of a few seconds: look at its peak.
     var top = 0.0;
     List<double>? best;
     var standing = 0.0;
@@ -172,12 +171,54 @@ void main() {
     final radii = [for (var d = 0; d < ChromeScene.maxDrops; d++) u[31 + 4 * d]];
     expect(radii.where((r) => r > 0.02).length, greaterThanOrEqualTo(4));
     expect(radii.every((r) => r < 0.1), isTrue);
-    // They hang round the spire, clear of the pool.
+    // They hang round the crown, clear of the pool.
     for (var d = 0; d < ChromeScene.maxDrops; d++) {
       if (radii[d] < 0.02) continue;
       expect(u[29 + 4 * d], greaterThan(0.3));
       expect(math.sqrt(u[28 + 4 * d] * u[28 + 4 * d] + u[30 + 4 * d] * u[30 + 4 * d]), inInclusiveRange(0.5, 1.8));
     }
+  });
+
+  test('the crown pumps with every hit through a loud song, never railed', () {
+    final scene = ChromeScene();
+    final win = <double>[];
+    var high = 0.0, total = 0.0, windows = 0;
+    _run(scene, 60, song: _songWithDrop(seconds: 62), each: (t, f) {
+      if (t < 30) return;
+      final s = scene.uniformValues(f)[8];
+      win.add(s);
+      total += f.dt;
+      if (s > 0.85) high += f.dt;
+      // Every two seconds (about a bar) the crown both rises and falls.
+      if (win.length >= 120) {
+        final lo = win.reduce(math.min), hi = win.reduce(math.max);
+        expect(hi - lo, greaterThan(0.3), reason: 'it breathes at t=$t ($lo … $hi)');
+        expect(lo, lessThan(0.5), reason: 'it falls between hits at t=$t');
+        win.clear();
+        windows++;
+      }
+    });
+    expect(windows, greaterThan(10));
+    expect(high / total, lessThan(0.05), reason: 'hardly ever near the top');
+  });
+
+  test('the drop is time-limited: deep into a loud song only the crown and a dim rig remain', () {
+    final scene = ChromeScene();
+    var shatterAt = -99.0;
+    _run(scene, 90, song: _songWithDrop(seconds: 92), each: (t, f) {
+      final u = scene.uniformValues(f);
+      if (u[21] > 0.5) shatterAt = t;
+      if (t < 52) return;
+      expect(f.lift, greaterThan(0.5), reason: 'the song is still loud at t=$t');
+      expect(scene.erupt, lessThan(0.05), reason: 'the drop is over at t=$t');
+      expect(u[20], 0);
+      expect(u[63], lessThan(0.05), reason: 'the crown is back to its size');
+      // (A shatter throws a few up for a moment; they fall straight back.)
+      if (t - shatterAt > 3) {
+        expect([for (var d = 0; d < 5; d++) u[31 + 4 * d]].every((r) => r == 0), isTrue, reason: 'droplets back in the pool at t=$t');
+      }
+      if (scene.freeze < 0.1 && t - shatterAt > 3) expect(u[23], lessThan(0.4), reason: 'the rig dims at t=$t');
+    });
   });
 
   test('a breakdown freezes the pool still; the next kick shatters it', () {
@@ -243,7 +284,7 @@ void main() {
     final u = _uniforms(scene, f);
     expect(u.every((v) => v.isFinite), isTrue);
     expect(f.play, lessThan(0.05));
-    expect(u[20], lessThan(0.02), reason: 'the spire has sunk');
+    expect(u[20], 0, reason: 'never a spire');
     expect(u[23], lessThan(0.05), reason: 'the rig is off');
     expect(u.sublist(28, 48).every((v) => v == 0) || [for (var d = 0; d < 5; d++) u[31 + 4 * d]].every((r) => r == 0), isTrue);
     expect(u[18], greaterThan(1.5), reason: 'the camera is back up');

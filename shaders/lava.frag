@@ -273,7 +273,7 @@ vec3 lampOutside(vec2 p, float A, float rv, float px, vec3 bulbCol, out float gl
   vec3 deep = uQ0.xyz;
   // The wall: near black, lit by the lamp around the glass.
   float gd = max(ax - hw, 0.0) + max(p.y - yt, 0.0) + max(yb - p.y, 0.0) * 0.6;
-  vec3 c = deep * 0.45 + bulbCol * (0.16 * exp(-gd * 7.0) + 0.05 * exp(-gd * 1.8));
+  vec3 c = deep * 0.5 + bulbCol * (0.16 * exp(-gd * 7.0) + 0.085 * exp(-gd * 1.6));
   // The table the lamp stands on, with the lamp's light pooled on it.
   if (p.y < foot) {
     float dy = foot - p.y;
@@ -333,10 +333,13 @@ void main() {
 
   vec3 bulbCol = mix(uQ3.xyz, uQ4.xyz, 0.35 + 0.35 * warm);
 
-  // Seen from outside, a wide view's lamp is drawn narrower than the
-  // screen (its glass squeezes what's inside), so it keeps a lamp's shape.
-  float kx = 1.0 + (max(1.0, A / 0.58) - 1.0) * reveal;
+  // Seen from outside, a wide view's lamp is drawn as a tall, slim lamp
+  // (at most 0.27 wide each side of the middle): its glass bends the light
+  // like a cylinder, barely squeezing the middle and hard at the sides
+  // (LavaDirector.glassX is the inverse).
+  float kx = 1.0 + (max(1.0, A / 0.27) - 1.0) * reveal;
   float Ag = A / kx;
+  float kc = min(kx, 1.3), ke = kx - kc;
 
   float inGlass = 1.0;
   vec3 room = vec3(0.0);
@@ -350,7 +353,8 @@ void main() {
   if (inGlass > 0.0) {
     // The liquid swirls into a vortex (on drops): content turns about the
     // middle, most near it. q is where in the lamp this pixel looks.
-    vec2 q = vec2(p.x * kx, p.y);
+    float gu = p.x / Ag;
+    vec2 q = vec2(Ag * (kc * gu + ke * gu * gu * gu * abs(gu)), p.y);
     float rc = 1.0, rs = 0.0;
     float sw = uP0.w;
     float spiral = 0.0;

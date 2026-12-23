@@ -73,7 +73,7 @@ const List<LavaPalette> kLavaActs = [
   LavaPalette(
     name: 'sunset',
     wax: [
-      [0.42, 0.05, 0.10],
+      [0.52, 0.07, 0.17],
       [0.96, 0.22, 0.14],
       [1.00, 0.50, 0.12],
       [1.00, 0.76, 0.40],
@@ -245,7 +245,7 @@ class LavaDirector {
     if (boilT >= 0) {
       final t = boilT;
       // Pull back to show the lamp (eased), hold, push back in, settle.
-      final out = _ss(0.35, 2.1, t) * (1 - _ss(3.7, 5.4, t));
+      final out = _ss(0.35, 2.1, t) * (1 - _ss(3.6, 5.8, t));
       final settle = _ss(4.6, 5.6, t) * (1 - _ss(5.6, 7.0, t));
       zoomTo = 1 + 0.52 * out - 0.05 * settle;
       camTo = -0.075 * out;
@@ -287,11 +287,7 @@ class LavaDirector {
 
   /// Where a point in the lamp (lamp units) shows on screen (screen units:
   /// the height is 1, y up, the middle is 0): the vortex turns it about
-  /// the middle, then the camera.
-  ///
-  /// [aspect] is the view's width / height: on wide views the lamp seen
-  /// from outside is drawn narrower than the screen (its glass bends the
-  /// light, see [squeeze]).
+  /// the middle, then the glass (see [glassX]), then the camera.
   (double, double) toScreen(double x, double y, double aspect) {
     var qx = x, qy = y;
     if (swirl > 0.001) {
@@ -302,20 +298,42 @@ class LavaDirector {
       qy = s * dx + c * dy - 0.02;
     }
     final z = zoom.clamp(0.7, 2.0);
-    return (qx / squeeze(aspect) / z, (qy - camY) / z);
+    return (glassX(qx, aspect) / z, (qy - camY) / z);
   }
 
-  /// How much narrower than the screen the lamp is drawn while it is seen
-  /// from outside (1 = not at all), so a wide view still shows a lamp's
-  /// proportions (as kx in the shader).
+  /// The widest the lamp's glass is drawn (half-width, lamp units) once it
+  /// is seen from outside, so a wide screen still shows a tall, slim lamp.
+  static const slim = 0.27;
+
+  /// How much the glass squeezes the lamp's width once seen from outside
+  /// (1 = not at all: narrow screens, or the camera inside).
   double squeeze(double aspect) {
     final a = aspect / 2;
-    return 1 + (math.max(1.0, a / 0.58) - 1) * reveal;
+    return 1 + (math.max(1.0, a / slim) - 1) * reveal;
   }
 
-  /// Glass half-width at lamp height [y] for [a] = aspect / 2 while the
-  /// lamp is shown from outside (as glassHW in the shader: the walls slide
-  /// in from off screen as [reveal] goes 0 -> 1).
+  /// Where lamp x [qx] shows across the glass (screen units, before the
+  /// camera's zoom). The glass bends light like a cylinder: the middle
+  /// is barely squeezed, the sides squeezed hard (the inverse of the
+  /// shader's mapping q = ag (c u + e u|u|³), u = screen x / ag).
+  double glassX(double qx, double aspect) {
+    final a = aspect / 2;
+    final kx = squeeze(aspect);
+    if (kx < 1 + 1e-6 || !qx.isFinite) return qx;
+    final ag = a / kx, c = math.min(kx, 1.3), e = kx - c;
+    final v = qx.abs() / ag;
+    // Newton from above (f is convex and rising for u >= 0).
+    var u = v / c;
+    for (var k = 0; k < 10; k++) {
+      final f = c * u + e * u * u * u * u - v;
+      u -= f / (c + 4 * e * u * u * u);
+    }
+    return qx.sign * u * ag;
+  }
+
+  /// Glass half-width at lamp height [y] for [a] = the glass's base
+  /// half-width while the lamp is shown from outside (as glassHW in the
+  /// shader: the walls slide in from off screen as [reveal] goes 0 -> 1).
   static double glassHalfWidth(double y, double a, double reveal) {
     final yb = -0.5 - 0.25 * (1 - reveal), yt = 0.5 + 0.25 * (1 - reveal);
     final s = ((y - yb) / (yt - yb)).clamp(0.0, 1.0);
@@ -328,6 +346,7 @@ class LavaDirector {
   bool inGlass(double x, double y, double aspect) {
     if (reveal < 0.01) return true;
     final r = 0.25 * (1 - reveal);
-    return y > -0.5 - r && y < 0.5 + r && x.abs() < glassHalfWidth(y, aspect / 2, reveal);
+    final ag = aspect / 2 / squeeze(aspect);
+    return y > -0.5 - r && y < 0.5 + r && glassX(x, aspect).abs() < glassHalfWidth(y, ag, reveal);
   }
 }

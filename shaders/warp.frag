@@ -25,9 +25,10 @@ uniform vec4 uCore;    // core pulse 0..1, kick punch 0..1, wisp seed A, wisp se
 uniform vec4 uAct;     // ice field, black hole, binary star (0..1 each), disk spin
 uniform vec4 uObj;     // black hole centre x, y (sky frame, S units), its size (Rs), disk tilt
 uniform vec4 uBin;     // binary: star A x, y, star B x, y (sky frame, S units)
-uniform vec4 uBin2;    // binary: giant radius, companion disk radius, companion in front (0/1), 0
+uniform vec4 uBin2;    // binary: giant radius, companion disk radius, companion in front (0/1); black hole lens strength
 uniform vec4 uTun;     // tunnel iris radius, exit iris radius (<0 off), tunnel travel, tunnel spin
 uniform vec4 uTun2;    // kick ring age, snare flash, hat sparkle, 808 swell
+uniform vec4 uFx;      // exposure (dips after hyperspace), 0, 0, 0
 
 out vec4 fragColor;
 
@@ -160,7 +161,7 @@ vec3 space(vec2 p) {
   vec2 sp = sky;
   if (hole > 0.001) {
     float re = 3.3 * Rs;
-    sp -= hole * re * re * hd / max(dot(hd, hd), 0.25 * Rs * Rs);
+    sp -= uBin2.w * re * re * hd / max(dot(hd, hd), 0.25 * Rs * Rs);
   }
   float r = length(sp);
 
@@ -193,10 +194,10 @@ vec3 space(vec2 p) {
   float fil = smoothstep(0.42, 0.82, fine) * smoothstep(0.36, 0.62, nA) * mask;
 
   float illum = 0.45 + 1.0 * exp(-r / 0.30);
-  float emit = (0.85 + 0.2 * breath + 0.12 * boost) * illum * (1.0 - 0.38 * hole - 0.4 * bin);
+  float emit = (0.85 + 0.2 * breath + 0.12 * boost) * illum * (1.0 - 0.38 * hole - 0.4 * bin - 0.16 * ice);
   vec3 col = (magenta * ha * 1.15 + cyan * o3 * 1.35 + mix(BLUE, VIOLET, side) * haze * 0.12) * emit;
   col += mix(mix(cyan, magenta, side), vec3(1.0), 0.3) * fil * (0.30 + 0.2 * boost) * emit;
-  col += HOT * (pow(ha, 3.0) * 0.3 + ha * o3 * 0.55) * (1.0 + 0.25 * breath + 0.1 * boost) * illum * (1.0 - 0.4 * hole);
+  col += HOT * (pow(ha, 3.0) * 0.3 + ha * o3 * 0.55) * (1.0 + 0.25 * breath + 0.1 * boost) * illum * (1.0 - 0.4 * hole - 0.3 * ice);
 
   float sat = 1.0 + 0.4 * boost;
   float lum = dot(col, vec3(0.3, 0.5, 0.2));
@@ -409,44 +410,71 @@ vec3 space(vec2 p) {
 }
 
 // ---- hyperspace: a tunnel of light streaks rushing past -----------------
-vec3 tunnel(vec2 p) {
+// One layer of streaks: [n] thin lines round the tube, each a dash of light
+// of its own length and speed flying at the viewer. [px] is one pixel in
+// tube-angle cells at this radius, so the lines stay crisp but never
+// shimmer into the far end (they widen and dim instead).
+vec3 streaks(float a, float zt, float r, float n, float seed, float px) {
+  float ca = a * n;
+  float id = floor(ca);
+  float f = fract(ca) - 0.5;
+  float h1 = hash12(vec2(id, seed));
+  float h2 = hash12(vec2(id, seed + 7.1));
+  float h3 = hash12(vec2(id, seed + 3.7));
+  float w = max(0.07, 0.9 * px);
+  float line = exp(-f * f / (w * w)) * (0.07 / w);
+  float seg = fract(zt * (0.12 + 0.18 * h2) + h1);
+  float len = 0.25 + 0.5 * h3;
+  float dash = smoothstep(0.0, 0.06, seg) * (1.0 - smoothstep(len, len + 0.12, seg));
+  // A white-hot head on the near end of each dash.
+  float head = smoothstep(len - 0.12, len, seg) * (1.0 - smoothstep(len, len + 0.04, seg));
+  vec3 c = mix(CYAN, mix(MAGENTA, VIOLET, 0.3), step(0.33, h3));
+  c = mix(c, vec3(0.62, 0.48, 1.0), step(0.66, h3));
+  float bright = (0.35 + 0.65 * h2 * h2) * step(0.22, h1);
+  return (mix(c, vec3(1.0), 0.35) * dash + vec3(1.0, 0.95, 1.0) * head * 0.8) * line * bright;
+}
+
+vec3 tunnel(vec2 p, float Spx) {
   float r = max(length(p), 1e-3);
-  float breath = uDrive.z;
   float swell = uTun2.w;
   float a = atan(p.y, p.x) / 6.2831853 + uTun.w;
   float z = (0.32 + 0.05 * swell) / r;
   float zt = z + uTun.z;
-  float n1 = vnoiseP(vec2(a * 36.0, zt * 0.55), 36.0);
-  float n2 = vnoiseP(vec2(a * 72.0 + 3.1, zt * 1.4), 72.0);
-  float n3 = vnoiseP(vec2(a * 9.0 + 7.7, zt * 0.18), 9.0);
-  float streak = smoothstep(0.42, 1.0, 0.62 * n1 + 0.38 * n2);
-  // Ribs: rings of light flying out at us, for a sense of speed.
-  float rib = pow(0.5 + 0.5 * cos(zt * 6.2831853 * 0.5), 10.0);
-  vec3 wall = mix(mix(VIOLET, MAGENTA, smoothstep(0.3, 0.75, n3)), CYAN, smoothstep(0.5, 0.85, n2) * 0.85);
-  float depth = smoothstep(0.015, 0.22, r);  // far end fades into the light
-  float k = (0.08 + 0.75 * streak + 0.12 * rib) * (0.85 + 0.25 * breath + 0.2 * uTun2.y) * depth;
-  vec3 col = wall * k + vec3(1.0, 0.9, 1.0) * pow(streak, 3.0) * 0.4 * depth;
-  // A deep blue body between the streaks, so it reads as a tube.
-  col += vec3(0.03, 0.04, 0.16) * depth * (1.0 - streak);
+  float px = 1.0 / (6.2831853 * r * Spx);
+  // The tube's body: soft lanes of colour, dim, so the streaks carry it.
+  float n1 = vnoiseP(vec2(a * 14.0, zt * 0.22), 14.0);
+  float n3 = vnoiseP(vec2(a * 6.0 + 7.7, zt * 0.1), 6.0);
+  vec3 body = mix(mix(VIOLET, MAGENTA, smoothstep(0.35, 0.8, n3)), CYAN, smoothstep(0.55, 0.9, n1) * 0.7);
+  float depth = smoothstep(0.015, 0.2, r);  // far end fades into the light
+  float glowK = 0.85 + 0.3 * uDrive.z + 0.25 * uTun2.y;
+  vec3 col = body * (0.05 + 0.13 * smoothstep(0.3, 0.9, n1)) * depth * glowK;
+  col += vec3(0.02, 0.025, 0.11) * depth;
+  // Two layers of streaks; the kick throws a burst of light down them.
+  float kick = exp(-uTun2.x * 7.0);
+  vec3 st = streaks(a, zt, r, 110.0, 1.3, 110.0 * px) + streaks(a + 0.37, zt * 1.3, r, 230.0, 5.9, 230.0 * px) * 0.8;
+  col += st * depth * (0.9 + 0.35 * uDrive.z + 0.5 * kick);
+  // Ribs: faint rings of light flying out at us, for a sense of speed.
+  float rib = pow(0.5 + 0.5 * cos(zt * 3.14159), 16.0);
+  col += body * rib * 0.06 * depth;
   // Hats: sparks along the walls (soft dots in a sparse grid).
   vec2 sc = vec2(a * 120.0, zt * 4.0);
   vec2 sid = floor(sc);
   float cell = hash12(sid);
   vec2 sf = fract(sc) - 0.5;
-  float dot2 = exp(-dot(sf, sf) * 30.0) * step(0.93, cell);
-  col += vec3(0.8, 0.95, 1.0) * dot2 * uTun2.z * 0.7 * depth;
+  float dot2 = exp(-dot(sf, sf) * 30.0) * step(0.94, cell);
+  col += vec3(0.8, 0.95, 1.0) * dot2 * uTun2.z * 0.6 * depth;
   // Kick: a ring of light thrown out from the far end.
   float age = uTun2.x;
   if (age < 0.9) {
     float rk = 0.03 * exp(age * 5.0);
-    float x = (r - rk) / (0.012 + 0.10 * rk);
-    col += mix(CYAN, vec3(1.0), 0.4) * exp(-x * x) * (1.0 - smoothstep(0.25, 0.9, age)) * 0.45;
+    float x = (r - rk) / (0.008 + 0.06 * rk);
+    col += mix(CYAN, vec3(1.0), 0.4) * exp(-x * x) * (1.0 - smoothstep(0.2, 0.8, age)) * 0.4;
   }
-  // The destination: a bright point at the end.
-  col += vec3(1.0, 0.88, 0.97) * (exp(-r * r / 0.0015) * 0.9 + exp(-r / 0.07) * 0.25);
-  col += VIOLET * exp(-r / 0.35) * 0.10;
+  // The destination: a small bright point at the end.
+  col += vec3(1.0, 0.88, 0.97) * (exp(-r * r / 0.0005) * 0.9 + exp(-r / 0.045) * 0.22);
+  col += VIOLET * exp(-r / 0.3) * 0.08;
   // Calmer out at the edges, where the UI sits.
-  return col * (0.88 - 0.3 * smoothstep(0.35, 1.1, r));
+  return col * (0.9 - 0.3 * smoothstep(0.35, 1.1, r));
 }
 
 void main() {
@@ -474,17 +502,17 @@ void main() {
   float eq = 0.008 + 0.02 * max(Q, 0.0);
   if (Q >= 0.0) tun *= smoothstep(Q - eq, Q + eq, r);
   vec3 col = vec3(0.0);
-  if (tun < 0.999) col = space(p);
-  if (tun > 0.001) col = mix(col, tunnel(p), tun);
+  if (tun < 0.999) col = space(p) * uFx.x;
+  if (tun > 0.001) col = mix(col, tunnel(p, S * max(uCam.z, 0.5)), tun);
   // The iris edge glows.
   if (R > 0.0 && R < 2.0) {
     float x = (r - R) / (0.006 + 0.012 * R);
     float x2 = (r - R - 0.02 - 0.03 * R) / (0.02 + 0.03 * R);
-    col += (mix(CYAN, vec3(1.0), 0.6) * exp(-x * x) * 0.7 + MAGENTA * exp(-x2 * x2) * 0.18) * (1.0 - smoothstep(1.2, 2.0, R));
+    col += (mix(CYAN, vec3(1.0), 0.6) * exp(-x * x) * 0.5 + MAGENTA * exp(-x2 * x2) * 0.12) * (1.0 - smoothstep(1.0, 1.8, R));
   }
   if (Q > 0.0 && Q < 2.0) {
     float x = (r - Q) / (0.006 + 0.012 * Q);
-    col += mix(MAGENTA, vec3(1.0), 0.6) * exp(-x * x) * 0.55 * (1.0 - smoothstep(1.2, 2.0, Q));
+    col += mix(MAGENTA, vec3(1.0), 0.6) * exp(-x * x) * 0.3 * (1.0 - smoothstep(1.0, 1.8, Q));
   }
 
   // Snare ring rim: a thin magenta/cyan glow.
@@ -501,6 +529,6 @@ void main() {
 
   // Keep every standard uniform live.
   col += 1e-6 * (uHits.x + uHits.y + uHits.z + uHits.w + uLevels.x + uLevels.y + uLevels.z + uLevels.w
-      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + play + uMisc.y + uMisc.z + uMisc.w);
+      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + play + uMisc.y + uMisc.z + uMisc.w + uFx.y + uFx.z + uFx.w);
   fragColor = vec4(max(col, vec3(0.0)), 1.0);
 }
