@@ -273,7 +273,7 @@ class FrostPaneScene extends Scene {
       _breatheAt = Offset(_size.width * (0.42 + 0.14 * _rnd.nextDouble()), _size.height * (_size.width > _size.height ? 0.6 + 0.08 * _rnd.nextDouble() : 0.61 + 0.07 * _rnd.nextDouble()));
       _breatheT = 0;
     }
-    if (_breatheT < 2.4) {
+    if (opening) {
       _breatheT += dt;
       final t = math.min(1.0, _breatheT / 2.4), grow = t * (2 - t);
       for (var k = 0; k < 3; k++) {
@@ -297,6 +297,9 @@ class FrostPaneScene extends Scene {
   double _swellTo = 0, _glintTo = 0;
   Offset _breatheAt = Offset.zero;
   double _breatheT = 99;
+
+  /// The room is melting a view open right now.
+  bool get opening => _breatheT < 2.4;
 
   /// The finger or mouse on the glass.
   void _hand(SceneFrame f, double dt) {

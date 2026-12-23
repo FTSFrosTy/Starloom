@@ -152,9 +152,13 @@ void main() {
 
   test('frostpane: left alone, the room melts a view of the tree now and then', () {
     final s = _Stage(_phone)..run(14, music: false);
-    final n = s.scene.pendingStrokes;
-    s.run(4, music: false);
-    expect(s.scene.pendingStrokes, greaterThan(n + 50));
+    expect(s.scene.opening, isFalse);
+    s.run(2, music: false);
+    expect(s.scene.opening, isTrue);
+    // Not while a hand is on the glass.
+    final busy = _Stage(_phone)..run(0.1, music: false);
+    busy.run(20, music: false, hand: (u) => busy.f.touch.move(Offset(100 + 200 * u, 500)));
+    expect(busy.scene.opening, isFalse);
   });
 
   test('frostpane: odd sizes, resizes, restarted counters and wild values are fine', () {
