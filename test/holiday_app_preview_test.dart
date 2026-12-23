@@ -7,13 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/main.dart';
-import 'package:starloom/screens/collection_screens.dart';
 import 'package:starloom/screens/home_shell.dart';
-import 'package:starloom/screens/import_screen.dart';
-import 'package:starloom/screens/share_screen.dart';
-import 'package:starloom/screens/sync_screen.dart';
-import 'package:starloom/screens/watch_screen.dart';
-import 'package:starloom/screens/now_playing_screen.dart';
 import 'package:starloom/scenes/scene.dart';
 import 'package:starloom/scenes/scenes.dart';
 import 'package:starloom/services/app_scope.dart';
@@ -25,17 +19,11 @@ import 'package:starloom/services/library.dart';
 import 'package:starloom/services/party.dart';
 import 'package:starloom/services/player_service.dart';
 import 'package:starloom/services/playlists.dart';
-import 'package:starloom/services/share.dart';
 import 'package:starloom/services/sync.dart';
 import 'package:starloom/services/user_data.dart';
 import 'package:starloom/services/watch_bridge.dart';
 import 'package:starloom/theme/palette.dart';
-import 'package:starloom/widgets/context_menu.dart';
-import 'package:starloom/widgets/devices.dart';
 import 'package:starloom/widgets/nav.dart';
-import 'package:starloom/widgets/panels.dart';
-import 'package:starloom/widgets/party.dart';
-import 'package:starloom/widgets/song_tile.dart';
 
 import 'helpers/fakes.dart';
 
@@ -159,7 +147,7 @@ void main() {
         StopMotion.instance.onScreen.value = false;
         final m = SceneFrame.preview();
         final f = e.frame;
-        for (var i = 0; i < 240; i++) {
+        for (var i = 0; i < 520; i++) {
           f
             ..dt = 1 / 60
             ..time += 1 / 60

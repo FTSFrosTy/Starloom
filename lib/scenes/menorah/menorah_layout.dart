@@ -33,14 +33,14 @@ class MenorahLayout {
     final left = -foot.dx / s, right = (w - foot.dx) / s;
     final spots = t > 0.5
         ? <DreidelSpot>[
-            (x: -5.35, y: -0.35, size: 0.95),
-            (x: 5.4, y: -0.50, size: 0.95),
-            (x: math.min(left + 1.3, -7.4), y: -0.65, size: 1.0),
-            (x: math.max(right - 2.2, 7.8), y: -0.3, size: 0.95),
+            (x: -5.9, y: -0.30, size: 1.25),
+            (x: 5.95, y: -0.42, size: 1.25),
+            (x: math.min(left + 1.6, -8.3), y: -0.75, size: 1.3),
+            (x: math.max(right - 2.5, 8.6), y: -0.40, size: 1.3),
           ]
         : <DreidelSpot>[
-            (x: -4.35, y: -0.80, size: 1.05),
-            (x: 4.25, y: -0.45, size: 1.05),
+            (x: -4.75, y: 0.02, size: 1.45),
+            (x: 4.75, y: -0.06, size: 1.45),
             (x: 0, y: 0, size: 0),
             (x: 0, y: 0, size: 0),
           ];
@@ -64,6 +64,10 @@ class MenorahLayout {
   /// The picture's sides.
   final double left, right;
   final List<DreidelSpot> spots;
+
+  /// Where the oil jug with its lamp stands, and the plate of doughnuts.
+  DreidelSpot get jug => wide > 0.5 ? (x: -3.5, y: 0.55, size: 0.85) : (x: -2.72, y: 0.80, size: 0.80);
+  DreidelSpot get plate => wide > 0.5 ? (x: 3.45, y: 0.54, size: 0.80) : (x: 2.70, y: 0.78, size: 0.76);
 
   /// The mirror in the table shows things a little shorter than they are,
   /// so the flames' reflections fit on it.

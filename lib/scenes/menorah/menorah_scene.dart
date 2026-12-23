@@ -13,6 +13,7 @@ import 'menorah_gelt.dart';
 import 'menorah_layout.dart';
 import 'menorah_story.dart';
 import 'menorah_strip.dart';
+import 'menorah_toys.dart';
 
 /// Festival of Lights: a silver and brass hanukkiah on a table of dark
 /// polished stone, before a stone arch that opens on the night
@@ -56,8 +57,9 @@ class MenorahScene extends Scene {
   /// Light the candles one by one when the theme opens (tests turn it off
   /// to start with all of them lit).
   static bool opensWithLighting = true;
-  final MenorahGelt gelt = MenorahGelt();
-  final List<Dreidel> dreidels = List.generate(4, Dreidel.new);
+  final MenorahToys toys = MenorahToys();
+  MenorahGelt get gelt => toys.gelt;
+  List<Dreidel> get dreidels => toys.dreidels;
   final MenorahStrip _strip = MenorahStrip();
   final math.Random _rnd = math.Random(25);
 
@@ -66,7 +68,7 @@ class MenorahScene extends Scene {
   bool _first = true, _placedWide = false;
   int _kicks = 0, _snares = 0, _hats = 0;
   double _ringAt = 99, _ringAmp = 0, _glint = 99, _glintAmp = 0, _hum = 0, _stars = 0;
-  double _idleSpin = 9, _flickCool = 0, _shamashTap = 9;
+  double _idleSpin = 9, _shamashTap = 9;
 
   /// Drops so far (tests).
   int get drops => story.drops;
@@ -76,10 +78,8 @@ class MenorahScene extends Scene {
     final dt = f.dt.isFinite ? f.dt.clamp(0.0, 0.05) : 0.0;
     if (_first || _l.size != size) {
       final l = MenorahLayout(size);
-      if (_first || (l.wide > 0.5) != _placedWide) {
-        _placedWide = l.wide > 0.5;
-        gelt.place(l);
-      }
+      toys.layout(l, fresh: _first || (l.wide > 0.5) != _placedWide);
+      _placedWide = l.wide > 0.5;
       _l = l;
     }
     final play = f.play.clamp(0.0, 1.0);
@@ -100,6 +100,7 @@ class MenorahScene extends Scene {
     _hats = f.hats;
     if (kick && play > 0.2) {
       _ringAt = 1.2;
+      toys.thump(f.kick * play);
       _ringAmp = (0.35 + 0.65 * math.max(f.kick, f.drive)) * play;
     }
     if (snare && play > 0.2 && _glint > 0.35) {
@@ -132,38 +133,15 @@ class MenorahScene extends Scene {
     flames.step(f, dt, _l, fx);
     if (story.step(f, dt, _l, flames, fx, kick: kick && play > 0.2, opens: opensWithLighting)) _drop();
     fx.step(f, dt, _l);
-    gelt.step(dt, 0);
-    for (var i = 0; i < dreidels.length; i++) {
-      final s = _l.spots[i];
-      if (s.size <= 0) continue;
-      if (dreidels[i].step(dt)) {
-        fx.burst(s.x, s.y + 0.9 * s.size, 6, 1.4);
-        if (dreidels[i].letter == DreidelLetter.gimel) gelt.spill(s.x, s.y, 12);
-      }
-    }
+    toys.step(f, dt, _l, story, fx);
   }
 
   void _drop() {
     flames.flare = 1;
-    gelt.rain(_l, 34);
-    for (var i = 0; i < dreidels.length; i++) {
-      dreidels[i].flick(1.0 + 0.2 * _rnd.nextDouble(), dir: i.isEven ? 1 : -1);
-    }
+    toys.drop(_l);
     for (var i = 0; i < MenorahFlames.count; i++) {
       if (flames.lit[i]) fx.burst(candleX(i), candleY(i) + 0.9, 3, 2.6);
     }
-  }
-
-  /// The dreidel at [u] (candle gaps), or -1.
-  int dreidelAt(ui.Offset u, double reach) {
-    for (var i = 0; i < dreidels.length; i++) {
-      final s = _l.spots[i];
-      if (s.size <= 0) continue;
-      final up = dreidels[i].state == DreidelState.rest ? 0.45 : 0.9;
-      final d = u - ui.Offset(s.x + (dreidels[i].x + dreidels[i].bx * 0.9) * s.size, s.y + up * s.size);
-      if (d.distance < math.max(1.15 * s.size, reach)) return i;
-    }
-    return -1;
   }
 
   void _touch(SceneFrame f, double dt) {
@@ -173,11 +151,7 @@ class MenorahScene extends Scene {
     for (final tap in t.taps) {
       if (!tap.free) continue;
       final u = _l.toUnits(tap.pos);
-      final d = dreidelAt(u, reach);
-      if (d >= 0) {
-        dreidels[d].flick(1, dir: u.dx < _l.spots[d].x ? 1 : -1);
-        continue;
-      }
+      if (toys.tap(u, reach, _l, fx)) continue;
       final c = flames.hit(u, reach);
       if (c == 0 && _shamashTap < 0.5) {
         // Twice: out they go, and the lighting begins again.
@@ -194,34 +168,39 @@ class MenorahScene extends Scene {
         }
         continue;
       }
-      if (u.dy < _l.edge - 0.2) gelt.flip(u);
+      if (u.dy < _l.edge - 0.2) toys.tapTable(u);
     }
-    // A flick across one.
-    _flickCool -= dt;
-    if (t.down && t.free && _flickCool <= 0 && t.speed > 8 * _l.s) {
-      final d = dreidelAt(_l.toUnits(t.pos), reach);
-      if (d >= 0) {
-        _flickCool = 0.35;
-        dreidels[d].flick(0.6 + t.speed / (45 * _l.s), dir: t.vel.dx >= 0 ? 1 : -1);
-      }
-    }
+    toys.hand(t, dt, _l, reach);
   }
 
   // ---- the shader ---------------------------------------------------------
-  static const int uniformCount = 20 + 36 + 8 + 48 + kStory;
+  static const int uniformCount = 20 + 36 + 8 + 48 + kStory + 4;
 
-  /// Where the story's own numbers start, and how many there are.
+  /// Where the story's own numbers start, and how many there are. The toys'
+  /// four come after them (MenorahToys).
   static const int kStoryAt = 112, kStory = 8;
   final List<double> _u = List<double>.filled(uniformCount, 0);
 
   final MenorahBake _room = MenorahBake();
+  ui.Size? _bakeAt;
+  bool _wasSharp = false;
 
   /// The still parts of the picture are in place at full sharpness.
   bool get sharp => _room.done;
 
-  // The coins look the same at every size, so every copy of the scene
-  // shares them.
-  static ui.Image? _coins;
+  /// The room is drawn a tile per frame while the scene is shown (see
+  /// MenorahBake); a slow machine's smaller frames look up the same one.
+  @override
+  bool prepare(ui.Size size, ui.Size target) {
+    _bakeAt = target;
+    return !_room.started || _room.done;
+  }
+
+  @override
+  void release() {
+    _room.release();
+    toys.release();
+  }
 
   /// Everything after the standard uniforms, for a render [target] pixels big.
   List<double> uniformValues(SceneFrame f, ui.Size target) {
@@ -275,9 +254,7 @@ class MenorahScene extends Scene {
       u[o + 2] = p;
       u[o + 3] = 0;
     }
-    for (var i = 0; i < 4; i++) {
-      dreidels[i].write(u, 64 + i * 12, _l.spots[i]);
-    }
+    toys.write(u, 64, f.time);
     u[kStoryAt] = story.ringAt;
     u[kStoryAt + 1] = story.ringGlow;
     u[kStoryAt + 2] = story.hush;
@@ -299,88 +276,26 @@ class MenorahScene extends Scene {
     for (var k = 0; k < u.length; k++) {
       shader.setFloat(i + k, u[k].isFinite ? u[k] : 0);
     }
-    _coins ??= _bakeCoins(shader, i, size);
-    _room.bind(shader, i, size, _l, u);
+    _room.bind(shader, i, size, _l, u, at: _bakeAt);
     shader.setImageSampler(2, DreidelGlyphs.sheet, filterQuality: ui.FilterQuality.low);
-  }
-
-  /// The gold coin at every tilt, once.
-  static ui.Image _bakeCoins(ui.FragmentShader shader, int i, ui.Size size) {
-    const to = ui.Size(MenorahGelt.cols * MenorahGelt.cell * 1.0, MenorahGelt.rows * MenorahGelt.cell * 1.0);
-    final blank = _paintOnce(null, const ui.Size(1, 1));
-    for (var s = 0; s < 4; s++) {
-      shader.setImageSampler(s, blank);
+    if (_room.done != _wasSharp) {
+      // What hides the coins behind the hanukkiah follows its sharp picture.
+      _wasSharp = _room.done;
+      if (_wasSharp) toys.rebake();
     }
-    shader
-      ..setFloat(0, to.width)
-      ..setFloat(1, to.height)
-      ..setFloat(i + 8, 3);
-    final img = _paintOnce(shader, to);
-    shader
-      ..setFloat(0, size.width)
-      ..setFloat(1, size.height)
-      ..setFloat(i + 8, 0);
-    blank.dispose();
-    return img;
-  }
-
-  static ui.Image _paintOnce(ui.FragmentShader? shader, ui.Size size) {
-    final rec = ui.PictureRecorder();
-    final p = ui.Paint()..color = const ui.Color(0xFF000000);
-    if (shader != null) p.shader = shader;
-    ui.Canvas(rec).drawRect(ui.Offset.zero & size, p);
-    final pic = rec.endRecording();
-    final img = pic.toImageSync(size.width.round(), size.height.round());
-    pic.dispose();
-    return img;
+    toys.render(shader, i, u, size, _l);
   }
 
   // ---- the canvas ---------------------------------------------------------
-  final ui.Paint _letter = ui.Paint();
-
   @override
   void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
     if (size.isEmpty) return;
     if (_l.size != size) _l = MenorahLayout(size);
     final light = (story.power / (MenorahFlames.count * 0.95)).clamp(0.0, 1.6);
-    final coins = _coins;
-    if (coins != null) gelt.paint(canvas, coins, _l, light);
-    _letters(canvas);
+    toys.paint(canvas, _l, f, fx, light);
     fx.paint(canvas, _l, f, light);
     story.paint(canvas, _l, f);
-  }
-
-  /// The letter a dreidel landed on rises out of it as light.
-  void _letters(ui.Canvas canvas) {
-    for (var i = 0; i < dreidels.length; i++) {
-      final d = dreidels[i];
-      final s = _l.spots[i];
-      if (s.size <= 0 || d.landed > 2.8) continue;
-      final u = d.landed / 2.8;
-      final a = (d.landed / 0.18).clamp(0.0, 1.0) * (1 - u) * (1 - u) * 1.25;
-      if (a < 0.01) continue;
-      final rise = 1 - math.pow(1 - u, 3);
-      final at = _l.toPx(s.x + 0.05, s.y + (1.75 + 1.25 * rise) * s.size);
-      final px = _l.s * s.size * (0.95 + 0.25 * rise);
-      _letter
-        ..blendMode = ui.BlendMode.plus
-        ..shader = ui.Gradient.radial(at, px * 1.5, [
-          ui.Color.fromRGBO(255, 170, 70, 0.34 * a.clamp(0.0, 1.0)),
-          const ui.Color(0x00FFAA46),
-        ]);
-      canvas.drawCircle(at, px * 1.5, _letter);
-      canvas.save();
-      canvas.translate(at.dx - px / 2, at.dy - px / 2);
-      canvas.scale(px / 100);
-      _letter
-        ..blendMode = ui.BlendMode.srcOver
-        ..shader = ui.Gradient.linear(const ui.Offset(0, 10), const ui.Offset(0, 90), [
-          ui.Color.fromRGBO(255, 244, 214, a.clamp(0.0, 1.0)),
-          ui.Color.fromRGBO(255, 186, 84, a.clamp(0.0, 1.0)),
-        ]);
-      canvas.drawPath(DreidelGlyphs.path(d.letter), _letter);
-      canvas.restore();
-    }
+    toys.paintOver(canvas, _l);
   }
 
   @override

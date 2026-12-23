@@ -39,13 +39,36 @@ class MenorahBake {
   late ui.FragmentShader _sh;
   late int _i;
   ui.Image? _blank;
+  final List<double> _made = List<double>.filled(12, 0);
 
   /// Whether the sharp pictures for the last size are in place.
+  bool get started => _wall != null;
+
+  /// Lets the pictures go; [bind] makes them again.
+  void release() {
+    _drop();
+    for (final p in [_wall, _relief, _silver]) {
+      p?.dispose();
+    }
+    _wall = _relief = _silver = null;
+    _size = ui.Size.zero;
+    _calm = 0;
+  }
+
   bool get done => _wall != null && _next >= _todo.length && _calm < 0;
 
-  /// Hands the pictures for a frame [size] pixels big to [shader], whose own
-  /// uniforms ([u], from float [i] on) are already set.
-  void bind(ui.FragmentShader shader, int i, ui.Size size, MenorahLayout l, List<double> u) {
+  /// Hands the pictures for a frame [frame] pixels big to [shader], whose own
+  /// uniforms ([live], from float [i] on) are already set. The pictures are
+  /// made for frames of size [at], when it has the same shape.
+  void bind(ui.FragmentShader shader, int i, ui.Size frame, MenorahLayout l, List<double> live, {ui.Size? at}) {
+    var size = frame;
+    final u = _made..setRange(0, 12, live);
+    if (at != null && !at.isEmpty && (at.aspectRatio / frame.aspectRatio - 1).abs() < 0.012) {
+      size = at;
+      u[0] *= at.width / frame.width;
+      u[1] *= at.height / frame.height;
+      u[2] *= at.width / frame.width;
+    }
     _sh = shader;
     _i = i;
     var touched = false;
@@ -80,10 +103,10 @@ class MenorahBake {
       if (_next == _todo.length) _drop();
     }
     if (touched) {
-      shader.setFloat(0, size.width);
-      shader.setFloat(1, size.height);
+      shader.setFloat(0, frame.width);
+      shader.setFloat(1, frame.height);
       for (var k = 0; k < 3; k++) {
-        shader.setFloat(i + k, u[k]);
+        shader.setFloat(i + k, live[k]);
       }
       shader.setFloat(i + 8, 0);
     }
