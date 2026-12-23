@@ -459,9 +459,10 @@ class MenorahStory {
 
   /// Middle and size of the star, in candle gaps.
   static (double, double, double) starPlace(MenorahLayout l) {
-    final top = l.spring + l.archW;
-    final r = math.min(3.25, l.archW * 0.62);
-    return (0, math.min(kTop + 2.1 + r, top - r - 1.7), r);
+    // All the sky between the flames and the top of the arch.
+    final low = kTop + 1.25, high = l.spring + l.archW - 1.35;
+    final r = math.max(0.5, math.min(3.25, math.min((high - low) / 2, l.archW * 0.72)));
+    return (0, (kTop + 2.1 + r).clamp(low + r, math.max(low + r, high - r)), r);
   }
 
   static const int _maxFlies = 16;
