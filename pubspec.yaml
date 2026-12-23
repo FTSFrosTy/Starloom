@@ -48,6 +48,11 @@ flutter:
     - shaders/lava.frag
     - shaders/aurora.frag
     - shaders/chrome.frag
+    - shaders/frostpane.frag
+    - shaders/evergreen.frag
+    - shaders/menorah.frag
+    - shaders/snowglobe.frag
+    - shaders/sleigh.frag
   fonts:
     - family: MysteryQuest
       fonts:

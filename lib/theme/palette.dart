@@ -409,7 +409,11 @@ const StarTheme kLightShow = StarTheme(
 const List<StarTheme> kThemes = [kMoonlit, kGothic, kWestern, kSnow, kHarvest, kMusicBox, kReef, kHollow, kLightShow, ...kSceneThemes];
 
 /// The newer full-screen scene themes (lib/scenes/).
-const List<StarTheme> kSceneThemes = [kHaze, kWarp, kNeonRain, kLava, kAurora, kChrome];
+const List<StarTheme> kSceneThemes = [kHaze, kWarp, kNeonRain, kLava, kAurora, kChrome, ...kHolidayThemes];
+
+/// Christmas and Hanukkah. They follow the finger and the mouse as well as
+/// the music (Scene.interactive).
+const List<StarTheme> kHolidayThemes = [kFrostPane, kEvergreen, kMenorah, kSnowGlobe, kSleigh];
 
 /// The current theme's colors. Static getters so any widget can use them;
 /// the app rebuilds from the root when the theme changes.

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
@@ -9,6 +10,9 @@ import '../services/beat.dart';
 import '../services/pulse.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart' show StopMotion;
+import 'touch.dart';
+
+export 'touch.dart' show SceneTouch, SceneTap;
 
 /// One moment of the music, handed to a [Scene] every frame.
 ///
@@ -53,6 +57,9 @@ class SceneFrame {
 
   /// Count of hits so far: compare with last frame's to spot a new one.
   int kicks = 0, snares = 0, hats = 0;
+
+  /// The finger or mouse. Only moves in scenes that are [Scene.interactive].
+  final SceneTouch touch = SceneTouch();
 
   /// A frame mid-song, for previews and tests.
   factory SceneFrame.preview({double time = 7.3}) {
@@ -132,6 +139,11 @@ abstract class Scene {
 
   /// How dark the reading scrim over the scene is (top, middle, bottom).
   List<double> get scrim => const [0.25, 0.4, 0.62];
+
+  /// Follows the finger and mouse ([SceneFrame.touch]). Such a scene is laid
+  /// out once, for its biggest place on screen, and smaller places show it
+  /// cropped, so [step], [paintBack] and [paintFront] always get one size.
+  bool get interactive => false;
 
   /// Extra uniforms after the standard ones, from float index [i].
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, Size size) {}
@@ -283,6 +295,73 @@ class SceneEngine {
     _update();
   }
 
+  // ---- finger and mouse (interactive scenes only) -------------------------
+  // Every place the scene shows, with its size.
+  final Map<Object, (RenderBox? Function(), Size)> _places = {};
+  bool _listening = false;
+
+  /// One backdrop's place: the scene takes the biggest one's size.
+  void place(Object client, RenderBox? Function() box, Size size, double dpr) {
+    if (!scene.interactive) return layout(size, dpr);
+    if (_places[client]?.$2 == size && _dpr == dpr) return;
+    _places[client] = (box, size);
+    layout(_biggest(), dpr);
+  }
+
+  void unplace(Object client) {
+    if (_places.remove(client) == null || _places.isEmpty) return;
+    layout(_biggest(), _dpr);
+  }
+
+  Size _biggest() => _places.values.map((p) => p.$2).reduce((a, b) => b.width * b.height > a.width * a.height ? b : a);
+
+  void _listen(bool on) {
+    if (on == _listening || !scene.interactive) return;
+    _listening = on;
+    final router = GestureBinding.instance.pointerRouter;
+    if (on) {
+      router.addGlobalRoute(_onPointer);
+    } else {
+      router.removeGlobalRoute(_onPointer);
+      frame.touch.leave();
+    }
+  }
+
+  void _onPointer(PointerEvent e) {
+    final t = frame.touch;
+    if (e is PointerRemovedEvent || e is PointerExitEvent) return t.leave();
+    if (e is! PointerHoverEvent && e is! PointerMoveEvent && e is! PointerDownEvent && e is! PointerUpEvent && e is! PointerCancelEvent) return;
+    final p = _toScene(e.position);
+    if (p == null) return t.leave();
+    if (e is PointerDownEvent) {
+      t.press(p, free: !pressesApp(e.position, e.viewId));
+    } else if (e is PointerUpEvent || e is PointerCancelEvent) {
+      t.release(mouse: e.kind == PointerDeviceKind.mouse, cancelled: e is PointerCancelEvent);
+    } else {
+      t.move(p);
+    }
+    // A touch wakes a resting scene.
+    _idle = 0;
+    if (!_ticker.isActive) _update();
+  }
+
+  /// [global] in the scene's own pixels, through the smallest place under it
+  /// (a page inside the window sits on top of the window's own backdrop).
+  Offset? _toScene(Offset global) {
+    Offset? best;
+    var area = double.infinity;
+    for (final (box, size) in _places.values) {
+      final b = box();
+      if (b == null || !b.attached || !b.hasSize || size.isEmpty) continue;
+      final p = b.globalToLocal(global);
+      if (!(Offset.zero & size).contains(p) || size.width * size.height >= area) continue;
+      area = size.width * size.height;
+      final (s, o) = coverFit(_size, size);
+      best = (p - o) / s;
+    }
+    return best;
+  }
+
   void layout(Size size, double dpr) {
     if (size == _size && dpr == _dpr) return;
     _size = size;
@@ -298,8 +377,10 @@ class SceneEngine {
   void _update() {
     if (!_wanted || _size.isEmpty) {
       _stop();
+      _listen(false);
       return;
     }
+    _listen(true);
     if (!_ticker.isActive) {
       _wake?.cancel();
       _wake = null;
@@ -320,12 +401,14 @@ class SceneEngine {
     _last = now;
     final p = Pulse.instance..tick();
     frame.readMusic(dt, p, Beat.instance.drive);
+    frame.touch.advance(dt);
     scene.step(frame, _size);
+    frame.touch.endFrame();
     _idle = p.playing ? 0 : _idle + dt;
     // Quiet: a slow 15 fps drift, then rest after a while. Playing: at most
     // ~60 renders a second, so 120 Hz screens don't double the shader cost.
     _sinceRender += dt;
-    if (_sinceRender < (frame.play < 0.02 ? 1 / 15 : 1 / 62)) return;
+    if (_sinceRender < (frame.play < 0.02 && frame.touch.still > 4 ? 1 / 15 : 1 / 62)) return;
     _sinceRender = 0;
     _render();
     repaint.value++;
@@ -336,6 +419,13 @@ class SceneEngine {
         if (Pulse.instance.playing) _update();
       });
     }
+  }
+
+  /// Draws again with whatever [frame] holds now (previews and tests).
+  @visibleForTesting
+  void renderNow() {
+    _render();
+    repaint.value++;
   }
 
   /// Renders the shader into [image] at a reduced size.
@@ -369,16 +459,27 @@ class _ScenePainter extends CustomPainter {
   final bool scrim;
 
   @override
-  void paint(Canvas canvas, Size size) {
+  void paint(Canvas canvas, Size box) {
     final scene = engine.scene;
     final f = engine.frame;
+    var size = box;
+    canvas.save();
+    if (scene.interactive && !engine.size.isEmpty && engine.size != box) {
+      size = engine.size;
+      final (s, o) = coverFit(size, box);
+      canvas.clipRect(Offset.zero & box);
+      canvas.translate(o.dx, o.dy);
+      canvas.scale(s);
+    }
     scene.paintBack(canvas, size, f, theme);
     final img = engine.image;
     if (img != null) {
       paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
     }
     scene.paintFront(canvas, size, f, theme);
+    canvas.restore();
     if (scrim) {
+      size = box;
       final a = scene.scrim;
       canvas.drawRect(
         Offset.zero & size,
@@ -437,6 +538,25 @@ class _SceneBackdropState extends State<SceneBackdrop> with _EngineClient {
   @override
   SceneEngine get engine => SceneEngine.of(widget.make, widget.theme.id);
 
+  // Hidden pages and other themes give up their place.
+  void _place(bool on, Size size, double dpr) {
+    if (!engine.scene.interactive) {
+      _placedIn?.unplace(this);
+      _placedIn = null;
+      engine.layout(size, dpr);
+      return;
+    }
+    if (on) {
+      if (!identical(_placedIn, engine)) _placedIn?.unplace(this);
+      _placedIn = engine..place(this, () => mounted ? context.findRenderObject() as RenderBox? : null, size, dpr);
+    } else {
+      _placedIn?.unplace(this);
+      _placedIn = null;
+    }
+  }
+
+  SceneEngine? _placedIn;
+
   @override
   void didUpdateWidget(SceneBackdrop old) {
     super.didUpdateWidget(old);
@@ -444,12 +564,19 @@ class _SceneBackdropState extends State<SceneBackdrop> with _EngineClient {
   }
 
   @override
+  void dispose() {
+    _placedIn?.unplace(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final e = engine;
+    final shown = TickerMode.valuesOf(context).enabled;
     return IgnorePointer(
       child: LayoutBuilder(builder: (context, box) {
-        e.layout(box.biggest, dpr);
+        _place(shown, box.biggest, dpr);
         return RepaintBoundary(child: CustomPaint(size: box.biggest, painter: _ScenePainter(e, widget.theme, widget.scrim)));
       }),
     );
