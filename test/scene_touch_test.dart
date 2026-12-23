@@ -46,6 +46,24 @@ class _Slow extends _Probe {
   bool prepare(Size size, Size target) => ++pieces >= 5;
 }
 
+/// With a shader, a simple one.
+class _Lit extends _Probe {
+  _Lit(this.interactive);
+  @override
+  final bool interactive;
+  @override
+  String get shader => 'shaders/haze.frag';
+  Size asked = Size.zero, wanted = Size.zero;
+  @override
+  bool prepare(Size size, Size target) {
+    wanted = target;
+    return true;
+  }
+
+  @override
+  void uniforms(ui.FragmentShader shader, int start, SceneFrame f, Size size) => asked = size;
+}
+
 StarTheme _theme(String id) => StarTheme(
       id: id, name: '', dark: true, backdrop: BackdropKind.scene, bg: kAurora.bg, bg2: kAurora.bg2, surface: kAurora.surface,
       surfaceHi: kAurora.surfaceHi, panel: kAurora.panel, text: kAurora.text, subtext: kAurora.subtext, accent: kAurora.accent,
@@ -205,5 +223,30 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse, reason: 'and then it rests');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(SceneEngine.keepFor);
+  });
+
+  testWidgets('on a slow machine an interactive scene gets a smaller shader picture; others never do', (tester) async {
+    await tester.runAsync(() => SceneShaders.load('shaders/haze.frag'));
+    for (final on in [true, false]) {
+      final probe = _Lit(on), id = 'lit-probe-$on';
+      await tester.pumpWidget(MaterialApp(home: SceneBackdrop(theme: _theme(id), make: () => probe)));
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 40));
+      final engine = SceneEngine.of(() => probe, id), full = probe.asked;
+      expect(Size(engine.image!.width * 1.0, engine.image!.height * 1.0), full);
+      for (var i = 0; i < 400; i++) {
+        engine.quality.add(raster: 0.040, build: 0.003, gap: 0.040);
+      }
+      expect(engine.quality.level, greaterThan(0));
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 40));
+      final share = on ? engine.quality.scale : 1.0;
+      expect(probe.asked.width, closeTo(full.width * share, 1));
+      expect(probe.asked.height, closeTo(full.height * share, 1));
+      expect(engine.image!.width, probe.asked.width);
+      if (on) expect(probe.wanted, full, reason: 'pictures are still made for full quality');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(SceneEngine.keepFor);
+    }
   });
 }
