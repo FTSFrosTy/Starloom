@@ -112,6 +112,42 @@ void main() {
     expect(scene.rain, greaterThan(rainBefore + 0.2));
   });
 
+  test('the heart breaks on the drop, then mends while the song stays loud', () {
+    final scene = NeonRainScene();
+    final song = FakeSong.trap(seconds: 50, loudness: (t) => t < 12 ? 0.4 : 1.0);
+    var maxSplit = 0.0, brokeAt = -1.0, lateMax = 0.0;
+    play(scene, song, 45, each: (t, f) {
+      maxSplit = math.max(maxSplit, scene.heartSplit);
+      if (brokeAt < 0 && scene.heartSplit > 0.5) brokeAt = t;
+      if (t > 30) lateMax = math.max(lateMax, scene.heartSplit);
+    });
+    expect(maxSplit, greaterThan(0.7), reason: 'the drop breaks the heart');
+    expect(brokeAt, inInclusiveRange(12.0, 16.0));
+    expect(scene.drop, greaterThan(0.8), reason: 'still in the loud part');
+    expect(lateMax, 0, reason: 'mended, not held broken for the whole loud part');
+  });
+
+  test('every kick writes a heartbeat spike at the trace head', () {
+    final scene = NeonRainScene();
+    final song = FakeSong.trap(seconds: 20);
+    var kicks = 0, spikesAt4 = 0, lastKicks = -1, maxAmp = 0.0;
+    play(scene, song, 16, each: (t, f) {
+      if (t < 4) {
+        spikesAt4 = scene.ecgSpikes;
+        lastKicks = f.kicks;
+        return;
+      }
+      if (f.kicks != lastKicks) kicks++;
+      lastKicks = f.kicks;
+      for (var i = 0; i < 4; i++) {
+        maxAmp = math.max(maxAmp, scene.ecgAmp(i));
+      }
+    });
+    expect(kicks, greaterThan(10));
+    expect(scene.ecgSpikes - spikesAt4, kicks);
+    expect(maxAmp, greaterThan(0.6));
+  });
+
   test('the drive: lights slide past while playing, a train and a tunnel come along, parked in silence', () {
     final scene = NeonRainScene();
     // Steady music (no drop), long enough for the story to play out.

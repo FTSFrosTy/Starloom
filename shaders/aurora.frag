@@ -33,7 +33,7 @@ uniform vec4 uLook;    // horizon (0..1 from the bottom), surge (eased 808), hue
 uniform vec4 uLook2;   // glow (overall brightness), ray drift, quiet (1 when nothing plays), star wheel angle
 uniform vec4 uLook3;   // crown (the drop's corona), lake glow, moon, snow
 uniform vec4 uLook4;   // moon centre (q units), corona spin, lake glow reach
-uniform vec4 uLook5;   // tilt (q units the horizon moved down), moon radius, 0, 0
+uniform vec4 uLook5;   // tilt (q units the horizon moved down), moon radius, beat (808 + kick thump), 0
 
 out vec4 fragColor;
 
@@ -241,12 +241,15 @@ vec3 corona(vec2 q, float A, float hz, float band, float rip) {
   float cr = uLook3.x;
   float hue = uLook.z;
   vec2 C = vec2(0.5 * A, hz + 0.9);
-  float wide = mix(1.0, 1.45, clamp(A - 0.6, 0.0, 1.0));
+  float wide = mix(1.0, 1.3, clamp(A - 0.6, 0.0, 1.0));
   vec2 d = vec2((q.x - C.x) / wide, q.y - C.y);
   float r = max(length(d), 1e-3);
   float ang = atan(d.x, -d.y - 1e-5);
   float spin = uLook4.z;
-  float ringR = (0.36 + 0.28 * cr) * (1.0 + 0.08 * sin(ang * 5.0 + spin * 1.3) + 0.045 * sin(ang * 11.0 - uTime * 0.35 - spin));
+  float beat = uLook5.z;
+  // The crown stays in the upper sky and breathes: it swells on every
+  // 808 / kick and settles between them.
+  float ringR = (0.27 + 0.13 * cr + 0.05 * beat * cr) * (1.0 + 0.08 * sin(ang * 5.0 + spin * 1.3) + 0.045 * sin(ang * 11.0 - uTime * 0.35 - spin));
   float dd = ringR - r;
   // Outside the crown there is nothing left to see.
   if (dd < -0.13) return vec3(0.0);
@@ -259,21 +262,21 @@ vec3 corona(vec2 q, float A, float hz, float band, float rip) {
   rays *= rays;
   float r2 = vnoise(vec2(sp * 105.0 + 7.0, r * 2.5 - uTime * 0.35 - uMisc.y * 0.08));
   rays = rays * 0.72 + 0.42 * smoothstep(0.4, 1.0, r2);
-  float len = ringR * (0.3 + 0.55 * band) * (1.0 + 0.5 * rip);
+  float len = ringR * (0.3 + 0.55 * band) * (1.0 + 0.5 * rip) * (0.8 + 0.35 * beat);
   float h01 = inside / max(len, 0.02);
   float prof = below * (0.7 * exp(-h01 * 2.2) + 0.3 * exp(-h01 * 0.7));
   float hem = below * exp(-inside / 0.014);
   vec3 top = mix(cViolet, cPink, clamp(0.2 + hue * 0.8, 0.0, 1.0));
   vec3 col = mix(cGreen, cTeal, smoothstep(0.1, 0.6, h01));
   col = mix(col, top, smoothstep(0.35, 1.1, h01) * 0.85);
-  float b = (0.55 + 0.8 * band) * (1.0 + 1.3 * rip) * (0.85 + 0.3 * sin(ang * 3.0 + spin * 0.7 + 1.0) * sin(ang * 1.3 - uTime * 0.07));
-  vec3 L = col * prof * rays * b * 1.4;
+  float b = (0.55 + 0.8 * band) * (1.0 + 1.3 * rip) * (0.6 + 0.45 * beat) * (0.85 + 0.3 * sin(ang * 3.0 + spin * 0.7 + 1.0) * sin(ang * 1.3 - uTime * 0.07));
+  vec3 L = col * prof * rays * b * 1.3;
   L += mix(cHem, vec3(1.0, 0.8, 0.94), hue * 0.4) * hem * (0.4 + 0.8 * rays) * b * 0.9;
   // A magenta fringe under the crown's hem.
   float fr = (dd + 0.035) / 0.03;
   L += cPink * exp(-fr * fr) * (0.25 + 0.4 * hue) * b * rays;
   // The zenith glows softly where every ray meets.
-  L += mix(cTeal, top, 0.6) * exp(-r / 0.16) * 0.1;
+  L += mix(cTeal, top, 0.6) * exp(-r / 0.16) * (0.05 + 0.08 * beat);
   return L * cr * uLook2.x * smoothstep(0.0, 0.15, q.y - hz);
 }
 
@@ -307,7 +310,7 @@ void main() {
 
     // The sky wheels round a pole above the screen (a time-lapse); the
     // pattern is anchored to the untilted view.
-    vec2 P = vec2(0.5 * A, hz + 0.75);
+    vec2 P = vec2(0.5 * A, hz + 0.6);
     float sr = sin(uLook2.w), cr0 = cos(uLook2.w);
     vec2 v = q - P;
     vec2 qs = P + vec2(cr0 * v.x - sr * v.y, sr * v.x + cr0 * v.y) + vec2(0.0, uLook5.x);
@@ -347,7 +350,8 @@ void main() {
     if (moonK > 0.001) {
       float dmn = length(q - uLook4.xy);
       float mr = uLook5.y;
-      c += vec3(0.62, 0.68, 0.86) * moonK * (0.12 * exp(-max(dmn - mr, 0.0) / 0.05) + 0.035 * exp(-dmn / 0.4) + 0.012);
+      // The halo breathes a little with the 808.
+      c += vec3(0.62, 0.68, 0.86) * moonK * ((0.1 + 0.05 * uLook.y) * exp(-max(dmn - mr, 0.0) / (0.045 + 0.015 * uLook.y)) + 0.03 * exp(-dmn / 0.4) + 0.01);
     }
     // Snowfall: a soft overcast haze, lit faintly by the aurora.
     c = mix(c, vec3(0.04, 0.06, 0.09) + auroraAmb * 0.025 * glow, snowK * 0.22 * smoothstep(0.0, 0.6, k + 0.2));

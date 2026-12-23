@@ -51,6 +51,7 @@ class WarpRocks {
   static const _mid = ui.Color(0xFF4A5598);
   static const _dark = ui.Color(0xFF0B0E26);
   static const _rimC = ui.Color(0xFFFF7AD2);
+  static const _rimHot = ui.Color(0xFFFFD8F0);
   static const _haze = ui.Color(0xFF2A2C68);
 
   /// Fills the field at once (we arrive in it out of hyperspace).
@@ -152,42 +153,55 @@ class WarpRocks {
       canvas.rotate(ang);
       canvas.scale(rad * st, rad);
       final path = _paths[_shape[i]];
-      // Body: icy where the light falls, deep slate away from it.
+      // Body: backlit by the heart, so mostly deep slate with an icy
+      // face only where the light grazes the near edge.
       final lit = ui.Color.lerp(_lit, _haze, farK * 0.7)!;
       final mid = ui.Color.lerp(_mid, _haze, farK * 0.6)!;
       _fill
         ..color = ui.Color.fromRGBO(255, 255, 255, fade)
-        ..shader = ui.Gradient.radial(ui.Offset(llx * 0.55, lly * 0.55), 1.75, [lit, mid, _dark], const [0, 0.38, 1]);
+        ..shader = ui.Gradient.radial(ui.Offset(llx * 0.8, lly * 0.8), 1.9, [lit, mid, _dark, _dark], const [0, 0.26, 0.7, 1]);
       canvas.drawPath(path, _fill);
       _fill.shader = null;
-      // Craters: a shadowed bowl with a lit far wall.
-      final cs = _craters[_shape[i]];
-      for (var q = 0; q < 2; q++) {
-        final cx = cs[q * 3], cy = cs[q * 3 + 1], csz = cs[q * 3 + 2];
-        final o = ui.Offset(cx, cy);
-        _flat.color = _lit.withValues(alpha: 0.22 * fade * (1 - farK));
-        canvas.drawOval(ui.Rect.fromCenter(center: o - ui.Offset(llx, lly) * csz * 0.28, width: csz * 2, height: csz * 1.6), _flat);
-        _flat.color = _dark.withValues(alpha: 0.45 * fade);
-        canvas.drawOval(ui.Rect.fromCenter(center: o + ui.Offset(llx, lly) * csz * 0.12, width: csz * 1.8, height: csz * 1.4), _flat);
+      // One soft crater on the bigger rocks: a shadowed bowl with a faint
+      // lit far wall (just enough to read as stone, never a face).
+      if (rad > 10 && farK < 0.7) {
+        final cs = _craters[_shape[i]];
+        final o = ui.Offset(cs[0], cs[1]);
+        final csz = cs[2];
+        final ck = fade * (1 - farK);
+        _flat.color = _dark.withValues(alpha: 0.32 * ck);
+        canvas.drawOval(ui.Rect.fromCenter(center: o + ui.Offset(llx, lly) * csz * 0.1, width: csz * 1.7, height: csz * 1.3), _flat);
+        _flat.color = _lit.withValues(alpha: 0.1 * ck);
+        canvas.drawOval(ui.Rect.fromCenter(center: o - ui.Offset(llx, lly) * csz * 0.45, width: csz * 1.2, height: csz * 0.5), _flat);
       }
-      // Rim light from the nebula's heart.
+      // Rim light from the nebula's heart: a hot thin edge (the 808 makes
+      // it glow) fading round the back.
       _rim
-        ..strokeWidth = 0.11
+        ..strokeWidth = 0.075 + 0.03 * breath
         ..color = ui.Color.fromRGBO(255, 255, 255, fade)
         ..shader = ui.Gradient.linear(ui.Offset(llx, lly), ui.Offset(-llx, -lly), [
-          _rimC.withValues(alpha: (0.85 + 0.15 * breath) * (1 - 0.6 * farK)),
-          _rimC.withValues(alpha: 0.25 * (1 - farK)),
+          _rimHot.withValues(alpha: (0.8 + 0.2 * breath) * (1 - 0.6 * farK)),
+          _rimC.withValues(alpha: (0.55 + 0.25 * breath) * (1 - 0.6 * farK)),
           _rimC.withValues(alpha: 0),
-        ], const [0, 0.3, 0.55]);
+        ], const [0, 0.22, 0.5]);
       canvas.drawPath(path, _rim);
       _rim.shader = null;
-      // A frost glint on the lit side; the hats make it sparkle.
-      if (i.isEven && farK < 0.8) {
-        final g = (0.35 + 0.65 * glint) * fade * (1 - farK);
-        _flat.color = const ui.Color(0xFFF4F8FF).withValues(alpha: g.clamp(0.0, 1.0));
-        canvas.drawCircle(ui.Offset(llx * 0.55, lly * 0.55), 0.07 + 0.05 * glint, _flat);
-      }
       canvas.restore();
+      // A frost sparkle on the lit edge; the hats make it flash.
+      if (i.isEven && farK < 0.8 && rad > 4) {
+        final g = (0.25 + 0.75 * glint) * fade * (1 - farK);
+        if (g > 0.03) {
+          // The lit edge, back in screen space.
+          final ex = llx * 0.78 * st, ey = lly * 0.78;
+          final ca2 = math.cos(ang), sa2 = math.sin(ang);
+          final sx = c.dx + (ca2 * ex - sa2 * ey) * rad, sy = c.dy + (sa2 * ex + ca2 * ey) * rad;
+          final len = rad * (0.25 + 0.35 * glint);
+          _flat.color = const ui.Color(0xFFF4F8FF).withValues(alpha: g.clamp(0.0, 1.0));
+          canvas.drawRect(ui.Rect.fromCenter(center: ui.Offset(sx, sy), width: len * 2, height: 1.0), _flat);
+          canvas.drawRect(ui.Rect.fromCenter(center: ui.Offset(sx, sy), width: 1.0, height: len * 1.4), _flat);
+          canvas.drawCircle(ui.Offset(sx, sy), 1.3 + 0.8 * glint, _flat);
+        }
+      }
     }
   }
 }

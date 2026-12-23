@@ -51,16 +51,23 @@ class AuroraScene extends Scene {
   bool _primed = false;
   double surge = 0, hue = 0, glow = 0.85, drift = 0, sway = 0;
 
+  /// The corona's heartbeat: the 808 plus a sharp kick thump, 0..~1.
+  double beat = 0;
+  double _kickEnv = 0;
+
   // ---- stars: wheeling round the pole -----------------------------------
-  static const _starCount = 420;
+  static const _starCount = 560;
+
+  /// Trail segments per star: a curved arc whose tail fades out.
+  static const _seg = 6;
   final _sa = Float64List(_starCount), _sr = Float64List(_starCount);
   final _sb = Float64List(_starCount), _ss = Float64List(_starCount), _sp = Float64List(_starCount);
   final _tw = Float64List(_starCount);
   final _rnd = math.Random(5);
   // Point / line lists for each (size, brightness) bucket, reused every frame.
   final List<Float32List> _bucket = List.generate(9, (_) => Float32List(_starCount * 2));
-  final List<Float32List> _trail = List.generate(9, (_) => Float32List(_starCount * 4));
-  final List<int> _bucketN = List.filled(9, 0), _trailN = List.filled(9, 0);
+  final List<Float32List> _trail = List.generate(9 * _seg, (_) => Float32List(_starCount * 4));
+  final List<int> _bucketN = List.filled(9, 0), _trailN = List.filled(9 * _seg, 0);
   final _glints = Float32List(_starCount * 8);
   double _shotCool = 0;
 
@@ -119,7 +126,9 @@ class AuroraScene extends Scene {
     }
     final subT = f.sub * play;
     surge += (subT - surge) * math.min(1.0, dt * (subT > surge ? 9 : 2.5));
-    hue += (f.lift * play - hue) * math.min(1.0, dt * 1.2);
+    // Pink with the hook, fully while the corona is up; a loud song
+    // settles back toward green between drops.
+    hue += (f.lift * play * (0.62 + 0.38 * story.crown) - hue) * math.min(1.0, dt * 1.2);
     final glowT = 0.82 + 0.22 * f.energy * play + 0.12 * surge + 0.06 * f.kick * play;
     glow += (glowT - glow) * math.min(1.0, dt * 6);
     drift += dt * (0.22 + 1.1 * f.energy * play + 0.6 * surge);
@@ -140,6 +149,9 @@ class AuroraScene extends Scene {
         _ripNext = (_ripNext + 1) % 4;
       }
     }
+    _kickEnv = newKick && play > 0.05 ? math.max(_kickEnv, 0.6 + 0.4 * f.kick) : _kickEnv * math.exp(-dt * 7);
+    final beatT = (0.62 * surge + 0.55 * _kickEnv) * play;
+    beat += (beatT - beat) * math.min(1.0, dt * (beatT > beat ? 22 : 5));
     for (var i = 0; i < 4; i++) {
       ripAge[i] = math.min(99, ripAge[i] + dt);
       ripAmp[i] = ripAge[i] > 2 ? 0 : ripAmp0[i] * math.exp(-ripAge[i] * 0.9);
@@ -216,7 +228,7 @@ class AuroraScene extends Scene {
     put(story.iceReach);
     put(tiltQ);
     put(mr / h);
-    put(0);
+    put(beat);
     put(0);
   }
 
@@ -326,10 +338,13 @@ class AuroraScene extends Scene {
       final l = pk.layer;
       final far = l == 0;
       if (l == 3 && !footDone) {
-        // Mist pooling at the foot of the big peaks, behind the near range.
+        // Mist pooling at the foot of the big peaks, lit by the aurora (it
+        // breathes with it), so the dark near range stands out against it.
         footDone = true;
-        _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.09), Offset(0, hz), [mist.withValues(alpha: 0), mist.withValues(alpha: 0.7)]);
-        canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.09, w, hz + 2), _p);
+        // Everything behind it sits in a lighter, bluer air.
+        final pool = Color.lerp(const Color(0xFF2C3B62), tint, (0.08 + 0.07 * lit).clamp(0.0, 1.0))!;
+        _p.shader = ui.Gradient.linear(Offset(0, hz - h * 0.26), Offset(0, hz), [pool.withValues(alpha: 0), pool.withValues(alpha: 0.28), pool.withValues(alpha: 0.75)], const [0, 0.55, 1]);
+        canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.26, w, hz + 2), _p);
         _p.shader = null;
       }
       if (!far && !mistDone) {
@@ -339,8 +354,8 @@ class AuroraScene extends Scene {
         canvas.drawRect(Rect.fromLTRB(0, hz - h * 0.12, w, hz + 2), _p);
         _p.shader = null;
       }
-      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E), Color(0xFF0E1530)][l];
-      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A), Color(0xFF050912)][l];
+      final rockTop = const [Color(0xFF283352), Color(0xFF34406A), Color(0xFF46557E), Color(0xFF0C1229)][l];
+      final rockBot = const [Color(0xFF161E36), Color(0xFF141A30), Color(0xFF232D4A), Color(0xFF03060E)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.base), [rockTop, rockBot]);
       canvas.drawPath(pk.body, _p);
       _p.shader = null;
@@ -357,8 +372,8 @@ class AuroraScene extends Scene {
         _p.color = const Color(0xFF0B1022).withValues(alpha: 0.45);
         canvas.drawPath(pk.snowDrop, _p);
       }
-      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD), Color(0xFF6E7EAA)][l], tint, (far ? 0.14 : 0.24) * lit)!;
-      final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8), Color(0xFF2E3A60)][l];
+      final snowTop = Color.lerp(const [Color(0xFF7584AC), Color(0xFFC9D6F2), Color(0xFFA6B6DD), Color(0xFF42507A)][l], tint, (far ? 0.14 : (l == 3 ? 0.18 : 0.24)) * lit)!;
+      final snowBot = const [Color(0xFF55638C), Color(0xFF7F8FBC), Color(0xFF6A7AA8), Color(0xFF161F3C)][l];
       _p.shader = ui.Gradient.linear(Offset(0, pk.top), Offset(0, pk.snowLine + (pk.base - pk.top) * 0.1), [snowTop, snowBot]);
       canvas.drawPath(pk.snow, _p);
       // The face turned to the aurora catches its colour; the far side
@@ -417,7 +432,8 @@ class AuroraScene extends Scene {
       canvas.drawPath(pk.rim, _stroke);
       // The crisp line fades out down the flank.
       final rimC = Color.lerp(tint, const Color(0xFFFFFFFF), 0.4)!;
-      final rimA = ((far ? 0.26 : 0.6) * lit).clamp(0.0, 1.0);
+      // The dark near range is a backlit silhouette: its rim is the crispest.
+      final rimA = ((far ? 0.26 : (l == 3 ? 0.78 : 0.6)) * lit).clamp(0.0, 1.0);
       _stroke
         ..strokeWidth = u * (far ? 0.9 : 1.5)
         ..color = const Color(0xFFFFFFFF)
@@ -507,23 +523,23 @@ class AuroraScene extends Scene {
   /// wedge around the pole that covers the sky at any tilt; leaving one
   /// side of it (off screen) they come back in at the other.
   void _paintStars(Canvas canvas, Size size, SceneFrame f, AuroraLand land) {
-    for (var b = 0; b < 9; b++) {
-      _bucketN[b] = 0;
-      _trailN[b] = 0;
-    }
+    _bucketN.fillRange(0, 9, 0);
+    _trailN.fillRange(0, 9 * _seg, 0);
     var g = 0;
     final w = size.width, h = size.height;
     final hz = land.horizon;
     final skyH = hz * 0.97;
-    final px = w * 0.5, py = hz - 0.75 * h;
+    final px = w * 0.5, py = hz - AuroraStory.poleUp * h;
     // The widest the visible sky gets seen from the pole (at full tilt the
     // top of the screen is tiltSpan * h higher in land coordinates).
     final top = py + AuroraStory.tiltSpan * h;
     final wedge = top < 0 ? math.min(math.pi, math.atan2(0.5 * w, -top) + 0.18) : math.pi;
     final span = 2 * wedge;
-    final rMax = math.sqrt(0.25 * w * w + 0.5625 * h * h) * 1.02;
+    final reach = math.max(py + AuroraStory.tiltSpan * h, skyH - py);
+    final rMax = math.sqrt(0.25 * w * w + reach * reach) * 1.02;
     final rot = story.starRot;
-    final trail = story.starSpin * 0.55;
+    // Time-lapse arcs round the pole, drawn out through the drop.
+    final trail = story.trail;
     final t = f.time;
     final topY = -AuroraStory.tiltSpan * h * story.tilt - 4;
     for (var i = 0; i < _starCount; i++) {
@@ -537,22 +553,30 @@ class AuroraScene extends Scene {
       final level = b > 0.95 ? 2 : (b > 0.6 ? 1 : 0);
       final k = _ss[i].toInt() * 3 + level;
       final fb = fa - trail / span;
-      if (r * trail > 1.6 && fb >= 0 && level > 0) {
-        // Time-lapse: a short arc (as a chord) behind the star.
-        final tb = th - trail;
-        final n = _trailN[k];
-        final l = _trail[k];
-        l[n * 4] = px + r * math.cos(tb);
-        l[n * 4 + 1] = py + r * math.sin(tb);
-        l[n * 4 + 2] = x;
-        l[n * 4 + 3] = y;
-        _trailN[k] = n + 1;
-      } else {
-        final n = _bucketN[k];
-        _bucket[k][n * 2] = x;
-        _bucket[k][n * 2 + 1] = y;
-        _bucketN[k] = n + 1;
+      // (A full circle round the pole has no seam to hide.)
+      if (r * trail > 3 && (fb >= 0 || wedge >= math.pi)) {
+        // Time-lapse: an arc round the pole behind the star, in segments
+        // that fade toward the tail.
+        var ax = x, ay = y;
+        for (var j = 0; j < _seg; j++) {
+          final tb = th - trail * (j + 1) / _seg;
+          final bx = px + r * math.cos(tb), by = py + r * math.sin(tb);
+          final kk = k * _seg + j;
+          final n = _trailN[kk];
+          final l = _trail[kk];
+          l[n * 4] = ax;
+          l[n * 4 + 1] = ay;
+          l[n * 4 + 2] = bx;
+          l[n * 4 + 3] = by;
+          _trailN[kk] = n + 1;
+          ax = bx;
+          ay = by;
+        }
       }
+      final n = _bucketN[k];
+      _bucket[k][n * 2] = x;
+      _bucket[k][n * 2 + 1] = y;
+      _bucketN[k] = n + 1;
       if (tw > 0.2 && g < _starCount) {
         final rr = (3 + 7 * tw) * land.unit * (1 + _ss[i] * 0.4);
         final o = g * 8;
@@ -579,12 +603,14 @@ class AuroraScene extends Scene {
         ..color = const Color(0xFFDCE6FF).withValues(alpha: a);
       final n = _bucketN[k];
       if (n > 0) canvas.drawRawPoints(ui.PointMode.points, Float32List.sublistView(_bucket[k], 0, n * 2), _stroke);
-      final m = _trailN[k];
-      if (m > 0) {
+      for (var j = 0; j < _seg; j++) {
+        final m = _trailN[k * _seg + j];
+        if (m == 0) continue;
+        final fade = 1 - (j + 0.5) / _seg;
         _stroke
-          ..strokeWidth = math.max(0.7, (0.8 + sizeClass * 0.5) * s * 1.2)
-          ..color = const Color(0xFFDCE6FF).withValues(alpha: a * 0.7);
-        canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(_trail[k], 0, m * 4), _stroke);
+          ..strokeWidth = math.max(0.6, (0.75 + sizeClass * 0.45) * s * 1.2 * (0.7 + 0.3 * fade))
+          ..color = const Color(0xFFDCE6FF).withValues(alpha: a * 0.7 * fade * fade);
+        canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(_trail[k * _seg + j], 0, m * 4), _stroke);
       }
     }
     if (g > 0) {

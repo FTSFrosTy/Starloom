@@ -26,7 +26,7 @@ uniform vec4 uLight;   // light x, y (height units), flare, swell (808)
 uniform vec4 uWave;    // kick wave 1: age, strength; wave 2: age, strength
 uniform vec4 uFlash;   // snare heat lightning: x, y, intensity, radius
 uniform vec4 uMood;    // warmth (lift), breath (phase), rays, floor y
-uniform vec4 uDrift;   // smoke clock, 0, bass sway, 0
+uniform vec4 uDrift;   // smoke clock, gust offset, bass sway, gust strength
 uniform vec4 uAct;     // act weights: candlelit plum, red velvet, moonlight; moon strength
 uniform vec4 uVort;    // drop vortex: centre x, y, winding (rad), strength
 uniform vec4 uRing0;   // smoke rings: centre x, y, radius, alpha
@@ -35,6 +35,9 @@ uniform vec4 uRing2;
 uniform vec4 uRing3;
 uniform vec4 uShape;   // smoke shape: centre x, y, size, envelope
 uniform vec4 uShape2;  // kind, turn, erosion, drop eruption
+uniform vec4 uRingT;   // each smoke ring's lean (radians)
+uniform vec4 uRingS;   // each ring's flatness (minor / major axis)
+uniform vec4 uRingE;   // how torn each ring is, 0..1
 
 out vec4 fragColor;
 
@@ -101,21 +104,27 @@ vec3 act3(vec3 plum, vec3 red, vec3 moon) {
 
 // A smoke ring: a torus seen from just below, lit from the bowl under it.
 // Returns (density, lit density).
-vec2 smokeRing(vec2 p, vec4 R, float t) {
+// tilt leans it, squash is how flat it looks, er tears it apart with age.
+vec2 smokeRing(vec2 p, vec4 R, float tilt, float squash, float er, float t) {
   if (R.w < 0.004) return vec2(0.0);
   vec2 d = p - R.xy;
-  vec2 e = vec2(d.x, d.y / 0.38);
+  float ct = cos(tilt), st = sin(tilt);
+  d = vec2(ct * d.x + st * d.y, -st * d.x + ct * d.y);
+  vec2 e = vec2(d.x, d.y / max(squash, 0.15));
   float rr = length(e);
-  float th = 0.30 * R.z + 0.008;
+  float th = (0.30 + 0.08 * er) * R.z + 0.008;
   float dr = rr - R.z;
   if (abs(dr) > th * 3.0) return vec2(0.0);
   vec2 dir = e / max(rr, 1e-4);
-  // Rolling billows round the torus, and a soft, torn outline.
+  // Rolling billows round the torus, and a soft, torn outline that frays
+  // into gaps as the ring ages.
   float n = noise(dir * 2.6 + R.xy * 9.0 + vec2(t * 0.6, -t * 0.4) + dr * 30.0);
   float k = dr / (th * (0.75 + 0.5 * n));
-  float dens = exp(-k * k * 1.4) * (0.65 + 0.6 * n) * R.w;
+  float tear = noise(dir * 3.2 + vec2(dr * 14.0, R.x * 5.0) + vec2(t * 0.3, 0.0));
+  float keep = mix(1.0, smoothstep(0.15, 0.75, tear), er);
+  float dens = exp(-k * k * 1.4) * (0.65 + 0.6 * n) * R.w * keep;
   // Front (lower) half nearer the coals: lit; back half in its own shadow.
-  float lit = 0.35 + 0.65 * smoothstep(0.4, -0.9, dir.y) + 0.35 * smoothstep(0.0, -1.0, k);
+  float lit = 0.55 + 0.45 * smoothstep(0.4, -0.9, dir.y) + 0.35 * smoothstep(0.0, -1.0, k);
   return vec2(dens, dens * lit);
 }
 
@@ -153,6 +162,8 @@ void main() {
   float floorY = uMood.w;
   float t = uDrift.x;
   float sway = uDrift.z;
+  float gustX = uDrift.y;   // how far gusts have carried the smoke
+  float gust = uDrift.w;    // a gust blowing now, 0..1
 
   // ---- kick waves: a soft ring that runs out from the bowl -----------
   vec2 dv = p - L;
@@ -170,6 +181,9 @@ void main() {
     ring += uWave.w * exp(-a2 * 2.0) * smoothstep(0.0, 0.12, a2) * exp(-e2 * e2);
   }
   vec2 ps = p - dir * ring * 0.06;
+  // Smoke rings are carried round by the vortex in Dart; warping them here
+  // too would twist a ring into a figure-eight.
+  vec2 pr = ps;
   // The drop's vortex: the smoke winds round the bowl, tightest close in.
   if (uVort.z > 0.01) {
     vec2 vq = ps - uVort.xy;
@@ -200,8 +214,8 @@ void main() {
   vec3 warmCol = mix(amber, rose, smoothstep(0.01 * reach, 0.17 * reach, dl));
   warmCol = mix(warmCol, vio, smoothstep(0.30 * reach, 0.95 * reach, dl));
   vec3 shadowCol = act3(vec3(0.028, 0.012, 0.046), vec3(0.040, 0.007, 0.014), vec3(0.008, 0.016, 0.040));
-  vec3 ambCol = mix(act3(vec3(0.21, 0.11, 0.36), vec3(0.30, 0.05, 0.09), vec3(0.09, 0.15, 0.32)),
-                    act3(vec3(0.25, 0.11, 0.31), vec3(0.34, 0.06, 0.08), vec3(0.12, 0.15, 0.32)), warm);
+  vec3 ambCol = mix(act3(vec3(0.21, 0.11, 0.36), vec3(0.50, 0.11, 0.15), vec3(0.09, 0.15, 0.32)),
+                    act3(vec3(0.25, 0.11, 0.31), vec3(0.56, 0.13, 0.13), vec3(0.12, 0.15, 0.32)), warm);
   vec3 flashCol = act3(vec3(0.80, 0.66, 1.00), vec3(1.00, 0.60, 0.55), vec3(0.70, 0.84, 1.00));
   vec3 moonCol = vec3(0.62, 0.78, 1.00);
   float erupt = uShape2.w;
@@ -239,8 +253,8 @@ void main() {
   col = mix(col, floorCol, smoothstep(floorY + 0.003, floorY - 0.010, p.y));
 
   // ---- smoke layers, back to front -------------------------------------
-  float thresh = 0.43 - 0.075 * sw - 0.03 * breath * play;
-  float warpAmt = 1.3 + 1.0 * sw;
+  float thresh = 0.43 - 0.075 * sw - 0.045 * breath * play;
+  float warpAmt = 1.3 + 1.0 * sw + 0.5 * gust;
   float bil = 1.0 - 0.16 * sw;  // the 808 makes the billows bigger
   float upper = smoothstep(0.0, 0.9, p.y);
   float lowD = (p.y - floorY - 0.05) / 0.07;
@@ -255,17 +269,19 @@ void main() {
 
   // Far layer: wide, slow, dim, mostly lit by the room.
   float scF = 1.3 * bil;
-  vec2 qF = ps * scF + vec2(3.1, 4.25) - vec2(0.0, t * 0.03 * scF) + W.yx * warpAmt * 0.9;
+  vec2 qF = ps * scF + vec2(3.1 - gustX * 0.6 * scF, 4.25) - vec2(0.0, t * 0.03 * scF) + W.yx * warpAmt * 0.9;
   float nF = fbm4(qF);
-  float dF = smoothstep(thresh - 0.06, thresh + 0.22, nF) * (0.5 + 0.5 * upper);
+  // (Fuller in big sections, so the room never clears out while the
+  // song is loud: its gaps don't line up with the main layer's.)
+  float dF = clamp(smoothstep(thresh - 0.10 - 0.06 * warm, thresh + 0.22, nF) * (0.55 + 0.5 * upper) * (1.0 + 0.3 * warm), 0.0, 1.0);
   float oF = smoothstep(thresh - 0.06, thresh + 0.22, fbm2(qF + toL * 0.16));
-  vec3 cF = shadowCol + ambCol * (0.25 + 0.6 * p.y) * (1.0 - 0.5 * dF) + warmCol * I * exp(-oF * 1.2) * 0.9;
+  vec3 cF = shadowCol + ambCol * (0.30 + 0.75 * p.y) * (1.0 - 0.4 * dF) + warmCol * I * exp(-oF * 1.2) * 0.9;
   col = mix(col, cF, dF * 0.85);
 
   // Mid layer: the main body of smoke and the plume over the bowl, with
   // a fine fifth octave so its edges stay crisp at full resolution.
   float sc = 2.1 * bil;
-  vec2 qM = ps * sc + vec2(11.7, 16.0) - vec2(0.0, t * 0.055 * sc) + W * warpAmt;
+  vec2 qM = ps * sc + vec2(11.7 - gustX * sc, 16.0) - vec2(0.0, t * 0.055 * sc) + W * warpAmt;
   float nM = fbm5(qM);
   // Erode the cloud edges with fine, upward-stretched noise: the torn,
   // fibrous look real smoke has where it thins out.
@@ -317,14 +333,17 @@ void main() {
   col += mix(ambCol * 1.8, flashCol * 0.5, 0.4) * shD * 0.26;
 
   // Smoke rings from the kicks.
-  vec2 rg = smokeRing(ps, uRing0, t) + smokeRing(ps, uRing1, t) + smokeRing(ps, uRing2, t) + smokeRing(ps, uRing3, t);
+  vec2 rg = smokeRing(pr, uRing0, uRingT.x, uRingS.x, uRingE.x, t) + smokeRing(pr, uRing1, uRingT.y, uRingS.y, uRingE.y, t)
+          + smokeRing(pr, uRing2, uRingT.z, uRingS.z, uRingE.z, t) + smokeRing(pr, uRing3, uRingT.w, uRingS.w, uRingE.w, t);
   float rD = clamp(rg.x, 0.0, 1.0);
   if (rD > 0.002) {
     float rl = rg.y / max(rg.x, 1e-3);
     float Ir = glow * (0.30 + 0.70 / (1.0 + 8.0 * dl * dl));
     vec3 cR = shadowCol + ambCol * (0.9 + 0.9 * p.y) * (0.6 + 0.4 * rl) + mix(rose, amber, 0.55) * Ir * rl * 1.5
             + flashCol * 0.10 * rl * rl;
-    col = mix(col, cR, rD * 0.92);
+    // Never darker than the smoke behind it: an old ring must not read
+    // as a dark slit across lit smoke.
+    col = mix(col, max(cR, col * 0.95), rD * 0.92);
     dM = max(dM, rD);
   }
 
@@ -363,21 +382,62 @@ void main() {
     float cone = smoothstep(1.15, 0.25, abs(ang)) * smoothstep(-0.03, 0.08, dv.y);
     float fall = exp(-dl * 2.0) * smoothstep(1.0, 0.25, dl);
     float haze = 0.35 + 0.65 * max(dM, dF);
-    float pulse = 1.0 + 0.3 * flare;
+    float pulse = 0.85 + 0.45 * flare;
     col += mix(amber, rose, 0.25) * sh * cone * fall * haze * rays * glow * pulse * (0.35 + 0.65 * trans) * 0.5;
   }
 
-  // Red velvet: heavy curtains drawn at both sides of the room.
+  // Red velvet: heavy theatre curtains at both sides of the room, wide
+  // enough to read on a phone. Deep folds (a few per curtain, uneven),
+  // each catching a velvet sheen on its crest from a warm light above and
+  // the bowl's glow; gathered in toward the wall at mid height by a
+  // tie-back; the hem edge lit, with a soft shadow cast into the room.
+  // The 808 sends a slow sway through the cloth.
   if (uAct.y > 0.01) {
-    float cw = 0.045 + 0.07 * clamp(uMisc.z - 0.5, 0.0, 1.0);
+    float cw = 0.075 + 0.07 * clamp(uMisc.z - 0.5, 0.0, 1.0);
     float ax = abs(p.x);
-    float edgeX = halfW - cw - 0.012 * sin(p.y * 7.0 + sign(p.x) * 1.7) - 0.02 * smoothstep(0.55, 1.0, p.y);
-    float on = smoothstep(edgeX - 0.004, edgeX + 0.004, ax);
-    float fold = sin((ax - edgeX) * 120.0 + 1.6 * sin(p.y * 2.3 + sway * 0.6 + t * 0.08) + 0.4 * sin(p.y * 6.1));
-    float sh = 0.5 + 0.5 * fold;
-    vec3 vel = vec3(0.075, 0.006, 0.016) * (0.25 + 0.75 * sh) + vec3(0.62, 0.10, 0.13) * sh * sh * sh * (0.06 + 0.5 * I);
-    vel *= 0.55 + 0.45 * smoothstep(0.0, 0.5, p.y);
-    col = mix(col, vel, on * uAct.y * 0.9);
+    float sgn = sign(p.x + 1e-5);
+    // The inner edge: hanging straight, swept toward the wall by the
+    // tie-back at ~42% height, flaring a little below it.
+    float tieY = 0.42;
+    float gy = (p.y - tieY) / 0.16;
+    float gather = exp(-gy * gy);
+    float hemFlare = (1.0 - smoothstep(0.0, tieY, p.y)) * 0.25;
+    float swing = (0.010 + 0.012 * sway) * sin(p.y * 4.0 + t * 0.35 + sgn * 1.7) * smoothstep(tieY - 0.05, 1.0, p.y)
+                + 0.006 * sin(p.y * 9.0 - t * 0.6 + sgn);
+    float wid = cw * (1.0 - 0.38 * gather + hemFlare) + swing;
+    float edgeX = halfW - wid;
+    float on = smoothstep(edgeX - 0.0025, edgeX + 0.0025, ax);
+    // Across the cloth: 0 at its inner edge, 1 at the wall. Folds bunch
+    // up where it is gathered.
+    float u = clamp((ax - edgeX) / max(wid, 0.01), 0.0, 1.0);
+    float fx = u * (2.3 + 1.0 * gather) + 0.22 * sin(p.y * 2.6 + sgn * 2.0 + t * 0.05) + 0.12 * sin(p.y * 7.3 + sgn);
+    float ph = fx * 6.2831;
+    float fold = sin(ph + 0.6 * sin(ph * 0.5 + 1.3));
+    float slope = cos(ph + 0.6 * sin(ph * 0.5 + 1.3));
+    float crest = 0.5 + 0.5 * fold;
+    // Velvet: dark in the valleys, a soft sheen on the crests, brightest
+    // where the cloth turns away (grazing light).
+    float sheen = crest * crest * (0.6 + 0.4 * abs(slope));
+    float key = 0.35 + 0.65 * smoothstep(0.05, 0.95, p.y);   // warm light from above
+    float bowl = 0.25 + 1.4 * I;
+    vec3 vel = vec3(0.070, 0.005, 0.014) * (0.30 + 0.70 * crest)
+             + vec3(0.78, 0.07, 0.11) * sheen * (0.14 + 0.22 * key + 0.35 * I) * (1.0 + 0.25 * flare)
+             + vec3(1.00, 0.42, 0.34) * pow(crest, 10.0) * 0.08 * key * bowl;
+    // The lit hem along the inner edge, and the cloth darker deep in the
+    // folds toward the wall.
+    float hx = (ax - edgeX) / 0.006;
+    float hem = exp(-hx * hx);
+    vel += vec3(0.85, 0.20, 0.18) * hem * (0.10 + 0.25 * I) * (0.5 + 0.5 * key);
+    vel *= 0.55 + 0.45 * (1.0 - 0.5 * u);
+    // The tie-back: a dark cord across the gather.
+    float cy = (p.y - tieY - 0.012 * sin(u * 3.0)) / 0.006;
+    float cord = exp(-cy * cy);
+    vel = mix(vel, vec3(0.20, 0.10, 0.03) * (0.4 + 0.6 * I) + vec3(0.6, 0.38, 0.12) * 0.12 * key, cord * 0.85);
+    vel *= 0.65 + 0.35 * smoothstep(0.0, 0.4, p.y);
+    // Shadow cast into the room just inside the edge.
+    float shade = (1.0 - on) * exp(-max(edgeX - ax, 0.0) / 0.03);
+    col *= 1.0 - 0.45 * shade * uAct.y;
+    col = mix(col, vel, on * uAct.y);
   }
 
   // Moonlight: soft volumetric shafts from an unseen window high on the
@@ -412,7 +472,7 @@ void main() {
   }
 
   // Near layer: big soft shapes drifting past in front, barely lit.
-  vec2 qN = ps * 0.8 * bil + vec2(23.3, 32.0) - vec2(0.0, t * 0.085 * 0.8) + W.yx * warpAmt * 0.7;
+  vec2 qN = ps * 0.8 * bil + vec2(23.3 - gustX * 1.5 * 0.8, 32.0) - vec2(0.0, t * 0.085 * 0.8) + W.yx * warpAmt * 0.7;
   float nN = fbm3(qN);
   float dN = smoothstep(thresh + 0.1, thresh + 0.4, nN) * (0.35 + 0.65 * upper);
   // (Its shading reads its own density: the near layer is too soft to
@@ -436,6 +496,6 @@ void main() {
 
   // Keep every standard uniform live (unused ones must not be dropped).
   col += 1e-6 * (uTime + uHits.x + uHits.y + uHits.z + uHits.w + uLevels.x + uLevels.y + uLevels.z + uLevels.w
-      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.x + uMisc.y + uMisc.z + uMisc.w + uDrift.y + uDrift.w);
+      + dot(uBandsLo, vec4(1.0)) + dot(uBandsHi, vec4(1.0)) + uMisc.x + uMisc.y + uMisc.z + uMisc.w);
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

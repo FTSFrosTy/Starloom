@@ -40,6 +40,23 @@ class HazeScene extends Scene {
   double _flare = 0, _swell = 0, _warm = 0, _rays = 0.1, _breath = 0, _sway = 0;
   double _clock = 0;
   double _lastTime = -1;
+
+  // The kick's pump (1 on a kick, gone in ~0.3 s): with the 808 it drives
+  // the smoke's swell, so the smoke breathes with the beat even when a
+  // loud song keeps the 808 ringing for minutes.
+  double _pump = 0, _subSlow = 0;
+
+  // Long loud sections: how long the song has stayed big, and the gusts
+  // that sweep the smoke sideways now and then (on a kick) so a long
+  // loud song never settles into a wallpaper.
+  double _loudFor = 0, _gustAge = 99, _gustOff = 0, _gustDir = 1, _gustClock = 0, _gustNext = 9;
+  bool _gustArmed = false;
+  @visibleForTesting
+  double get gust => _gustEnv;
+  double get _gustEnv => _gustAge < _gustLen ? math.sin(math.pi * _gustAge / _gustLen) : 0.0;
+  static const double _gustLen = 3.4;
+  @visibleForTesting
+  double get rays => _rays;
   int _kicks = -1, _snares = -1, _hats = -1;
 
   // Two kick waves, newest first: age (s), strength.
@@ -204,12 +221,28 @@ class HazeScene extends Scene {
     // Kick: instant flare that sinks slowly.
     final k = f.kick * play;
     _flare = k > _flare ? _flare + (k - _flare) * math.min(1.0, 30 * dt) : _flare * math.exp(-3.2 * dt);
-    _swell = ease(_swell, (f.sub * play).clamp(0.0, 1.0), 3.0, 0.9);
+    _pump *= math.exp(-dt * 4.0);
+    // The swell follows the 808 *arriving* (sub above its own recent
+    // level) and each kick's pump more than the 808's steady level, so a
+    // song whose 808 rings for minutes still makes the smoke heave on
+    // every hit and settle between them.
+    final sub = f.sub * play;
+    _subSlow += (sub - _subSlow) * math.min(1.0, dt * 0.6);
+    final rise = math.max(0.0, sub - _subSlow) * 2.2;
+    _swell = ease(_swell, (0.42 * sub + 0.5 * _pump + 0.6 * rise).clamp(0.0, 1.0), 14.0, 2.6);
     _sway = ease(_sway, (f.sub * play + 0.3 * f.drive * play).clamp(0.0, 1.0), 2.0, 0.6);
-    _warm = ease(_warm, (f.lift * play).clamp(0.0, 1.0), 1.2, 0.5);
-    _rays = ease(_rays, 0.1 + 0.9 * math.pow((f.lift * play).clamp(0.0, 1.0), 1.4), 1.0, 0.45);
+    // A song that stays big for a long time: the shafts and warmth ease
+    // back a little after ~10-25 s (the next drop opens them again), so
+    // nothing sits railed at its maximum.
+    final lifted = f.lift * play;
+    _loudFor = lifted > 0.55 ? _loudFor + dt : math.max(0.0, _loudFor - dt * 3);
+    final tire = 1 - 0.4 * _smooth((_loudFor - 8) / 16);
+    _warm = ease(_warm, (lifted * (0.8 + 0.2 * tire)).clamp(0.0, 1.0), 1.2, 0.5);
+    _rays = ease(_rays, 0.1 + 0.9 * math.pow(lifted.clamp(0.0, 1.0), 1.4) * tire, 1.0, 0.45);
+    // Breath: the smoke heaves on each kick (the pump) and drifts with
+    // the beat's phase between them.
     final br = 0.5 - 0.5 * math.cos(f.phase * math.pi * 2);
-    _breath = ease(_breath, br * play, 12, 12);
+    _breath = ease(_breath, (0.35 * br + 0.65 * _pump) * play, 12, 12);
 
     // New hits.
     if (_kicks < 0 || f.kicks < _kicks) _kicks = f.kicks;
@@ -220,6 +253,12 @@ class HazeScene extends Scene {
       _kicks = f.kicks;
       kickHit = f.kick.clamp(0.4, 1.0) * math.max(0.3, play);
       _onKick(kickHit);
+      if (play > 0.4) _pump = math.max(_pump, kickHit);
+      if (_gustArmed && play > 0.5) {
+        _gustArmed = false;
+        _gustAge = 0;
+        _gustDir = -_gustDir;
+      }
     }
     if (f.snares > _snares) {
       _snares = f.snares;
@@ -234,9 +273,23 @@ class HazeScene extends Scene {
     _w2Age += dt;
     _fAge += dt;
 
+    // Gusts: every ~10-16 s while the song stays loud.
+    if (_gustAge < 90) _gustAge += dt;
+    if (lifted > 0.45 && _gustAge > _gustLen) {
+      _gustClock += dt;
+      if (_gustClock > _gustNext && !_gustArmed) {
+        _gustArmed = true;
+        _gustClock = 0;
+        _gustNext = 10 + _rng.nextDouble() * 6;
+      }
+    }
+    if (play < 0.3) _gustArmed = false;
+    _gustOff += dt * _gustDir * 0.10 * _gustEnv;
+    if (_gustOff.abs() > 50) _gustOff -= 50 * _gustOff.sign;
+
     final (_, bw) = bowlFor(_size, sink: _sinkEased);
     story.step(dt,
-        play: play, lift: f.lift, kick: play > 0.4 ? kickHit : 0, lx: _lx, ly: _ly, coalW: bw / _size.height * 0.17, aspect: _aspect);
+        play: play, lift: f.lift, kick: play > 0.4 ? kickHit : 0, lx: _lx, ly: _ly, coalW: bw / _size.height * 0.17, aspect: _aspect, sub: _swell);
     _moon = 0.8 + 0.12 * math.sin(_clock * 0.23) + 0.08 * math.sin(_clock * 0.61 + 1.3);
 
     _stepMotes(dt, play);
@@ -384,11 +437,11 @@ class HazeScene extends Scene {
     put(_breath);
     put(_rays);
     put(_floorY);
-    // uDrift
+    // uDrift: smoke clock, gust offset, bass sway, gust strength.
     put(_clock);
-    put(0);
+    put(_gustOff);
     put(_sway);
-    put(0);
+    put(_gustEnv);
     final s = story;
     // uAct: plum, red velvet, moonlight weights; moonlight strength.
     put(s.weights[0]);
@@ -417,6 +470,21 @@ class HazeScene extends Scene {
     put(s.shapeRot + s.shapeAge.clamp(0.0, 10.0) * 0.12);
     put(s.shapeErode);
     put(s.erupt);
+    // uRingT, uRingS, uRingE: each ring's lean, flatness, and how torn.
+    for (var r = 0; r < HazeStory.ringCount; r++) {
+      put(s.rTilt[r]);
+    }
+    for (var r = 0; r < HazeStory.ringCount; r++) {
+      put(s.rSquash[r]);
+    }
+    for (var r = 0; r < HazeStory.ringCount; r++) {
+      put(s.ringErode(r));
+    }
+  }
+
+  static double _smooth(double x) {
+    final c = x.clamp(0.0, 1.0);
+    return c * c * (3 - 2 * c);
   }
 
   // Moonlight through the window: slow clouds passing outside.
@@ -539,7 +607,7 @@ class HazeScene extends Scene {
       final o = at(_sx[j], _sy[j]);
       final tail = at(_sx[j] - _svx[j] * 0.06, _sy[j] - _svy[j] * 0.06);
       final a = l.clamp(0.0, 1.0);
-      final c = Color.lerp(const Color(0xFFE0401A), const Color(0xFFFFE6B0), a)!;
+      final c = Color.lerp(const Color(0xFFD8401A), const Color(0xFFFFB45C), a)!;
       // A fading trail, a soft glow and a hot point: an ember, not a dash.
       _glint
         ..strokeWidth = (0.7 + 0.5 * a) * scale
@@ -551,7 +619,7 @@ class HazeScene extends Scene {
       canvas.drawCircle(o, (1.5 + 1.2 * a) * scale, _p);
       _p
         ..blendMode = BlendMode.srcOver
-        ..color = Color.lerp(c, const Color(0xFFFFF6E0), 0.5)!.withValues(alpha: a);
+        ..color = Color.lerp(c, const Color(0xFFFFE8C0), 0.3)!.withValues(alpha: a);
       canvas.drawCircle(o, (0.8 + 0.6 * a) * scale, _p);
     }
   }
