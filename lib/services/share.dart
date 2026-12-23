@@ -297,6 +297,9 @@ class ShareService extends ChangeNotifier {
     _idle = Timer(idleLimit, () => unawaited(stopSharing()));
   }
 
+  String? _oldPeer(HttpRequest req, String from) =>
+      SyncService.oldPeerOf(req, 'link ${req.headers.value('x-starloom-id') ?? from}');
+
   /// Requests to `/share/...` (called by [SyncService]'s little web service).
   Future<void> handle(HttpRequest req, String from) async {
     final res = req.response;
@@ -362,11 +365,12 @@ class ShareService extends ChangeNotifier {
           final song = _sync.library.songs.where((s) => SyncService.keyOf(s) == key && !s.path.startsWith('http')).firstOrNull;
           await _sync.serveFile(req, res, song == null ? null : File(song.path));
         case ('GET', '/share/state'):
-          await _json(res, _sync.exportState());
+          await _json(res, _sync.exportState(oldPeer: _oldPeer(req, from)));
         case ('POST', '/share/state'):
           final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, Object?>;
-          await _sync.mergeState(body);
-          await _json(res, _sync.exportState());
+          final old = _oldPeer(req, from);
+          await _sync.mergeState(body, oldPeer: old);
+          await _json(res, _sync.exportState(oldPeer: old));
         case ('PUT', '/share/file'):
           await _sync.receiveFile(req, res, into: await inboxDir(friend: false));
         case ('POST', '/share/link'):
@@ -472,6 +476,7 @@ class ShareService extends ChangeNotifier {
       req.headers.set('x-starloom-share', auth);
       req.headers.set('x-starloom-name', displayName);
       req.headers.set('x-starloom-id', deviceId);
+      req.headers.set(SyncService.syncVersionHeader, SyncService.syncVersion);
       if (body != null) {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));

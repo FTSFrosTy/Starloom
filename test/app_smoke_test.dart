@@ -296,6 +296,11 @@ void main() {
       await page('album', AlbumScreen(albumKey: s3.albumKey));
       await page('artist', ArtistScreen(name: s3.mainArtist));
       await page('liked songs', const LikedScreen());
+      // Songs with no file here are listed at the end, not hidden.
+      app.user.mergeLikeEvents({for (var i = 0; i < 5; i++) 'key:juice_wrld_-_a_long_unreleased_song_name_$i.mp3|$i': i + 1});
+      await check('liked songs that are on another device', () {
+        Nav.root.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: LikedScreen())));
+      });
       await page('import', const ImportScreen());
       await page('sync', const SyncScreen());
       await page('device to device', const ShareScreen());

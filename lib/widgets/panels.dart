@@ -1025,7 +1025,7 @@ class _LibraryPanelState extends State<LibraryPanel> {
 
   Widget _likedRow(BuildContext context) {
     final scope = AppScope.of(context);
-    final n = scope.user.liked.length;
+    final n = scope.user.liked.where((id) => scope.library.byId(id) != null).length;
     return _row(
       context,
       cover: _likedArt(46),

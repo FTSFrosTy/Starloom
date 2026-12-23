@@ -279,7 +279,10 @@ class Playlist {
     int? createdMs,
     int? modifiedMs,
     this.pinned = false,
+    this.orderMs = 0,
+    Map<String, int>? songEvents,
   })  : missing = missing ?? [],
+        songEvents = songEvents ?? {},
         createdMs = createdMs ?? DateTime.now().millisecondsSinceEpoch,
         modifiedMs = modifiedMs ?? DateTime.now().millisecondsSinceEpoch;
 
@@ -291,6 +294,15 @@ class Playlist {
 
   /// Last change, for syncing between devices.
   int modifiedMs;
+
+  /// Last time the songs were rearranged by hand, so adding a song on one
+  /// device doesn't undo a new order made on another.
+  int orderMs;
+
+  /// When you added (+ms) or took out (-ms) a song, by its sync key. Lets a
+  /// sync tell "taken out here" from "not here yet". Songs without one have
+  /// just always been there. See playlist_merge.dart.
+  final Map<String, int> songEvents;
 
   /// Pinned to the top of Your Library.
   bool pinned;
@@ -304,6 +316,8 @@ class Playlist {
         'missing': missing.map((m) => m.toJson()).toList(),
         'createdMs': createdMs,
         'modifiedMs': modifiedMs,
+        'orderMs': orderMs,
+        'songEvents': songEvents,
         'pinned': pinned,
       };
 
@@ -316,6 +330,12 @@ class Playlist {
             .toList(),
         createdMs: (j['createdMs'] as num?)?.toInt(),
         modifiedMs: (j['modifiedMs'] as num?)?.toInt(),
+        orderMs: (j['orderMs'] as num?)?.toInt() ?? 0,
+        songEvents: {
+          if (j['songEvents'] case final Map ev)
+            for (final e in ev.entries)
+              if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
+        },
         pinned: (j['pinned'] as bool?) ?? false,
       );
 }

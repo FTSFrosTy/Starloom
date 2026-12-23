@@ -21,6 +21,20 @@ class PlaylistStore extends ChangeNotifier {
   /// Deleted playlist ids and when, so a sync doesn't bring them back.
   final Map<String, int> deleted = {};
 
+  /// A song id as other devices know it (set by [SyncService]).
+  String Function(String id) keyFor = (id) => id;
+
+  /// The lasting id of a song that's streaming from another device (set by
+  /// [SyncService]).
+  String Function(String id) canonical = (id) => id;
+
+  void _note(Playlist pl, String id, {required bool added}) {
+    final k = keyFor(id);
+    // Always move forward, even if a clock was set back.
+    final t = max(DateTime.now().millisecondsSinceEpoch, (pl.songEvents[k]?.abs() ?? 0) + 1);
+    pl.songEvents[k] = added ? t : -t;
+  }
+
   Future<void> init() async {
     final raw = await _storage.read('playlists.json');
     // Old format: a plain list. New: {playlists: [...], deleted: {...}}.
@@ -63,14 +77,37 @@ class PlaylistStore extends ChangeNotifier {
     });
   }
 
-  /// Replace everything (after a sync merge).
-  Future<void> replaceAll(List<Playlist> lists, Map<String, int> tombstones) async {
+  /// Take over [lists] after a sync merge. A playlist that's already here
+  /// is updated in place, so a menu or page that's open on it keeps working
+  /// (a song added through it isn't lost).
+  Future<void> replaceAll(List<Playlist> lists) async {
+    final have = {for (final pl in playlists) pl.id: pl};
+    final next = <Playlist>[];
+    for (final n in lists) {
+      final pl = have[n.id];
+      if (pl == null || identical(pl, n)) {
+        next.add(n);
+        continue;
+      }
+      pl
+        ..name = n.name
+        ..pinned = n.pinned
+        ..modifiedMs = n.modifiedMs
+        ..orderMs = n.orderMs;
+      pl.songIds
+        ..clear()
+        ..addAll(n.songIds);
+      pl.missing
+        ..clear()
+        ..addAll(n.missing);
+      pl.songEvents
+        ..clear()
+        ..addAll(n.songEvents);
+      next.add(pl);
+    }
     playlists
       ..clear()
-      ..addAll(lists);
-    deleted
-      ..clear()
-      ..addAll(tombstones);
+      ..addAll(next);
     await _save();
   }
 
@@ -79,14 +116,21 @@ class PlaylistStore extends ChangeNotifier {
   Future<void> resolvePending(String? Function(String key) idForKey) async {
     var changed = false;
     for (final pl in playlists) {
+      var here = false;
       for (var i = 0; i < pl.songIds.length; i++) {
         final id = pl.songIds[i];
         if (!id.startsWith('key:')) continue;
         final real = idForKey(id.substring(4));
         if (real != null) {
           pl.songIds[i] = real;
-          changed = true;
+          here = true;
         }
+      }
+      if (here) {
+        // The same song could already be listed under its real id.
+        final seen = <String>{};
+        pl.songIds.retainWhere(seen.add);
+        changed = true;
       }
     }
     if (changed) await _save();
@@ -99,7 +143,7 @@ class PlaylistStore extends ChangeNotifier {
     final pl = Playlist(
       id: List.generate(10, (_) => r.nextInt(36).toRadixString(36)).join(),
       name: name.trim().isEmpty ? 'Untitled' : name.trim(),
-      songIds: songIds ?? [],
+      songIds: [for (final id in songIds ?? const <String>[]) canonical(id)],
       missing: missing,
     );
     playlists.insert(0, pl);
@@ -115,6 +159,10 @@ class PlaylistStore extends ChangeNotifier {
     pl.missing
       ..clear()
       ..addAll(missing);
+    for (final id in songIds) {
+      if ((pl.songEvents[keyFor(id)] ?? 0) < 0) _note(pl, id, added: true);
+    }
+    pl.orderMs = DateTime.now().millisecondsSinceEpoch;
     await _save(pl);
   }
 
@@ -145,15 +193,19 @@ class PlaylistStore extends ChangeNotifier {
   /// once, like Spotify). Returns how many were added.
   Future<int> addSongs(Playlist pl, Iterable<String> ids) async {
     final have = pl.songIds.toSet();
-    final add = [for (final id in ids) if (have.add(id)) id];
+    final add = [for (final id in ids.map(canonical)) if (have.add(id)) id];
     if (add.isEmpty) return 0;
     pl.songIds.addAll(add);
+    for (final id in add) {
+      _note(pl, id, added: true);
+    }
     await _save(pl);
     return add.length;
   }
 
   Future<void> removeAt(Playlist pl, int i) async {
-    pl.songIds.removeAt(i);
+    final id = pl.songIds.removeAt(i);
+    if (!pl.songIds.contains(id)) _note(pl, id, added: false);
     await _save(pl);
   }
 
@@ -197,6 +249,7 @@ class PlaylistStore extends ChangeNotifier {
     if (pl.songIds.contains(songId)) return; // already in it: just clear the entry
     final at = entry.at < 0 ? pl.songIds.length : entry.at.clamp(0, pl.songIds.length);
     pl.songIds.insert(at, songId);
+    _note(pl, songId, added: true);
     // Entries that came later in the import shift down one place.
     for (var k = 0; k < pl.missing.length; k++) {
       final m = pl.missing[k];
@@ -246,6 +299,7 @@ class PlaylistStore extends ChangeNotifier {
   Future<void> move(Playlist pl, int from, int to) async {
     final id = pl.songIds.removeAt(from);
     pl.songIds.insert(to > from ? to - 1 : to, id);
+    pl.orderMs = DateTime.now().millisecondsSinceEpoch;
     await _save(pl);
   }
 }
