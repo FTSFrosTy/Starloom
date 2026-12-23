@@ -169,4 +169,268 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  List<int> burning(Rig r) => [
+        for (var i = 0; i < 9; i++)
+          if (r.story.burn[i] > 0.5) i
+      ];
+
+  test('opening: the shamash first, then left to right, within 8 seconds, also in silence', () {
+    for (final play in [1.0, 0.0]) {
+      final r = Rig(phone)..play = play;
+      final order = <int>[];
+      var t = 0.0, first = 0.0;
+      while (order.length < 9 && t < 12) {
+        r.go(1 / 60);
+        t += 1 / 60;
+        for (final i in burning(r)) {
+          if (order.contains(i)) continue;
+          order.add(i);
+          if (i == 0) first = t;
+        }
+      }
+      expect(order, [0, 1, 2, 3, 4, 5, 6, 7, 8], reason: 'play $play');
+      expect(first, lessThan(1.2));
+      expect(t, inInclusiveRange(3.5, 8));
+      r.go(2);
+      expect(r.story.lighting, isFalse);
+      expect(r.story.height.every((h) => h > 0.4), isTrue);
+      expect(r.story.ceremonies, 1);
+    }
+  });
+
+  test('with music, candles take light on the kicks', () {
+    final r = Rig(pc);
+    var onKick = 0, lit = 0;
+    var kicks = 0;
+    r.go(9, each: () {
+      final now = [for (var i = 0; i < 9; i++) !r.story.waiting(i)].where((v) => v).length;
+      if (now > lit && r.f.kicks > kicks) onKick++;
+      lit = now;
+      kicks = r.f.kicks;
+    });
+    expect(lit, 9);
+    expect(onKick, greaterThanOrEqualTo(5));
+  });
+
+  test('a still picture has all nine lit after one step', () {
+    final s = MenorahScene(), f = SceneFrame.preview();
+    s.step(f, const Size(132, 132));
+    expect(s.story.lighting, isFalse);
+    expect(s.story.height.every((h) => h > 0.4) && s.story.bright.every((b) => b > 0.7), isTrue);
+  });
+
+  test('a song after silence lights them again; a short pause does not; never dark for long', () {
+    final r = Rig(pc)..play = 1;
+    r.go(9);
+    r.play = 0;
+    r.go(5);
+    r.play = 1;
+    r.go(3);
+    expect(r.story.ceremonies, 1);
+    r.play = 0;
+    r.go(MenorahStory.silence + 2);
+    r.play = 1;
+    var dark = 0.0, worst = 0.0;
+    r.go(12, each: () {
+      dark = r.story.power < 0.5 ? dark + 1 / 60 : 0;
+      if (dark > worst) worst = dark;
+    });
+    expect(r.story.ceremonies, 2);
+    expect(worst, lessThan(1.2));
+    expect(burning(r).length, 9);
+  });
+
+  test('coming back to the theme lights them again, waking from rest does not', () {
+    var now = DateTime(2026, 12, 4);
+    final story = MenorahStory(clock: () => now);
+    final s = MenorahScene(), f = SceneFrame()..time = 5;
+    void run(double seconds, double play) {
+      for (var i = 0; i < seconds * 60; i++) {
+        now = now.add(const Duration(milliseconds: 17));
+        beat(f, i, play: play);
+        story.step(f, 1 / 60, s.layout, s.flames, s.fx, kick: i % 26 == 0);
+      }
+    }
+
+    run(3, 1);
+    now = now.add(const Duration(minutes: 5));
+    run(9, 1);
+    expect(story.ceremonies, 1);
+    run(40, 0);
+    now = now.add(const Duration(minutes: 5));
+    run(3, 0);
+    expect(story.ceremonies, 1);
+  });
+
+  test('eight nights go round, the newest candle further left each time', () {
+    expect([for (var n = 1; n <= 8; n++) MenorahStory.newestOn(n)], [8, 7, 6, 5, 4, 3, 2, 1]);
+    final r = Rig(phone);
+    r.go(9);
+    final seen = <int>[];
+    var low = 99.0;
+    r.go(MenorahStory.nightLasts * 8 + 5, each: () {
+      if (seen.isEmpty || seen.last != r.story.night) seen.add(r.story.night);
+      if (r.story.power < low) low = r.story.power;
+    });
+    expect(seen, [1, 2, 3, 4, 5, 6, 7, 8, 1]);
+    expect(low, greaterThan(3), reason: 'always light');
+  });
+
+  test('the drop: a breath, a wave outward, a star, once per section', () {
+    final r = Rig(phone, from: 5);
+    r.go(3);
+    final before = r.story.power;
+    while (r.lift < 0.59) {
+      r.lift += 0.004;
+      r.go(1 / 60);
+    }
+    r.lift = 0.9;
+    var held = 0.0, dim = 99.0;
+    while (r.story.drops == 0) {
+      r.go(1 / 60);
+      if (r.story.breath > held) held = r.story.breath;
+      if (r.story.power < dim) dim = r.story.power;
+    }
+    expect(held, greaterThan(0.3));
+    expect(dim, inInclusiveRange(before * 0.3, before * 0.95));
+    r.go(0.2);
+    expect(r.story.swell[4], greaterThan(r.story.swell[1]), reason: 'near the shamash first');
+    expect(r.story.ringGlow, greaterThan(0.3));
+    final near = r.story.ringAt;
+    r.go(1);
+    expect(r.story.ringAt, greaterThan(near + 5));
+    expect(r.story.breath, lessThan(0.05));
+    r.go(1.2);
+    expect(r.story.starsAside, greaterThan(0.9));
+    r.go(30);
+    expect(r.story.drops, 1);
+    expect(r.story.busy, isFalse);
+    r.lift = 0.2;
+    r.go(3);
+    r.lift = 0.9;
+    r.go(1);
+    expect(r.story.drops, 2);
+  });
+
+  test('a climb that never lands lets the light go again', () {
+    final r = Rig(phone, from: 5);
+    r.go(1);
+    while (r.lift < 0.56) {
+      r.lift += 0.004;
+      r.go(1 / 60);
+    }
+    r.go(6);
+    expect(r.story.drops, 0);
+    expect(r.story.breath, lessThan(0.05));
+  });
+
+  test('the star is whole, inside the arch and over the flames', () {
+    for (final size in const [phone, pc, Size(2560, 1440), Size(320, 568)]) {
+      final l = MenorahLayout(size);
+      final (x, y, rad) = MenorahStory.starPlace(l);
+      expect(x, 0);
+      expect(rad, lessThan(l.archW));
+      expect(y + rad, lessThan(l.spring + l.archW - 0.5), reason: '$size');
+      expect(y - rad, greaterThan(kTop), reason: '$size');
+    }
+  });
+
+  test('a long press cups the flames, and lets go', () {
+    final r = Rig(pc, from: 5)..play = 0;
+    r.go(1);
+    final was = r.story.height[3];
+    r.f.touch.press(r.s.layout.toPx(-2, 7), free: true);
+    r.go(1.5);
+    expect(r.story.cup, greaterThan(0.8));
+    expect(r.story.height[3], greaterThan(was * 1.2));
+    expect(r.story.handGlow, greaterThan(0.8));
+    r.f.touch.release(mouse: false);
+    r.go(4);
+    expect(r.story.cup, lessThan(0.02));
+    // On a button of the app: nothing.
+    r.f.touch.press(r.s.layout.toPx(-2, 7), free: false);
+    r.go(1.5);
+    expect(r.story.cup, lessThan(0.02));
+  });
+
+  test('a quick stroke blows the row out in turn, and the shamash relights it', () {
+    final r = Rig(phone, from: 5)..play = 0;
+    r.go(1);
+    final l = r.s.layout;
+    r.f.touch.press(l.toPx(-5.2, 5.5), free: true);
+    final order = <int>[];
+    void watch() {
+      for (var i = 1; i < 9; i++) {
+        if (!r.s.flames.lit[i] && !order.contains(i)) order.add(i);
+      }
+    }
+
+    r.go(0.3, before: (i) => r.f.touch.move(l.toPx(-5.2 + i * 0.6, 5.5)), each: watch);
+    r.f.touch.release(mouse: false);
+    r.go(0.6, each: watch);
+    expect(order.length, greaterThanOrEqualTo(6));
+    expect(order, [...order]..sort());
+    expect(r.s.flames.lit[0], isTrue);
+    expect(r.s.fx.curls.where((c) => c.live).length, greaterThanOrEqualTo(6));
+    r.go(9);
+    expect(r.s.flames.lit, everyElement(isTrue));
+  });
+
+  test('a slow or upright stroke blows nothing out', () {
+    final r = Rig(phone, from: 5)..play = 0;
+    r.go(1);
+    final l = r.s.layout;
+    r.f.touch.press(l.toPx(-4.5, 5.5), free: true);
+    r.go(1.5, before: (i) => r.f.touch.move(l.toPx(-4.5 + i * 0.08, 5.5)));
+    r.f.touch.release(mouse: false);
+    r.go(0.5);
+    r.f.touch.press(l.toPx(1, 0), free: true);
+    r.go(0.3, before: (i) => r.f.touch.move(l.toPx(1, i * 0.6)));
+    r.f.touch.release(mouse: false);
+    r.go(1);
+    expect(r.story.blown, 0);
+  });
+
+  test('two taps on the shamash light them all anew; one does not', () {
+    final r = Rig(pc, from: 5);
+    r.go(1);
+    r.tap(const Offset(0, 6.4));
+    r.go(1);
+    expect(r.story.ceremonies, 0);
+    r.tap(const Offset(0, 6.4));
+    r.go(0.2);
+    r.tap(const Offset(0, 6.4));
+    r.go(0.4);
+    expect(r.story.ceremonies, 1);
+    expect(burning(r).length, lessThan(3));
+    // A finger may light one ahead of its turn.
+    r.tap(const Offset(4, 5.4));
+    r.go(0.3);
+    expect(r.story.waiting(8), isFalse);
+    r.go(8);
+    expect(burning(r).length, 9);
+    expect(r.s.flames.lit, everyElement(isTrue));
+  });
+
+  test('finite through odd sizes, bad numbers and counters that start again', () {
+    final r = Rig(const Size(1, 1));
+    for (final size in const [Size.zero, Size(1, 1), phone, Size(132, 132), Size(3840, 700), pc, Size(20, 900)]) {
+      r.size = size;
+      r.f.touch.press(Offset(size.width * 0.3, size.height * 0.5), free: true);
+      r.go(0.6, before: (i) => r.f.touch.move(Offset(size.width * i / 30, size.height * 0.5)));
+      r.lift = r.lift > 0.5 ? 0.1 : 0.95;
+      r.f.kicks = r.f.snares = r.f.hats = 0;
+      r.go(0.6);
+      r.f.touch.release(mouse: true);
+      r.f.lift = double.nan;
+      r.s.step(r.f, size);
+      expect(r.story.finite, isTrue, reason: '$size');
+      final c = Canvas(ui.PictureRecorder());
+      r.s.paintFront(c, size, r.f, kMenorah);
+      for (final strip in [size, const Size(110, 52), const Size(360, 110), const Size(3, 300)]) {
+        r.s.paintStrip(c, strip, r.f, kMenorah);
+      }
+    }
+  });
 }

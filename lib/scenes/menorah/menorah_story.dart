@@ -406,8 +406,10 @@ class MenorahStory {
       swell[i] = 0.62 * wave + _pulse[i] + cup * (0.16 + 0.34 * math.exp(-d2 / 14)) + wander - (i == 0 ? 0 : 0.19 * (1 - _tonight[i]));
       final b = burn[i].clamp(0.0, 1.0);
       var h = flames.height[i] * burn[i] * (1 + swell[i]) * (1 - 0.34 * breath);
-      // A soft ceiling.
-      if (h > 1.45) h = 1.45 + (h - 1.45) * 0.45;
+      // A soft ceiling. The shamash's is lower: on a PC's Home page the
+      // artists' names are just over its tip.
+      final knee = i == 0 ? 1.12 : 1.45;
+      if (h > knee) h = knee + (h - knee) * (i == 0 ? 0.30 : 0.45);
       height[i] = h.clamp(0.0, 1.95);
       bright[i] = flames.bright[i] * math.sqrt(b) * glow * (1 + 0.40 * swell[i]) * (1 - 0.40 * breath);
       // Cupped flames stand up and turn to the hand.

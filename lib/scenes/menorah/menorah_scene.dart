@@ -45,7 +45,7 @@ class MenorahScene extends Scene {
       };
 
   @override
-  List<double> get scrim => const [0.30, 0.25, 0.36];
+  List<double> get scrim => const [0.30, 0.30, 0.36];
 
   // ---- state --------------------------------------------------------------
   final MenorahFlames flames = MenorahFlames();

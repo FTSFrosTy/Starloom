@@ -44,6 +44,10 @@ enum Trim {
 
   /// A lumpy cap of snow along the top.
   snow,
+
+  /// Silver with a gold inlay, olive leaves and a pomegranate engraved in
+  /// the corners of the bigger panels.
+  filigree,
 }
 
 /// What the app's panels, buttons and borders are made of.
