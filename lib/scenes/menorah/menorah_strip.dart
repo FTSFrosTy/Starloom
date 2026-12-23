@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import '../scene.dart';
-import 'menorah_flames.dart';
+import 'menorah_story.dart';
 
 /// The small visualizer: nine flames along a silver branch that hangs in
 /// the dark, over water that holds their light. The eight are the bands,
@@ -158,7 +158,7 @@ class MenorahStrip {
   final ui.Paint _soft = ui.Paint()..filterQuality = ui.FilterQuality.medium;
   final ui.Paint _water = ui.Paint();
 
-  void paint(ui.Canvas canvas, ui.Size size, SceneFrame f, MenorahFlames flames) {
+  void paint(ui.Canvas canvas, ui.Size size, SceneFrame f, MenorahStory flames) {
     final w = size.width, h = size.height;
     if (w < 4 || h < 4) return;
     if (size != _size || _metal == null) _build(size);

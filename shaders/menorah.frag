@@ -55,6 +55,8 @@ uniform vec4 uB2;
 uniform vec4 uD3;
 uniform vec4 uA3;
 uniform vec4 uB3;
+uniform vec4 uStory; // ring of light: radius, strength; how blue the night; glow
+uniform vec4 uHand;  // warm light round the hand: x, y, strength, 0
 
 uniform sampler2D uWall;   // baked colour
 uniform sampler2D uRelief; // baked normals / stars
@@ -926,6 +928,13 @@ vec3 picture(vec2 frag, vec2 p) {
     float e = roomLight(vec3(bg, -4.2), n);
     vec3 moon = vec3(0.050, 0.078, 0.16) * (0.35 + 0.65 * max(dot(n, vec3(-0.4, 0.65, 0.64)), 0.0));
     vec3 lit = col * (WARM * vec3(1.0, 1.02, 1.12) * e * (0.35 + 0.65 * ao) + moon * ao);
+    // Story: the night's mood, a drop's ring of gold, the hand's warmth.
+    sky *= mix(vec3(1.0), vec3(0.62, 0.82, 1.10), uStory.z);
+    float gold = uStory.y * exp(-sq((length(bg - vec2(0.0, TOP + 0.5)) - uStory.x) * 0.62));
+    vec2 hd = uHand.xy - bg;
+    float hl = uHand.z / (1.0 + 0.22 * dot(hd, hd));
+    sky += vec3(1.0, 0.70, 0.34) * (gold * (0.045 + s * 2.2) + hl * 0.035);
+    lit += col * WARM * (gold * 2.4 + hl * 2.2 * max(dot(n, normalize(vec3(hd, 1.8))), 0.0)) * (0.3 + 0.7 * ao);
     col = mix(sky, lit, wall);
   }
 
@@ -937,6 +946,8 @@ vec3 picture(vec2 frag, vec2 p) {
     dark *= 1.0 - 0.85 * smoothstep(2.3, 1.35, rf);
     float e = pool(vec3(g.x, 0.0, g.y), vec3(0.0, 1.0, 0.0));
     stone *= WARM * vec3(1.0, 1.1, 1.3) * e * 9.0 * dark + vec3(0.10, 0.15, 0.27);
+    vec2 hp = p - uHand.xy;
+    stone += stone * WARM * 5.0 * uHand.z / (1.0 + 0.5 * dot(hp, hp));
     // The sheen the light leaves on the polish.
     stone += WARM * e * e * 0.55 * dark;
     // Each flame's light drawn out over the polish towards us.

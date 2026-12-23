@@ -56,7 +56,7 @@ class MenorahFx {
   bool _placed = false;
 
   // ---- smoke --------------------------------------------------------------
-  final List<SmokeCurl> curls = List.generate(6, (_) => SmokeCurl());
+  final List<SmokeCurl> curls = List.generate(9, (_) => SmokeCurl());
   int _nextCurl = 0;
 
   void smoke(double x, double y) {
