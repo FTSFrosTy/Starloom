@@ -24,10 +24,13 @@ import 'warp_strip.dart';
 /// glints, the binary's crisp cores, the ice rocks and the planet.
 ///
 /// How it plays with the music:
-/// * drive / lift: forward speed; on a drop the stars stretch into warp
-///   streaks, and on a fresh drop the camera banks and plunges into a
-///   hyperspace tunnel that opens from the vanishing point; it comes out
-///   (as the drop ends, or after ~16 s) in the next act.
+/// * drive / lift: forward speed; a fresh drop is an event: the stars
+///   stretch into full warp streaks and the camera banks and plunges into a
+///   hyperspace tunnel (crisp light dashes) that opens from the vanishing
+///   point; it comes out on a kick after ~7 s (10 s at most, sooner if the
+///   drop ends) in the next act, at a lower exposure that fades up. Through
+///   the rest of a loud section the warp settles to a light streaking the
+///   kicks push, so nothing sits pinned at its maximum.
 /// * kick: the camera thumps, a forward lurch, a tiny lens punch, the
 ///   black hole's disk flares, the small star of the binary flashes, a ring
 ///   of light flies down the tunnel.
@@ -58,6 +61,8 @@ class WarpScene extends Scene {
   double _breath = 0; // 0..1, the 808 glow
   double _pulse = 0; // 0..1, the core's beat pulse
   double _punch = 0; // 0..1, the kick's lens punch
+  double _lurch = 0; // the kick's forward shove (z per second)
+  double _expo = 1; // exposure, eases back to 1 after hyperspace
   double _turn = 0.0; // sky rotation, radians
   double _t = 0;
   ui.Offset _vp = const ui.Offset(0.5, 0.3); // vanishing point, 0..1 of the size
@@ -68,11 +73,15 @@ class WarpScene extends Scene {
 
   final WarpJourney journey = WarpJourney();
   final WarpRocks _rocks = WarpRocks();
-  int _lastAct = 0;
+  int _lastAct = 0, _arrived = 0;
 
   // The landmarks, in the sky frame (S units from the vanishing point).
+  double _lensK = 0; // the hole's lens strength (its act weight x the 808 throb)
   double _holeX = 0.04, _holeY = -0.02, _rs = 0.02, _tilt = 0.18;
   double _ax = 0, _ay = 0, _bx = 0, _by = 0, _rb = 0.03;
+
+  /// The drop's streaking, 0..1 (tests).
+  double get warpLevel => _warp;
 
   /// The lens zoom (kick punch + the plunge), shared by the shader and the stars.
   double get zoom => 1 + 0.032 * _punch + journey.dolly;
@@ -186,21 +195,27 @@ class WarpScene extends Scene {
     _t = f.time;
     final play = f.play.clamp(0.0, 1.0);
 
-    // Drops: the warp opens over a second or so, closes slower.
+    // Drops: the warp opens over a second or so, closes slower. Only the
+    // drop's surge (see [WarpJourney.surge]) takes it all the way; through
+    // the rest of a loud section it settles to a light streaking that the
+    // kicks push (the lurch below), so it never sits pinned at full warp.
     final hyper = journey.tunnel == 1 || journey.tunnel == 2 ? play : 0.0;
-    final drop = math.max(play * _smooth(0.45, 0.85, f.lift) * (0.6 + 0.4 * f.energy), hyper);
-    _warp = _ease(_warp, drop, 1.4, 0.6, dt);
-    _boost = _ease(_boost, play * (0.55 * f.lift + 0.45 * f.energy), 1.2, 0.5, dt);
+    final loud = play * _smooth(0.45, 0.85, f.lift);
+    final drop = math.max(loud * (0.24 + 0.76 * journey.surge) * (0.6 + 0.4 * f.energy), hyper);
+    _warp = _ease(_warp, drop, 1.4, 0.5, dt);
+    _boost = _ease(_boost, play * (0.3 * f.lift + 0.4 * f.energy + 0.3 * journey.surge), 1.2, 0.5, dt);
     _breath = _ease(_breath, play * f.sub, 14, 3, dt);
     final ph = f.phase.clamp(0.0, 1.0);
     _pulse = _ease(_pulse, play * math.pow(1 - ph, 3).toDouble(), 20, 20, dt);
-    _punch = _ease(_punch, play * f.kick, 40, 14, dt);
+    _punch = _ease(_punch, play * f.kick * f.kick, 40, 14, dt);
 
     // Forward speed: calm drift, music drive, warp, and the kick's lurch.
     final cruise = 0.035 + play * (0.08 + 0.22 * f.drive + 0.12 * f.energy) + 1.25 * _warp;
     _speed = _ease(_speed, cruise, 3, 1.2, dt);
-    final lurch = play * f.kick * (0.55 + 0.9 * _warp);
-    final v = _speed + lurch;
+    // The lurch: a sharp shove on the kick (squared, so it lands on the hit
+    // and is gone well before the next one).
+    _lurch = play * f.kick * f.kick * (0.7 + 0.9 * _warp);
+    final v = _speed + _lurch;
     _travel += v * dt * 0.35;
     if (_travel > 4096) _travel -= 4096;
     _turn += dt * (0.004 + 0.012 * play * f.drive);
@@ -210,15 +225,23 @@ class WarpScene extends Scene {
     // The vanishing point: high on a phone (the showpiece is the top),
     // a little above centre on a wide screen; it wanders slowly.
     final portrait = size.height > size.width * 1.15;
+    final wasTunnel = journey.tunnel;
     journey.step(f, dt, warp: _warp);
+    // Coming out of hyperspace the eye has adapted to the dim tube: open
+    // space fades up from a lower exposure instead of flashing in.
+    if (journey.tunnel == 3 && wasTunnel != 3) _expo = 0.5;
+    _expo = _ease(_expo, 1, 0.7, 0.7, dt);
     _vp = ui.Offset(0.5 + 0.028 * math.sin(_t * 0.071),
         (portrait ? 0.27 : 0.42) + 0.016 * math.sin(_t * 0.053 + 1.3) + 0.35 * journey.thump * (portrait ? 0.6 : 1.0));
 
     // Landmarks: the black hole sits just off the vanishing point and grows
     // a little as we close in; the binary turns round its middle.
     final approach = math.min(1.0, journey.actAge / 40);
-    _holeX = 0.05 + 0.012 * math.sin(_t * 0.045);
-    _holeY = -0.025 + 0.008 * math.sin(_t * 0.06 + 0.7);
+    // It drifts slowly across the view as we circle it (never parked).
+    _holeX = 0.05 + 0.045 * math.sin(_t * 0.021) + 0.01 * math.sin(_t * 0.07);
+    _holeY = -0.025 + 0.022 * math.sin(_t * 0.016 + 0.7);
+    // Its pull throbs with the 808: the sky around it swells and settles.
+    _lensK = journey.weight[2] * (1 + 0.16 * _breath);
     _rs = (portrait ? 0.024 : 0.025) * (0.82 + 0.18 * approach) * (0.7 + 0.3 * journey.weight[2]);
     _tilt = 0.2 + 0.05 * math.sin(_t * 0.03);
     final sep = (portrait ? 0.27 : 0.29) * (0.75 + 0.25 * journey.weight[3]);
@@ -229,8 +252,9 @@ class WarpScene extends Scene {
     _ay = bcy + os * sep * 0.7;
     _bx = bcx - oc * sep * 0.3;
     _by = bcy - os * sep * 0.3;
-    if (journey.act != _lastAct) {
+    if (journey.act != _lastAct || journey.arrived != _arrived) {
       _lastAct = journey.act;
+      _arrived = journey.arrived;
       if (journey.act == 1 && journey.inside) _rocks.scatter();
     }
 
@@ -368,7 +392,7 @@ class WarpScene extends Scene {
     put(_holeX);
     put(_holeY);
     put(_rs);
-    put(_tilt);
+    put(_tilt - _sky); // the disk stays level on screen as the sky turns
     put(_ax);
     put(_ay);
     put(_bx);
@@ -376,7 +400,7 @@ class WarpScene extends Scene {
     put(_rb);
     put(_rb * 1.05);
     put(math.sin(j.orbit) > 0 ? 1 : 0);
-    put(0);
+    put(_lensK);
     put(j.irisIn);
     put(j.irisOut);
     put(j.tunnelTravel);
@@ -385,6 +409,10 @@ class WarpScene extends Scene {
     put(f.play * f.snare);
     put(f.play * f.hat);
     put(_breath);
+    put(_expo);
+    put(0);
+    put(0);
+    put(0);
   }
 
   // ---- painting --------------------------------------------------------
@@ -427,7 +455,7 @@ class WarpScene extends Scene {
           shown: j.weight[1], glint: play * f.hat, breath: _breath);
       final shake = ui.Offset(0, 0.35 * j.thump * size.height * (size.height > size.width * 1.15 ? 0.6 : 1.0));
       _planet.paint(canvas, size, heart, f,
-          breath: _breath, boost: _boost, warp: _warp, play: play, journey: j.planet, shake: shake);
+          breath: _breath, boost: _boost, warp: _warp, play: play, kick: _punch, journey: j.planet, shake: shake);
       canvas.restore();
     }
   }
@@ -511,7 +539,7 @@ class WarpScene extends Scene {
     final cs = math.cos(_sky), sn = math.sin(_sky);
     final k = s * zoom;
     final counts = _counts..fillRange(0, 8, 0);
-    final hole = journey.weight[2];
+    final hole = _lensK;
     // The binary's giant hides the stars behind it.
     final giant = journey.weight[3] > 0.3;
     final gc = _toScreen(_bx, _by, s, vp);
@@ -557,7 +585,7 @@ class WarpScene extends Scene {
 
   void _paintSuns(ui.Canvas canvas, ui.Size size, double s, ui.Offset vp, SceneFrame f) {
     final cs = math.cos(_sky), sn = math.sin(_sky);
-    final hole = journey.weight[2];
+    final hole = _lensK;
     final z = zoom;
     final unit = s * 0.012;
     for (var i = 0; i < _suns.length; i++) {
@@ -569,7 +597,7 @@ class WarpScene extends Scene {
       final r = unit * sun[2];
       if (c.dx < -r * 12 || c.dy < -r * 12 || c.dx > size.width + r * 12 || c.dy > size.height + r * 12) continue;
       final shimmer = 0.85 + 0.15 * math.sin(_t * (0.9 + i * 0.37) + i * 2.1);
-      final glow = (shimmer + 0.35 * _breath + 0.3 * _boost).clamp(0.0, 1.6);
+      final glow = ((shimmer + 0.35 * _breath + 0.3 * _boost) * _expo).clamp(0.0, 1.6);
       final halo = sun[3] < 0.5 ? _haloPink : _haloTeal;
       final spike = sun[3] < 0.5 ? _spikePink : _spikeTeal;
       canvas.save();
@@ -628,7 +656,7 @@ class WarpScene extends Scene {
   void _paintStars(ui.Canvas canvas, ui.Size size, double s, ui.Offset vp, SceneFrame f) {
     final k = s * zoom;
     final px = math.max(0.6, s / 640); // a pixel-ish unit that scales with the screen
-    final v = _speed + f.play * f.kick * (0.55 + 0.9 * _warp);
+    final v = _speed + _lurch;
     // How far back each streak reaches: short at cruise, long in warp.
     final streakT = 0.035 + 0.34 * _warp;
     var nv = 0;
@@ -638,7 +666,7 @@ class WarpScene extends Scene {
     final calmFrom = size.height * 0.45, calmTo = size.height * 0.92;
     final halo = _haloWhite;
     final cr = math.cos(-journey.roll), sr = math.sin(-journey.roll);
-    final hole = journey.weight[2];
+    final hole = _lensK;
     final cs = math.cos(_sky), sn = math.sin(_sky);
     final hcx = cs * _holeX + sn * _holeY, hcy = -sn * _holeX + cs * _holeY;
     for (var i = 0; i < _count; i++) {
@@ -664,7 +692,7 @@ class WarpScene extends Scene {
       if (i % 3 != 0) a *= 1 - 0.6 * _warp;
       final dc = math.sqrt((hx - vp.dx) * (hx - vp.dx) + (hy - vp.dy) * (hy - vp.dy));
       a *= 1 - 0.65 * _warp * (1 - _smooth(s * 0.03, s * 0.2, dc));
-      a = a.clamp(0.0, 1.0);
+      a = (a * _expo).clamp(0.0, 1.0);
       if (a < 0.02) continue;
       // Half-width of the soft streak, in px.
       final w = px * (0.75 + 2.6 * math.pow(near, 4).toDouble() + far * 0.7 * tw) * (1 + 0.35 * _warp);
