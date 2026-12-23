@@ -205,7 +205,7 @@ class MenorahToys {
     }
     _light
       ..x = p > 0.01 ? x / p : 0
-      ..y = 5.6 + 0.5 * math.min(1.5, p / 9)
+      ..y = kRow + 0.6 + 0.5 * math.min(1.5, p / 9)
       ..power = (p / (MenorahFlames.count * 0.95)).clamp(0.0, 1.5);
 
     _lampFor = math.max(0, _lampFor - dt);
@@ -318,6 +318,10 @@ class MenorahToys {
 
   /// One toy's square covers this many of its own sizes.
   static const double _span = 2.5, _stillSpan = 2.9;
+  // The shader's modes that are the toys', and where its uToy sits among
+  // the scene's own uniforms.
+  static const double _mCoins = 3, _mSheet = 6, _mStill = 7, _mCut = 8;
+  static const int _toy = 112;
   static const double _sd = 0.36, _cd = 0.933; // shader: SD, CD
   static const ui.Rect _cutBox = ui.Rect.fromLTRB(-5.0, -0.6, 5.0, 7.6);
 
@@ -329,7 +333,6 @@ class MenorahToys {
         u.fillRange(o + i * 12, o + i * 12 + 12, 0);
       }
     }
-    u[o + 48] = u[o + 49] = u[o + 50] = u[o + 51] = 0;
   }
 
   static double get _dpr => (ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1).clamp(1.0, 3.0);
@@ -342,8 +345,8 @@ class MenorahToys {
         ..setFloat(0, w.toDouble())
         ..setFloat(1, h.toDouble())
         ..setFloat(i + 8, mode)
-        ..setFloat(i + 112, cell)
-        ..setFloat(i + 113, unit);
+        ..setFloat(i + _toy, cell)
+        ..setFloat(i + _toy + 1, unit);
       final rec = ui.PictureRecorder();
       ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = shader);
       final pic = rec.endRecording();
@@ -353,7 +356,7 @@ class MenorahToys {
     }
 
     final dpr = math.max(_dpr, target.width / l.size.width);
-    _coins ??= pass(3, MenorahGelt.cell * 8, MenorahGelt.cell * 8);
+    _coins ??= pass(_mCoins, MenorahGelt.cell * 8, MenorahGelt.cell * 8);
     if (_still == null || _bakedFor != l.size || _bakedAt != dpr) {
       _bakedFor = l.size;
       _bakedAt = dpr;
@@ -381,9 +384,9 @@ class MenorahToys {
       shader
         ..setFloat(0, c * 4)
         ..setFloat(1, c * 1.5)
-        ..setFloat(i + 8, 4)
-        ..setFloat(i + 112, c.toDouble())
-        ..setFloat(i + 113, unit);
+        ..setFloat(i + 8, _mSheet)
+        ..setFloat(i + _toy, c.toDouble())
+        ..setFloat(i + _toy + 1, unit);
       final paint = ui.Paint()..shader = shader;
       final rec = ui.PictureRecorder();
       final canvas = ui.Canvas(rec);
@@ -422,8 +425,8 @@ class MenorahToys {
       ..setFloat(0, target.width)
       ..setFloat(1, target.height)
       ..setFloat(i + 8, u[8])
-      ..setFloat(i + 112, 0)
-      ..setFloat(i + 113, 0);
+      ..setFloat(i + _toy, 0)
+      ..setFloat(i + _toy + 1, 0);
   }
 
   /// A close outline round one dreidel on its square of the sheet, so that
@@ -475,7 +478,7 @@ class MenorahToys {
     final cs = (l.s * dpr).clamp(4.0, 90.0), w = math.max(8, (_cutBox.width * cs).round()), h = math.max(8, (_cutBox.height * cs).round());
     put(0, [-_cutBox.left * cs, _cutBox.bottom * cs, cs]);
     _cut?.dispose();
-    _cut = pass(6, w, h);
+    _cut = pass(_mCut, w, h);
 
     put(9, const [1.0]);
     put(20, [for (var k = 0; k < 9; k++) ...const [0.85, 0.0, 1.0, 0.0]]);
@@ -484,7 +487,7 @@ class MenorahToys {
     put(64, [a.x, a.y, 0, a.size]);
     put(76, [b.x, b.y, 0, b.size]);
     final c = (_stillSpan * math.max(a.size, b.size) * l.s * dpr).clamp(48.0, 560.0).roundToDouble();
-    final raw = pass(5, (c * 2).round(), (c * 1.6).round(), cell: c, unit: c / _stillSpan);
+    final raw = pass(_mStill, (c * 2).round(), (c * 1.6).round(), cell: c, unit: c / _stillSpan);
     // What stands behind the hanukkiah is cut once and for all.
     final rec = ui.PictureRecorder();
     final canvas = ui.Canvas(rec)..drawImage(raw, ui.Offset.zero, ui.Paint());
@@ -609,7 +612,7 @@ class MenorahToys {
     }
     // Inside its outer arm, or by the stem and foot.
     if (x.abs() - r > 4.6 || y - r > 7.6) return null;
-    final arm = y + r > 0.9 && (y + r > 3.4 || x.abs() < 4.4);
+    final arm = y + r > 0.9 && (y + r > kRow - 1.6 || x.abs() < 4.4);
     if (!arm && x.abs() - r > 1.55) return null;
     return ui.Rect.fromPoints(l.toPx(x - r, y + r), l.toPx(x + r, y - r));
   }

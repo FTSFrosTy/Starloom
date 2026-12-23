@@ -29,7 +29,7 @@ uniform vec4 uMisc;    // play, flow, aspect, 0
 
 uniform vec4 uMap;   // foot x, foot y (pixels), pixels per unit, 0
 uniform vec4 uRoom;  // table's far edge, arch half width, arch spring height, how tall the mirror shows things
-uniform vec4 uMode;  // 0 live, 1 bake colour, 2 bake relief, 3 bake coins, 4 the dreidels' sheet, 5 bake jug and plate, 6 bake cut-out; light gain; star boost; breeze
+uniform vec4 uMode;  // 0 live, 1 bake colour, 2 bake relief, 3 bake coins, 6 the dreidels' sheet, 7 bake jug and plate, 8 bake cut-out; light gain; star boost; breeze
 uniform vec4 uPond;  // ring front, ring height, 808 ripple, glint sweep x
 uniform vec4 uGlint; // glint strength, 0, 0, 0
 uniform vec4 uF0;    // flames: height, lean, brightness, ember. 0 is the shamash,
@@ -656,7 +656,7 @@ vec3 flames(vec2 p, float blur) {
 // ---- toys -----------------------------------------------------------------
 //
 // The dreidels are not part of the room's picture: they are drawn into a
-// small sheet of their own (uMode 4), sharper than the room and only as
+// small sheet of their own (uMode 6), sharper than the room and only as
 // big as they are, which the canvas lays over it in the right order with
 // the coins. The oil jug and the plate are drawn once for each size.
 
@@ -1390,11 +1390,11 @@ void main() {
   float live = 1e-6 * (uTime + dot(uHits + uLevels + uBandsLo + uBandsHi + uMisc, vec4(1.0)));
   float px = uMap.z;
   vec2 p = vec2(frag.x - uMap.x, uMap.y - frag.y) / px;
-  if (uMode.x > 5.5) {
+  if (uMode.x > 7.5) {
     fragColor = cutout(p);
-  } else if (uMode.x > 4.5) {
+  } else if (uMode.x > 6.5) {
     fragColor = stillLife(frag);
-  } else if (uMode.x > 3.5) {
+  } else if (uMode.x > 5.5) {
     fragColor = dreidelSheet(frag) + live;
   } else if (uMode.x > 2.5) {
     fragColor = coins(frag);
