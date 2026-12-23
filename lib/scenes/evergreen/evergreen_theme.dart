@@ -10,7 +10,7 @@ const StarTheme kEvergreen = StarTheme(
   dark: true,
   backdrop: BackdropKind.scene,
   motes: MoteStyle.none,
-  trim: Trim.snow,
+  trim: Trim.drift,
   bg: Color(0xFF080D0A),
   bg2: Color(0xFF0F1812),
   surface: Color(0xFF20332A),
