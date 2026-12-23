@@ -147,8 +147,8 @@ class MenorahTown {
 
   void _house(Canvas c, Paint p, _House h, Color stone) {
     final k = 0.62 + 0.17 * h.row, bottom = h.top - 2.2;
-    final wall = _mix(stone, h.tone > 0.5 ? const Color(0xFF7E7894) : const Color(0xFF121A44), 0.05 + 0.22 * (h.tone - 0.5).abs());
-    final warm = _mix(_mix(wall, const Color(0xFF05070F), 0.25), _lamp, 0.10);
+    final wall = _mix(stone, h.tone > 0.5 ? const Color(0xFF6272B4) : const Color(0xFF0E1640), 0.05 + 0.30 * (h.tone - 0.5).abs());
+    final warm = _mix(_mix(wall, const Color(0xFF040716), 0.45), const Color(0xFF8A4A22), 0.16);
     Shader wash(Color a, Color b) => Gradient.linear(_at(0, h.top), _at(0, h.top - 1.25 * k), [a, _mix(a, b, 0.35), b], const [0, 0.45, 1]);
     p
       ..blendMode = BlendMode.srcOver
@@ -366,12 +366,13 @@ class MenorahTown {
       p.color = _starTints[(s.phase * 3.99).floor()].withValues(alpha: (0.12 + 0.40 * s.phase * s.phase + 0.3 * s.mag) * near);
       c.drawCircle(_at(s.x, s.y), rad, p);
     }
+    p.color = const Color(0xFFFFFFFF); // its alpha would dim what follows
   }
 
   // ---- light map ----------------------------------------------------------
   void paintLights(Canvas c, Size target) {
     _begin(c, target);
-    final p = Paint();
+    final p = Paint()..blendMode = BlendMode.lighten;
     final low = l.edge + 2.9;
     for (final s in _stars) {
       final near = ((s.y - low) / 4).clamp(0.0, 1.0);
@@ -383,8 +384,10 @@ class MenorahTown {
       p.shader = Gradient.radial(m, rad, [v(1), v(0.62), v(0.13), v(0.035), v(0)], [0, 0.10 + 0.1 * (1 - s.mag), 0.30, 0.6, 1]);
       c.drawCircle(m, rad, p);
     }
-    p.shader = null;
-    p.color = const Color(0xFF000000);
+    p
+      ..shader = null
+      ..blendMode = BlendMode.srcOver
+      ..color = const Color(0xFF000000);
     c.drawCircle(_at(moon.dx, moon.dy), moonR * _px, p);
     // The town hides the stars; only its windows give light.
     p.isAntiAlias = false;

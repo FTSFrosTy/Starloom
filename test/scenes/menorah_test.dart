@@ -140,6 +140,14 @@ void main() {
         await shot(s, f, size, '${n}_spin3', dpr: dpr);
       }
     }
+    if (want('quick')) {
+      // The soft first frame of a new size.
+      MenorahBake.patient = true;
+      final s = MenorahScene(), f = SceneFrame();
+      go(s, f, pc, 60);
+      await shot(s, f, pc, 'pc_quick');
+      MenorahBake.patient = false;
+    }
     if (want('strip')) {
       for (final size in const [Size(110, 52), Size(360, 110), Size(900, 110)]) {
         final s = MenorahScene(), f = SceneFrame();
@@ -381,7 +389,7 @@ void main() {
   test('timing against other scenes', () async {
     if (Platform.environment['STARLOOM_TIMING'] == null) return;
     TestWidgetsFlutterBinding.ensureInitialized();
-    for (final id in const ['menorah', 'chrome', 'aurora', 'haze', 'warp', 'lava']) {
+    for (final id in Platform.environment['STARLOOM_TIMING']!.length > 1 ? Platform.environment['STARLOOM_TIMING']!.split(',') : const ['menorah', 'chrome', 'aurora', 'haze', 'warp', 'lava']) {
       final t = kSceneThemes.firstWhere((t) => t.id == id);
       final s = sceneFor(t)!(), f = SceneFrame.preview();
       s.step(f, pc);
