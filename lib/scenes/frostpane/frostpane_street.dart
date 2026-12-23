@@ -40,6 +40,9 @@ class Street {
   final Size size;
   late final double _cx, _hy, _f, _side, _cam;
 
+  /// Half the street's width between the houses (metres).
+  double get side => _side;
+
   static const double treeZ = 15, treeH = 8.2;
 
   /// The colours of the eight strings (bass first), two per string.
@@ -72,6 +75,10 @@ class Street {
   double get _short => math.min(size.width, size.height);
 
   double _coc(double z) => 0.0062 + 0.19 * (1 / z - 1 / 17).abs();
+
+  /// The moon's place (0…1) and radius (share of the shorter side).
+  Offset get moon => size.width > size.height ? const Offset(0.735, 0.135) : const Offset(0.775, 0.112);
+  double get moonRadius => size.width > size.height ? 0.047 : 0.082;
 
   Offset get star => _norm(p(0, treeH + 0.35, treeZ));
   Offset get treeMiddle => _norm(p(0, treeH * 0.42, treeZ));
@@ -233,6 +240,21 @@ class Street {
       dot.color = Color.fromRGBO(200, 220, 255, (0.2 + 0.6 * rnd.nextDouble()) * (1 - y / _hy));
       c.drawCircle(Offset(rnd.nextDouble() * w, y), _short * (0.0007 + 0.0012 * rnd.nextDouble()), dot);
     }
+    // The moon, in a ring of thin ice cloud.
+    final mo = Offset(moon.dx * w, moon.dy * h), mr = moonRadius * _short;
+    _glow(c, mo, mr * 9, mr * 9, const Color(0x4A6E9BE8));
+    _glow(c, mo, mr * 3.2, mr * 3.2, const Color(0x70A9C6FF));
+    c.drawCircle(
+        mo,
+        mr,
+        Paint()
+          ..shader = ui.Gradient.radial(mo + Offset(mr * 0.25, -mr * 0.2), mr * 1.3, const [Color(0xFFF6F3E8), Color(0xFFE3E6EE), Color(0xFFAFC0E0)], const [0, 0.6, 1]));
+    c.save();
+    c.clipPath(Path()..addOval(Rect.fromCircle(center: mo, radius: mr)));
+    for (final (x, y, r, a) in const [(-0.3, -0.25, 0.34, 0.20), (0.18, -0.42, 0.2, 0.13), (-0.12, 0.3, 0.42, 0.15), (0.45, 0.2, 0.24, 0.13), (-0.6, 0.15, 0.22, 0.13)]) {
+      c.drawCircle(mo + Offset(x, y) * mr, r * mr, Paint()..color = const Color(0xFF7288B4).withValues(alpha: a)..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, mr * 0.09));
+    }
+    c.restore();
     // Hills with a dark forest on them.
     for (var layer = 0; layer < 2; layer++) {
       final path = Path()..moveTo(0, h);

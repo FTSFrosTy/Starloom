@@ -5,7 +5,7 @@ import 'dart:ui' show Canvas, Color, Offset, Paint, Rect, Size;
 
 /// Water on the inside of the glass: beads that stand where the frost was
 /// wiped, and drops that let go, run down in fits and starts, swallow what
-/// they meet and leave a thin clear trail behind.
+/// they meet and leave a thin, wavering clear track that soon mists over.
 class PaneWater {
   PaneWater({int seed = 8}) : _rnd = math.Random(seed);
 
@@ -15,6 +15,7 @@ class PaneWater {
   final Float32List x = Float32List(maxDrops), y = Float32List(maxDrops), r = Float32List(maxDrops);
   final Float32List _shown = Float32List(maxDrops), _vy = Float32List(maxDrops), _vx = Float32List(maxDrops);
   final Float32List _life = Float32List(maxDrops), _wait = Float32List(maxDrops), _since = Float32List(maxDrops);
+  final Float32List _spacing = Float32List(maxDrops)..fillRange(0, maxDrops, 5);
 
   /// 0 free slot, 1 standing bead, 2 running drop.
   final Uint8List mode = Uint8List(maxDrops);
@@ -139,7 +140,9 @@ class PaneWater {
         // Heavier drops run faster; every so often one catches and hangs.
         final v = r[i] * (13 + 26 * push) * (0.7 + 0.3 * math.sin(y[i] / unit * 0.21 + i));
         _vy[i] += (v - _vy[i]) * math.min(1.0, dt * 5);
-        _vx[i] += ((_rnd.nextDouble() - 0.5) * r[i] * 26 - _vx[i] * 5) * dt * 6;
+        // Water never falls straight: it feels its way round the cold spots.
+        final to = r[i] * (3.4 * math.sin(y[i] / unit * 0.085 + i * 1.7) + 2.2 * math.sin(y[i] / unit * 0.23 + i * 0.9));
+        _vx[i] += (to - _vx[i]) * math.min(1.0, dt * 6);
         if (_rnd.nextDouble() < dt * 0.75) _wait[i] = 0.12 + 0.5 * _rnd.nextDouble();
       }
       final a = Offset(x[i], y[i]);
@@ -148,12 +151,13 @@ class PaneWater {
       moved = true;
       final step = y[i] - a.dy;
       _since[i] += step;
-      if (step > 0.02 * unit) trail(a, Offset(x[i], y[i]), r[i]);
+      if (step > 0.02 * unit) trail(a, Offset(x[i], y[i]), r[i] * (0.32 + 0.12 * math.sin(y[i] / unit * 0.31 + i)));
       // Left behind: small beads, paid for from its own water.
-      if (_since[i] > r[i] * 3.4 * (0.8 + _rnd.nextDouble())) {
+      if (_since[i] > r[i] * _spacing[i]) {
         _since[i] = 0;
-        final br = r[i] * (0.24 + 0.2 * _rnd.nextDouble());
-        bead(Offset(x[i] + (_rnd.nextDouble() - 0.5) * r[i] * 0.7, y[i] - r[i] * 1.5), br, life: 3 + 6 * _rnd.nextDouble());
+        _spacing[i] = 3 + 13 * _rnd.nextDouble() * _rnd.nextDouble();
+        final br = r[i] * (0.13 + 0.24 * _rnd.nextDouble() * _rnd.nextDouble());
+        bead(Offset(x[i] + (_rnd.nextDouble() - 0.5) * r[i] * 0.8, y[i] - r[i] * 1.7), br, life: 2 + 5 * _rnd.nextDouble());
         r[i] = math.sqrt(math.max(0.0, r[i] * r[i] - br * br * 0.55));
       }
       // Swallows beads it touches.
