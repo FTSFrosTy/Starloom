@@ -58,6 +58,9 @@ void tapAt(SceneFrame f, Offset p, {bool free = true}) {
 }
 
 void main() {
+  // These start with every candle lit (the lighting: menorah_story_test).
+  setUpAll(() => MenorahScene.opensWithLighting = false);
+
   test('pictures of the scene', () async {
     final out = Platform.environment['STARLOOM_PREVIEW'];
     if (out == null) return;

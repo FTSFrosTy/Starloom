@@ -55,6 +55,8 @@ uniform vec4 uB2;
 uniform vec4 uD3;
 uniform vec4 uA3;
 uniform vec4 uB3;
+uniform vec4 uStory; // ring of light: radius, strength; how blue the night; glow
+uniform vec4 uHand;  // warm light round the hand: x, y, strength, 0
 
 uniform sampler2D uWall;   // baked colour
 uniform sampler2D uRelief; // baked normals / stars
@@ -1111,6 +1113,13 @@ vec3 scenery(vec2 bg, float haze) {
     sky += vec3(1.0, 0.56, 0.20) * rel.r * isWin * (0.30 + 1.10 * sq(bandOf(rel.g)) * uMisc.x);
   }
 
+  // Story: the night's mood, a drop's ring of gold, the hand's warmth.
+  sky *= mix(vec3(1.0), vec3(0.62, 0.82, 1.10), uStory.z);
+  float gold = uStory.y * exp(-sq((length(bg - vec2(0.0, TOP + 0.5)) - uStory.x) * 0.62));
+  vec2 hd = uHand.xy - bg;
+  float hl = uHand.z / (1.0 + 0.22 * dot(hd, hd));
+  sky += vec3(1.0, 0.70, 0.34) * (gold * (0.045 + rel.r * (1.0 - isWin) * 2.2) + hl * 0.035);
+
   // (Past the edge the picture holds stone: blend with plain night there.)
   if (d > 0.0) sky = vec3(0.045, 0.072, 0.20);
 
@@ -1128,6 +1137,7 @@ vec3 scenery(vec2 bg, float haze) {
   // Deeper and redder where the light is failing.
   vec3 fire = mix(vec3(1.0, 0.60, 0.31), vec3(1.0, 0.75, 0.48), smoothstep(0.0, 0.40, l));
   vec3 stone = hue * fire * l + w * vec3(0.100, 0.155, 0.340);
+  stone += hue * vec3(1.0, 0.66, 0.36) * (gold * 0.34 + hl * 0.30) * (0.35 + 0.65 * smoothstep(0.0, 0.5, max(e.x, e.y)));
   // The arris, where moonlight and candlelight meet.
   float line = abs(d - 0.012) * px;
   stone += (vec3(0.10, 0.16, 0.34) * smoothstep(0.35, -0.2, bg.x / uRoom.y) + vec3(0.9, 0.52, 0.22) * l * 0.45) * exp(-line * line * 0.35);
@@ -1183,6 +1193,8 @@ vec3 picture(vec2 frag, vec2 p) {
     dark *= 1.0 - 0.90 * smoothstep(2.5, 1.45, rf);
     float e = pool(vec3(g.x, 0.0, g.y), vec3(0.0, 1.0, 0.0));
     vec3 stone = slab * (WARM * vec3(1.0, 1.1, 1.3) * e * 9.0 * dark + vec3(0.10, 0.15, 0.27));
+    vec2 hp = p - uHand.xy;
+    stone += stone * WARM * 5.0 * uHand.z / (1.0 + 0.5 * dot(hp, hp));
     // The sheen the light leaves on the polish, more where it is dull.
     stone += WARM * e * e * (0.30 + 0.75 * dull) * dark;
     // Each flame's light drawn out over the polish towards us, broken by
