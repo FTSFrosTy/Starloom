@@ -13,9 +13,12 @@ void main() {
   final out = Platform.environment['STARLOOM_PREVIEW'];
   final only = Platform.environment['SLEIGH_SHOTS']?.split(',');
 
+  final zoom = double.parse(Platform.environment['SLEIGH_ZOOM'] ?? '1');
+
   testWidgets('sleigh shots', skip: out == null, (tester) async {
     await tester.runAsync(() async {
       Directory(out!).createSync(recursive: true);
+      SleighScene.debugPixelRatio = zoom;
       final program = await ui.FragmentProgram.fromAsset('shaders/sleigh.frag');
       await SceneShaders.load('shaders/sleigh.frag');
       for (final (name, size) in const [('ph', Size(390, 844)), ('pc', Size(1400, 900))]) {
@@ -54,8 +57,8 @@ void main() {
         Future<void> shot(String what) async {
           if (only != null && !only.contains('${name}_$what') && !only.contains(name)) return;
           final rec = ui.PictureRecorder();
-          paintSceneStill(Canvas(rec), size, scene, f, kSleigh, program: program);
-          final img = await rec.endRecording().toImage(size.width.toInt(), size.height.toInt());
+          paintSceneStill(Canvas(rec)..scale(zoom), size, scene, f, kSleigh, program: program);
+          final img = await rec.endRecording().toImage((size.width * zoom).round(), (size.height * zoom).round());
           File('$out/s_${name}_$what.png').writeAsBytesSync((await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List());
         }
 

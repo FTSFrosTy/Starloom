@@ -17,7 +17,7 @@ const StarTheme kSleigh = StarTheme(
   surfaceHi: Color(0xFF27385A),
   panel: Color(0xFF121C30),
   text: Color(0xFFE6F0F8),
-  subtext: Color(0xFF9AB0C6),
+  subtext: Color(0xFFBECDE0),
   accent: Color(0xFFFFC96B),
   accent2: Color(0xFFB8323A),
   cool: Color(0xFF8FB8E8),

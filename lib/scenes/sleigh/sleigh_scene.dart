@@ -47,12 +47,12 @@ class SleighScene extends Scene {
   @override
   int get maxPixels => 960;
   @override
-  List<double> get scrim => const [0.24, 0.30, 0.46];
+  List<double> get scrim => const [0.26, 0.42, 0.46];
 
   final look = SleighLook();
   final flight = SleighFlight();
   final dust = SleighDust(1100);
-  final near = TownRow.near(), mid = TownRow.mid();
+  final near = TownRow.near(), mid = TownRow.mid(), front = TownRow.front();
   final gifts = <SleighGift>[];
   final streaks = List.generate(7, (_) => SleighStreak());
   final _bakes = SleighBakes();
@@ -112,8 +112,8 @@ class SleighScene extends Scene {
       ..size = s
       ..moon = Offset(w * _lerp(0.635, 0.63, tall), h * _lerp(0.325, 0.225, tall))
       ..moonR = _lerp(h * 0.235, w * 0.31, tall)
-      ..range = _lerp(h * 0.30, h * 0.205, tall)
-      ..horizon = _midStreet - _town * 0.10;
+      ..range = _lerp(h * 0.42, h * 0.27, tall)
+      ..horizon = _midStreet - _town * 0.30;
     if (old.isEmpty || !_primed) return;
     final sx = w / old.width, sy = h / old.height;
     flight.rescale(sx, sy, _u);
@@ -165,8 +165,10 @@ class SleighScene extends Scene {
     final t = _clock * 0.21;
     final x = math.sin(t) * 0.72 + math.sin(t * 2.3 + 1.0) * 0.28;
     final y = math.sin(t * 1.62 + 0.4) * 0.74 + math.sin(t * 3.1 + 2.0) * 0.26;
-    final cx = w * _lerp(0.50, 0.52, tall), cy = h * _lerp(0.505, 0.525, tall);
-    return Offset(cx + _halfTeam + x * w * _lerp(0.22, 0.17, tall), cy + y * h * _lerp(0.115, 0.075, tall));
+    final cx = w * _lerp(0.50, 0.52, tall), cy = h * _lerp(0.575, 0.565, tall);
+    // Now and then it climbs high across the sky.
+    final climb = _smooth(0.68, 1, math.sin(t * 0.47 - 0.6)) * h * _lerp(0.36, 0.14, tall);
+    return Offset(cx + _halfTeam + x * w * _lerp(0.22, 0.17, tall), cy + y * h * _lerp(0.095, 0.070, tall) - climb);
   }
 
   double get _halfTeam => SleighFlight.length * 0.5 * _u;
@@ -327,7 +329,7 @@ class SleighScene extends Scene {
   /// A burst of gold dust at [p].
   void burst(Offset p, double power) {
     final n = (72 * power).round();
-    final v = _size.shortestSide * 0.40 * (0.7 + 0.3 * power);
+    final v = _size.shortestSide * 0.56 * (0.7 + 0.3 * power);
     for (var i = 0; i < n; i++) {
       final a = i / n * math.pi * 2 + _r.nextDouble() * 0.12;
       final ring = i.isEven ? 1.0 : 0.35 + 0.5 * _r.nextDouble();
@@ -364,7 +366,7 @@ class SleighScene extends Scene {
     // Behind the runners; more of it when flying fast or steered.
     final drag = quiet ? 0.0 : (t.down ? 1.0 : 0.35) * _follow;
     final air = flight.airSpeed;
-    _emit += dt * (34 + 26 * play * f.energy + 8 * math.min(7, flight.pace) + 60 * drag + (flight.looping ? 70 : 0));
+    _emit += dt * (62 + 40 * play * f.energy + 8 * math.min(7, flight.pace) + 60 * drag + (flight.looping ? 70 : 0));
     while (_emit > 1) {
       _emit -= 1;
       final along = _r.nextDouble();
@@ -377,7 +379,7 @@ class SleighScene extends Scene {
       // A hat glitters somewhere along the trail.
       final q = flight.at(SleighFlight.length + _r.nextDouble() * 5);
       for (var i = 0; i < 4; i++) {
-        dust.add(Speck.spark, q.dx, q.dy, air * 0.9 + (_r.nextDouble() - 0.5) * _u * 2.4, (_r.nextDouble() - 0.6) * _u * 2.4, 0.5 + 0.5 * _r.nextDouble(), _u * 0.15, _r.nextDouble());
+        dust.add(Speck.spark, q.dx, q.dy, air * 0.9 + (_r.nextDouble() - 0.5) * _u * 2.4, (_r.nextDouble() - 0.6) * _u * 2.4, 0.5 + 0.5 * _r.nextDouble(), _u * 0.11, _r.nextDouble());
       }
     }
     // A little dust off the fingertip too.
@@ -507,7 +509,7 @@ class SleighScene extends Scene {
       final to = nearChimney(g.house);
       // A hop out of the sack, then an even glide down to the chimney.
       final hop = math.sin(math.min(1, g.t / 0.55) * math.pi) * _u * 0.55;
-      final ex = _smooth(0, 1, k), ey = k * k * (1.6 - 0.6 * k);
+      final ex = _smooth(0, 1, k), ey = k * (0.72 + 0.28 * k);
       final px = _lerp(g.x0, to.dx, ex) + math.sin(g.t * 3.1 + g.look) * _u * 0.28 * (1 - k) * g.open;
       final py = _lerp(g.y0, to.dy, ey) - hop;
       g
@@ -586,6 +588,10 @@ class SleighScene extends Scene {
     return v.isEmpty ? 1 : v.first.devicePixelRatio.clamp(0.75, 3.0);
   }
 
+  /// Every number that is kept from frame to frame (tests check them).
+  @visibleForTesting
+  List<double> get debugState => [_travel, _pace, _clock, _bob, _bobV, _pulse, _stride, _swing, _swingV, _rollX, _roll, _townAll, _emit, _follow, flight.airSpeed, ...level, ...nearFlash, ...midFlash, ..._nearGlow, ..._midGlow, sleighPos.dx, sleighPos.dy, sleighAngle, flight.lead.dx, flight.lead.dy, for (final g in gifts) ...[g.x, g.y], for (var i = 0; i < dust.count; i++) ...[dust.x[i], dust.y[i]]];
+
   @visibleForTesting
   static double debugPixelRatio = 1;
 
@@ -594,19 +600,21 @@ class SleighScene extends Scene {
     // While the window is being dragged to a new size the old pictures are
     // stretched; they are redrawn once it rests.
     final first = _baked.isEmpty || near.base == null;
-    if (_baked != _size && (first || _sizeAge > 0.3)) {
+    final grown = first ? 1.0 : (_size.width * _size.height) / (_baked.width * _baked.height);
+    if (_baked != _size && (first || _sizeAge > 0.3 || grown > 1.6 || grown < 0.6)) {
       _baked = _size;
       final d = _dpr;
       near.bake(math.max(6, _town * math.min(d, 2.6)));
       mid.bake(math.max(6, _midTown * math.min(d, 2.6)));
+      front.bake(math.max(4, _town * 0.42));
       _team.sheet.bake(math.max(16, _u * math.min(d, 2.6) * 1.15));
       _fx.sheet.bake((_u * d * 0.55).clamp(12.0, 90.0));
       _skyStale = true;
     }
     final prog = SceneShaders.ready(shader);
-    if (prog != null && (_skyStale || !_bakes.ready)) {
+    if (prog != null && _baked == _size && (_skyStale || !_bakes.done)) {
       _skyStale = false;
-      _bakes.ensure(prog, _size, look, _dpr);
+      _bakes.ensure(prog, _baked, look, _dpr, whole: _testing);
     }
   }
 
@@ -618,10 +626,13 @@ class SleighScene extends Scene {
   @override
   void paintBack(Canvas canvas, Size size, SceneFrame f, StarTheme theme) {
     if (size.isEmpty) return;
+    if (_fit(canvas, size, (s) => paintBack(canvas, s, f, theme))) return;
     _ensure();
     final sky = _bakes.sky;
     if (sky != null) {
-      canvas.drawImageRect(sky, Rect.fromLTWH(0, 0, sky.width.toDouble(), sky.height.toDouble()), Offset.zero & size, _img);
+      final sw = sky.width.toDouble(), sh = sky.height.toDouble(), k = math.min(sw / size.width, sh / size.height);
+      final cut = Size(size.width * k, size.height * k);
+      canvas.drawImageRect(sky, Offset((sw - cut.width) / 2, (sh - cut.height) / 2) & cut, Offset.zero & size, _img);
       return;
     }
     // Without the shader: a plainer night with a plain moon.
@@ -634,6 +645,20 @@ class SleighScene extends Scene {
     canvas.drawCircle(look.moon, look.moonR, Paint()..shader = Gradient.radial(look.moon + Offset(look.moonR * 0.3, -look.moonR * 0.3), look.moonR * 1.5, const [Color(0xFFFBF4E2), Color(0xFFC9C7C4), Color(0xFF8E97AE)], const [0, 0.6, 1]));
   }
 
+  /// Painted at another size than it was laid out for: shows it cropped.
+  bool _fit(Canvas canvas, Size box, void Function(Size) paint) {
+    if (_size.isEmpty || box == _size) return false;
+    final s = math.max(box.width / _size.width, box.height / _size.height);
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & box)
+      ..translate((box.width - _size.width * s) / 2, (box.height - _size.height * s) / 2)
+      ..scale(s);
+    paint(_size);
+    canvas.restore();
+    return true;
+  }
+
   final _soft = SpriteBatch(700);
   final _add = SpriteBatch(1900, blend: BlendMode.plus);
   final _teamBatch = SpriteBatch(120);
@@ -641,22 +666,23 @@ class SleighScene extends Scene {
   @override
   void paintFront(Canvas canvas, Size size, SceneFrame f, StarTheme theme) {
     if (size.isEmpty || _size.isEmpty || !_primed) return;
+    if (_fit(canvas, size, (s) => paintFront(canvas, s, f, theme))) return;
     _ensure();
     final w = size.width;
     canvas.save();
     canvas.clipRect(Offset.zero & size);
 
     _paintTwinkles(canvas);
-    _paintRange(canvas, w, 0.35, 1.0, look.horizon + look.range * 0.16, 0, 1);
-    _fog(canvas, w, look.horizon - look.range * 0.26, look.range * 0.66, _travel * 0.012, 0xFF5F86BE, 0.60, 0.35);
-    _paintRange(canvas, w, 0.75, 0.52, look.horizon + look.range * 0.30, 2.3, 0.86);
+    _paintRange(canvas, w, 0.35, 1.0, look.horizon + look.range * 0.16, 0, const Color(0xFFB9C4D8));
+    _fog(canvas, w, look.horizon - look.range * 0.26, look.range * 0.66, _travel * 0.012, 0xFF5F86BE, 0.78, 0.35);
+    _paintRange(canvas, w, 0.75, 0.56, look.horizon + look.range * 0.30, 2.3, const Color(0xFF7A89A8));
     _fog(canvas, w, _midStreet - _midTown * 1.25, _midTown * 1.55, _travel * 0.026 + 0.4, 0xFF557BB4, 0.72, 0.7);
 
     mid.paintBase(canvas, w, _midStreet, _midTown, _midOff);
     mid.paintLights(canvas, w, _midStreet, _midTown, _midOff, _midGlow);
     _paintBulbs(canvas, mid, _midTown, _midStreet, _midOff, 0.8, 3);
     _paintSmoke(canvas, first: true);
-    _fog(canvas, w, _midStreet - _midTown * 0.55, _midTown * 1.35, _travel * 0.045 + 0.2, 0xFF6A8BC4, 0.62, 1);
+    _fog(canvas, w, _midStreet - _midTown * 0.55, _midTown * 1.35, _travel * 0.045 + 0.2, 0xFF6A8BC4, 0.52, 1);
 
     near.paintBase(canvas, w, _street, _town, _nearOff);
     near.paintLights(canvas, w, _street, _town, _nearOff, _nearGlow);
@@ -664,30 +690,32 @@ class SleighScene extends Scene {
     // Below the baked snow (very tall windows).
     final end = _street + near.below * _town;
     if (end < size.height) canvas.drawRect(Rect.fromLTRB(0, end - 1, w, size.height), Paint()..color = const Color(0xFF14223F));
-    _fog(canvas, w, _street - _town * 0.10, _town * 0.62, _travel * 0.075 + 0.7, 0xFF7C9CD2, 0.40, 1.25);
+    _fog(canvas, w, _street - _town * 0.10, _town * 0.62, _travel * 0.075 + 0.7, 0xFF7C9CD2, 0.32, 1.25);
 
     _paintSnow(canvas, size, 0, 2);
     _paintTrail(canvas);
-    _paintTeam(canvas);
     _paintGifts(canvas);
+    _paintTeam(canvas);
     _paintDust(canvas);
+    // Fir tops close to us, out of focus, now and then.
+    front.paintBase(canvas, w, size.height + _town * 0.02, _town * 1.35, _travel * 0.42);
     _paintSnow(canvas, size, 2, 3);
     canvas.restore();
   }
 
-  void _paintRange(Canvas canvas, double w, double speed, double scale, double foot, double shift, double alpha) {
-    final img = _bakes.far;
-    if (img == null) return;
-    final h = look.range * scale, k = h / img.height, tile = img.width * k;
-    final off = (_travel * 0.02 * speed * _town + shift * h) % tile;
-    // Neighbouring copies share a pixel edge, so no seam shows.
+  void _paintRange(Canvas canvas, double w, double speed, double scale, double foot, double shift, Color tint) {
+    final h = look.range * scale, whole = h * SleighBakes.pieces;
+    final off = (_travel * 0.02 * speed * _town + shift * h) % whole;
+    // Neighbouring pieces share a pixel edge, so no seam shows.
     final p = Paint()
       ..filterQuality = FilterQuality.medium
-      ..isAntiAlias = false;
-    if (scale < 0.9) p.colorFilter = const ColorFilter.mode(Color(0xFF93A6CC), BlendMode.modulate);
-    final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
-    for (var x = -off; x < w; x += tile) {
-      canvas.drawImageRect(img, src, Rect.fromLTWH(x, foot - h, tile + 0.5, h), p);
+      ..isAntiAlias = false
+      ..colorFilter = ColorFilter.mode(tint, BlendMode.modulate);
+    var i = (off / h).floor();
+    for (var x = i * h - off; x < w; x += h, i++) {
+      final img = _bakes.range[i % SleighBakes.pieces];
+      if (img == null) continue;
+      canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), Rect.fromLTWH(x, foot - h, h + 0.6, h), p);
     }
   }
 
@@ -764,7 +792,7 @@ class SleighScene extends Scene {
     for (var i = 0; i < dust.count; i++) {
       if (dust.kind[i] != Speck.smoke) continue;
       final t = dust.age[i] / dust.life[i];
-      final a = math.min(1.0, t * 7) * (1 - t) * (1 - t) * 0.42;
+      final a = math.min(1.0, t * 7) * (1 - t) * (1 - t) * 0.72;
       // Warm at the chimney, blue once it is up in the moonlight.
       final c = t < 0.12 ? 0xD8B4A6 : 0xA9BEE2;
       _soft.add(_fx.puff, dust.x[i], dust.y[i], dust.size[i] * (1 + 4.2 * math.sqrt(t)), dust.seed[i] * 6 + t, glowColor(c, a));
@@ -777,7 +805,7 @@ class SleighScene extends Scene {
       final a = _twinkle[i * 3 + 2];
       if (a > 0.7 || _twinkle[i * 3 + 1] <= 0) continue;
       final v = math.sin(math.min(1, a / 0.7) * math.pi);
-      _add.add(_fx.spark, _twinkle[i * 3] * _size.width, _twinkle[i * 3 + 1] * _size.height, _u * (0.10 + 0.16 * v), 0.2, glowColor(0xDCE8FF, v * 0.95));
+      _add.add(_fx.spark, _twinkle[i * 3] * _size.width, _twinkle[i * 3 + 1] * _size.height, _u * (0.05 + (0.05 + 0.09 * (i % 4) / 3) * v), 0.2, glowColor(0xDCE8FF, v * 0.85));
     }
     for (final s in streaks) {
       if (!s.live || s.t < 0) continue;
@@ -816,9 +844,17 @@ class SleighScene extends Scene {
         _snowPts[n++] = x;
         _snowPts[n++] = y;
       }
+      if (d == 2) {
+        // The nearest flakes are soft and out of focus.
+        for (var k = 0; k < n; k += 2) {
+          _soft.add(_fx.glow, _snowPts[k], _snowPts[k + 1], px * (4.5 + 5 * _snowS[start[d] + k ~/ 2]), 0, 0x8CDCE8FF);
+        }
+        _soft.draw(canvas, _fx.sheet);
+        continue;
+      }
       _snowPaint
-        ..strokeWidth = math.max(0.8, px * (d == 2 ? 4.2 : 1.25 + 0.95 * d))
-        ..color = const Color(0xFFDCE8FF).withValues(alpha: d == 2 ? 0.26 : 0.42 + 0.20 * d);
+        ..strokeWidth = math.max(0.8, px * (1.05 + 0.85 * d))
+        ..color = const Color(0xFFDCE8FF).withValues(alpha: 0.42 + 0.20 * d);
       canvas.drawRawPoints(PointMode.points, Float32List.sublistView(_snowPts, 0, n), _snowPaint);
     }
   }
@@ -832,13 +868,19 @@ class SleighScene extends Scene {
   ]);
   final _trailPaint = Paint()..blendMode = BlendMode.plus;
 
-  void _paintTrail(Canvas canvas) {
+  ImageShader? _dustTexture() {
     final img = _bakes.dust;
-    if (img == null) return;
-    if (_dustOf != img) {
+    if (img != null && _dustOf != img) {
       _dustOf = img;
       _dustShader = ImageShader(img, TileMode.repeated, TileMode.clamp, Matrix4Identity.storage, filterQuality: FilterQuality.low);
     }
+    return _dustShader;
+  }
+
+  void _paintTrail(Canvas canvas) {
+    final img = _bakes.dust;
+    if (img == null) return;
+    final tex = _dustTexture();
     const s0 = SleighFlight.sleighAt + 0.35;
     final len = 9.0 + 5.0 * _follow;
     final sway = _clock * 1.3;
@@ -862,7 +904,8 @@ class SleighScene extends Scene {
       _trCol[i * 2] = _trCol[i * 2 + 1] = (v.clamp(0.0, 1.0) * 255).round() << 24 | 255 << 16 | g << 8 | b;
     }
     final v = Vertices.raw(VertexMode.triangles, _trPos, textureCoordinates: _trTex, colors: _trCol, indices: _trIdx);
-    canvas.drawVertices(v, BlendMode.modulate, _trailPaint..shader = _dustShader);
+    canvas.drawVertices(v, BlendMode.modulate, _trailPaint..shader = tex);
+    canvas.drawVertices(v, BlendMode.modulate, _trailPaint);
     v.dispose();
   }
 
@@ -994,6 +1037,16 @@ class SleighScene extends Scene {
   }
 
   @override
-  void paintStrip(Canvas canvas, Size size, SceneFrame f, StarTheme theme) => _strip.paint(canvas, size, f);
+  void paintStrip(Canvas canvas, Size size, SceneFrame f, StarTheme theme) {
+    if (size.isEmpty || size.width < 4 || size.height < 4) return;
+    _ensure();
+    final unit = size.height * 0.30, y = size.height * 0.955, off = _travel * 0.16;
+    _strip.paint(canvas, size, f, level, _bakes.dust, _dustTexture(), _clock, _stride, _pulse, (c) {
+      near
+        ..paintBase(c, size.width, y, unit, off)
+        ..paintLights(c, size.width, y, unit, off, _nearGlow);
+    });
+  }
+
   late final _strip = SleighStrip(_team, _fx);
 }

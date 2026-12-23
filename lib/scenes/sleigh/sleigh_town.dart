@@ -15,6 +15,9 @@ class TownHouse {
 
   /// Where strings of lights hang from (0: none).
   double hook = 0;
+
+  /// Loops of lights along the eave.
+  int long = 0;
 }
 
 /// One floor of lit windows: where it sits in the row and in the lights image.
@@ -33,7 +36,7 @@ class TownBulb {
 
 /// Night colours of the town.
 abstract final class _C {
-  static const snowHi = Color(0xFFE6F0FF), snow = Color(0xFFABC4EA), snowLo = Color(0xFF6E8EC2), snowSh = Color(0xFF354F80);
+  static const snowHi = Color(0xFFDCE8FC), snow = Color(0xFF9CB7E2), snowLo = Color(0xFF5E7FB6), snowSh = Color(0xFF354F80);
   static const dark = Color(0xFF111A30);
   static const walls = [
     (Color(0xFF6B4048), Color(0xFF38263A)), // brick
@@ -53,8 +56,17 @@ const _cream = Color(0xFFFFE6A8);
 /// can glow on its own). Units: 1 is the height of an ordinary house, y = 0
 /// is the street and y points down.
 class TownRow {
-  TownRow.near() : seed = 11, width = 13.4, above = 2.0, below = 0.75 {
+  TownRow.near() : seed = 11, width = 13.4, above = 2.0, below = 1.15 {
     _plan(_layoutNear);
+  }
+  /// Fir tops passing close by, out of focus.
+  TownRow.front() : seed = 5, width = 15, above = 1.7, below = 0.4 {
+    _plan(() {
+      for (final (x, h) in const [(0.9, 1.10), (1.32, 1.45), (1.75, 0.95), (6.3, 1.05), (6.62, 0.80), (10.5, 0.9), (10.95, 1.35), (11.45, 1.60), (11.95, 1.05)]) {
+        final s = _r.nextInt(1 << 20);
+        _steps.add((c) => paintFir(c, Offset(x, 0.35), h, s, leaf: const Color(0xFF0C1A2E), deep: const Color(0xFF060D1C), snow: 0.30));
+      }
+    });
   }
   TownRow.mid() : seed = 42, width = 17.6, above = 2.5, below = 0.8 {
     _plan(_layoutMid);
@@ -80,6 +92,8 @@ class TownRow {
   // Drawing is planned once as a list of steps, then replayed at any size.
   final _steps = <void Function(Canvas)>[];
 
+  double get _veil => seed == 42 ? 0.36 : (seed == 11 ? 0.17 : 0);
+
   void _plan(void Function() layout) {
     _r = math.Random(seed);
     layout();
@@ -97,6 +111,15 @@ class TownRow {
     c.translate(0, above);
     for (final s in _steps) {
       s(c);
+    }
+    // The night lies over it: bluer towards the street, darkest away from
+    // the moon, and the further row sinks into the air.
+    if (_veil > 0) {
+      c.drawRect(
+          Rect.fromLTWH(0, -above, width, above + below),
+          Paint()
+            ..blendMode = BlendMode.srcATop
+            ..shader = Gradient.linear(Offset(0, -1.5), const Offset(0, 0.1), [const Color(0xFF39598F).withValues(alpha: _veil * 0.45), const Color(0xFF274478).withValues(alpha: _veil)]));
     }
     final pic = rec.endRecording();
     base?.dispose();
@@ -311,12 +334,12 @@ class TownRow {
       final r = math.Random(seed + 9);
       for (var x = 0.2; x < width - 0.3; x += 0.13 + r.nextDouble() * 0.22) {
         if (x > 8.95 && x < 11.1) continue;
-        final w = 0.16 + r.nextDouble() * 0.26, h = 0.03 + r.nextDouble() * 0.045, y = 0.015 + _roll(x);
+        final w = 0.22 + r.nextDouble() * 0.42, h = 0.018 + r.nextDouble() * 0.034, y = 0.02 + _roll(x) * 0.4;
         final p = Path()
           ..moveTo(x - w / 2, y + 0.02)
           ..cubicTo(x - w * 0.3, y - h, x + w * 0.2, y - h * 1.2, x + w / 2, y + 0.02)
           ..close();
-        c.drawPath(p, Paint()..shader = Gradient.linear(Offset(x + w * 0.05, y - h), Offset(x, y + 0.012), const [Color(0xFFB4CBF0), Color(0xFF8AA6D6)]));
+        c.drawPath(p, Paint()..shader = Gradient.linear(Offset(x + w * 0.05, y - h), Offset(x, y + 0.012), const [Color(0xFFA9C2EA), Color(0xFF86A2D3)]));
       }
     });
   }
@@ -324,12 +347,20 @@ class TownRow {
   void _river(double x, double w) {
     _steps.add((c) {
       final ice = Path()
-        ..moveTo(x + 0.18, -0.06)
-        ..cubicTo(x + 0.05, 0.15, x - 0.35, 0.35, x - 0.75, below + 0.05)
-        ..lineTo(x + w + 0.95, below + 0.05)
-        ..cubicTo(x + w + 0.25, 0.4, x + w + 0.05, 0.15, x + w - 0.12, -0.06)
+        ..moveTo(x + 0.10, -0.075)
+        ..cubicTo(x + 0.02, 0.05, x + 0.10, 0.10, x - 0.05, 0.17)
+        ..cubicTo(x - 0.35, 0.26, x - 0.22, 0.42, x - 0.62, below + 0.05)
+        ..lineTo(x + w + 0.80, below + 0.05)
+        ..cubicTo(x + w + 0.42, 0.46, x + w + 0.45, 0.30, x + w + 0.14, 0.20)
+        ..cubicTo(x + w - 0.02, 0.12, x + w + 0.02, 0.05, x + w - 0.08, -0.075)
         ..close();
-      c.drawPath(ice.shift(const Offset(0, -0.025)), Paint()..color = _C.snowHi.withValues(alpha: 0.85));
+      c.drawPath(
+          ice,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.10
+            ..color = _C.snowHi.withValues(alpha: 0.55)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.03));
       c.drawPath(
           ice,
           Paint()
@@ -397,12 +428,17 @@ class TownRow {
             Paint()..color = (r.nextBool() ? const Color(0xFF8D9CBC) : const Color(0xFF1C2744)).withValues(alpha: 0.10 + 0.22 * r.nextDouble()));
       }
       c.restore();
+      // Shade under the arches, and their stone rims, down to the ice.
+      c.save();
+      c.clipRect(Rect.fromLTRB(x - 1, -1, x + w + 1, 0.035));
+      c.drawPath(arch, Paint()..shader = Gradient.linear(const Offset(0, -0.24), const Offset(0, 0.035), const [Color(0xF00E1730), Color(0xD01B3058), Color(0x40305488)], const [0, 0.55, 1]));
       c.drawPath(
           arch,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.022
-            ..color = const Color(0xFF8595B8).withValues(alpha: 0.55));
+            ..strokeWidth = 0.024
+            ..color = const Color(0xFF8595B8).withValues(alpha: 0.7));
+      c.restore();
       // Parapet, posts and the snow along it.
       c.drawPath(
           deck(-0.045),
@@ -661,6 +697,8 @@ class TownRow {
     _cells.add(_Cell(out, (c) {
       for (final (w, _, _, _) in windows) {
         // Glow on the wall and in the air.
+        final o = Offset(w.center.dx, w.center.dy), far = w.longestSide * 0.5 + 0.13;
+        c.drawCircle(o, far, Paint()..shader = Gradient.radial(o, far, const [Color(0x5CFF9A3A), Color(0x26FF8A30), Color(0x00FF8A30)], const [0, 0.5, 1]));
         c.drawRRect(
             RRect.fromRectAndRadius(w.inflate(0.012), const Radius.circular(0.03)),
             Paint()
@@ -670,7 +708,7 @@ class TownRow {
           // A pool of light on the snow in front.
           final cx = w.center.dx, y = streetY + 0.06;
           c.drawOval(
-              Rect.fromCenter(center: Offset(cx - 0.02, y), width: w.width * 2.0 + 0.10, height: 0.10),
+              Rect.fromCenter(center: Offset(cx - 0.02, y), width: w.width * 1.25 + 0.16, height: 0.10),
               Paint()
                 ..color = const Color(0xFFFF9C40).withValues(alpha: 0.40)
                 ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.032));
@@ -678,8 +716,8 @@ class TownRow {
               Path()
                 ..moveTo(cx - w.width * 0.5, streetY + 0.01)
                 ..lineTo(cx + w.width * 0.5, streetY + 0.01)
-                ..lineTo(cx + w.width * 0.95, streetY + 0.15)
-                ..lineTo(cx - w.width * 1.05, streetY + 0.15)
+                ..lineTo(cx + w.width * 0.62 + 0.03, streetY + 0.15)
+                ..lineTo(cx - w.width * 0.62 - 0.05, streetY + 0.15)
                 ..close(),
               Paint()
                 ..color = const Color(0xFFFFC070).withValues(alpha: 0.34)
@@ -958,7 +996,9 @@ class TownRow {
       });
     }
     if (dw.isNotEmpty) _light(dw, y);
-    _add(x - ov, x + w + ov, ridge, ch, cell0).hook = eave - 0.01;
+    _add(x - ov, x + w + ov, ridge, ch, cell0)
+      ..hook = eave - 0.01
+      ..long = (w / 0.32).round();
   }
 
   /// A round-topped clock tower.
@@ -1143,60 +1183,73 @@ class TownRow {
 
   void _fir(double x, double y, double h) {
     final s = _r.nextInt(1 << 20);
-    _steps.add((c) => paintFir(c, Offset(x, y), h, s));
+    // One that reaches over the edge comes back in on the other side.
+    for (final dx in [0.0, if (x < h * 0.35) width, if (x > width - h * 0.35) -width]) {
+      _steps.add((c) => paintFir(c, Offset(x + dx, y), h, s));
+    }
   }
 
   /// A snowy fir standing at [foot], [h] tall.
   static void paintFir(Canvas c, Offset foot, double h, int salt, {Color leaf = const Color(0xFF17323F), Color deep = const Color(0xFF0B1B2C), double snow = 1}) {
     final r = math.Random(salt);
     c.drawRect(Rect.fromLTWH(foot.dx - h * 0.02, foot.dy - h * 0.12, h * 0.04, h * 0.13), Paint()..color = const Color(0xFF1B1626));
-    const tiers = 8;
+    // A dark heart, so the sky doesn't show between the boughs.
+    c.drawPath(
+        Path()
+          ..moveTo(foot.dx, foot.dy - h * 0.93)
+          ..quadraticBezierTo(foot.dx - h * 0.07, foot.dy - h * 0.45, foot.dx - h * 0.19, foot.dy - h * 0.09)
+          ..quadraticBezierTo(foot.dx, foot.dy - h * 0.03, foot.dx + h * 0.19, foot.dy - h * 0.09)
+          ..quadraticBezierTo(foot.dx + h * 0.07, foot.dy - h * 0.45, foot.dx, foot.dy - h * 0.93)
+          ..close(),
+        Paint()..color = deep);
+    // Boughs from the ground up, the outer ones of each ring first. Each one
+    // droops from the trunk, fringed with needles, with snow lying along it.
+    const tiers = 12;
     for (var i = 0; i < tiers; i++) {
       final t = i / (tiers - 1);
-      final y0 = foot.dy - h * (0.07 + 0.72 * t), hw = h * (0.27 * (1 - t * 0.84)) * (0.92 + 0.16 * r.nextDouble()), th = h * (0.25 - 0.06 * t);
-      final apex = Offset(foot.dx, y0 - th);
-      const n = 7;
-      final p = Path()..moveTo(apex.dx, apex.dy);
-      p.quadraticBezierTo(foot.dx - hw * 0.35, y0 - th * 0.35, foot.dx - hw, y0 + h * 0.012);
-      final tips = <Offset>[Offset(foot.dx - hw, y0 + h * 0.012)];
-      for (var j = 1; j <= n; j++) {
-        final u = j / n * 2 - 1;
-        final sag = (1 - u * u) * h * 0.035;
-        final tip = Offset(foot.dx + hw * u, y0 + sag + (r.nextDouble() - 0.5) * h * 0.014 + h * 0.012);
-        final um = (j - 0.5) / n * 2 - 1;
-        p.lineTo(foot.dx + hw * um, y0 + sag - h * 0.022);
-        p.lineTo(tip.dx, tip.dy);
-        tips.add(tip);
-      }
-      p.quadraticBezierTo(foot.dx + hw * 0.35, y0 - th * 0.35, apex.dx, apex.dy);
-      p.close();
-      c.drawPath(p, Paint()..shader = Gradient.linear(Offset(0, apex.dy), Offset(0, y0 + h * 0.04), [deep, leaf]));
-      // Needles: short strokes, so the boughs are not flat.
-      final needles = Paint()
-        ..strokeWidth = h * 0.006
-        ..strokeCap = StrokeCap.round;
-      for (var j = 0; j < 26; j++) {
-        final u = r.nextDouble() * 2 - 1, v = 0.25 + 0.75 * r.nextDouble();
-        final a = Offset(foot.dx + hw * u * v, apex.dy + (y0 - apex.dy) * v + (1 - u * u) * h * 0.02);
-        c.drawLine(a, a + Offset(u * h * 0.03, h * 0.022),
-            needles..color = (u > -0.1 ? const Color(0xFF4E7F86) : const Color(0xFF081422)).withValues(alpha: 0.25 + 0.3 * r.nextDouble()));
-      }
-      // Snow lying on the boughs in uneven pads, brighter towards the moon.
-      for (var j = 0; j < tips.length - 1; j++) {
-        if (r.nextDouble() < 0.14) continue;
-        final a = tips[j], b = tips[j + 1], u = ((a.dx + b.dx) / 2 - foot.dx) / hw;
-        final w = (b.dx - a.dx) * (0.62 + 0.5 * r.nextDouble());
-        final up = th * (0.20 + 0.34 * r.nextDouble()) * (1 - 0.45 * u.abs());
-        final o = Offset((a.dx + b.dx) / 2 - (foot.dx - a.dx).sign * w * 0.06, math.min(a.dy, b.dy) - h * 0.016 - up * 0.25);
+      final y0 = foot.dy - h * (0.12 + 0.80 * t), hw = h * (0.295 * math.pow(1 - t, 0.86) + 0.018);
+      final n = (11 - 7 * t).round();
+      final us = [for (var j = 0; j < n; j++) (j / (n - 1) * 2 - 1) + (r.nextDouble() - 0.5) * 0.12]..sort((a, b) => b.abs().compareTo(a.abs()));
+      for (final u in us) {
+        final reach = 0.84 + 0.26 * r.nextDouble();
+        final a = Offset(foot.dx + hw * u * 0.10, y0 - h * 0.052 * (1.25 - t * 0.6));
+        final b = Offset(foot.dx + hw * u * reach, y0 + h * (0.020 + 0.046 * (1 - u * u) * (1 - t * 0.5)) * reach);
+        final m = Offset(a.dx + (b.dx - a.dx) * 0.55, a.dy + (b.dy - a.dy) * 0.30 - h * 0.006);
+        final wide = h * (0.024 - 0.010 * t) * (1.05 - 0.25 * u.abs());
+        final lum = ((u + 1) / 2).clamp(0.0, 1.0);
+        final green = Color.lerp(deep, leaf, 0.35 + 0.65 * lum)!;
+        c.drawPath(
+            Path()
+              ..moveTo(a.dx - wide * 0.4, a.dy)
+              ..quadraticBezierTo(m.dx, m.dy - wide * 0.7, b.dx, b.dy)
+              ..quadraticBezierTo(m.dx, m.dy + wide * 2.3, a.dx + wide * 0.4, a.dy + wide * 1.4)
+              ..close(),
+            Paint()..color = green);
+        final needle = Paint()
+          ..strokeWidth = h * 0.0042
+          ..strokeCap = StrokeCap.round;
+        for (var k = 0; k < 7; k++) {
+          final v = 0.25 + 0.75 * (k + r.nextDouble()) / 7, w = 1 - v;
+          final q = Offset(w * w * a.dx + 2 * w * v * m.dx + v * v * b.dx, w * w * a.dy + 2 * w * v * m.dy + v * v * b.dy + wide * 0.35);
+          c.drawLine(q, q + Offset(u * h * 0.014 + (r.nextDouble() - 0.5) * h * 0.010, h * (0.016 + 0.014 * r.nextDouble()) * (1 - t * 0.4)),
+              needle..color = Color.lerp(green, k.isEven ? const Color(0xFF0A1626) : const Color(0xFF5C8E90), 0.30)!);
+        }
+        if (r.nextDouble() < 0.10) continue;
+        // Snow from v0 to v1 along the bough, thickest in the middle.
+        final v0 = 0.12 + 0.28 * r.nextDouble(), v1 = 0.72 + 0.24 * r.nextDouble();
+        Offset on(double v) {
+          final w = 1 - v;
+          return Offset(w * w * a.dx + 2 * w * v * m.dx + v * v * b.dx, w * w * a.dy + 2 * w * v * m.dy + v * v * b.dy);
+        }
+
+        final s0 = on(v0), s1 = on(v1), sm = on((v0 + v1) / 2), fat = wide * (0.65 + 0.75 * r.nextDouble());
         final pad = Path()
-          ..moveTo(o.dx - w * 0.55, o.dy + u * h * 0.02 * -1)
-          ..cubicTo(o.dx - w * 0.35, o.dy - up * 0.9, o.dx + w * 0.25, o.dy - up, o.dx + w * 0.55, o.dy + u * h * 0.02)
-          ..quadraticBezierTo(o.dx + w * 0.28, o.dy + h * 0.014, o.dx + w * 0.06, o.dy + h * 0.004)
-          ..quadraticBezierTo(o.dx - w * 0.25, o.dy + h * 0.020, o.dx - w * 0.55, o.dy - u * h * 0.02)
+          ..moveTo(s0.dx, s0.dy)
+          ..quadraticBezierTo(sm.dx, sm.dy - fat * 1.5, s1.dx, s1.dy + wide * 0.15)
+          ..quadraticBezierTo(sm.dx, sm.dy + fat * 0.75, s0.dx, s0.dy + wide * 0.35)
           ..close();
-        final lum = (u * 0.5 + 0.5).clamp(0.0, 1.0);
-        c.drawPath(pad.shift(Offset(-h * 0.003, h * 0.007)), Paint()..color = const Color(0xFF274063).withValues(alpha: 0.8 * snow));
-        c.drawPath(pad, Paint()..color = Color.lerp(const Color(0xFF5F80B6), const Color(0xFFEDF4FF), lum * lum * 0.75 + 0.18 * r.nextDouble())!.withValues(alpha: snow));
+        c.drawPath(pad.shift(Offset(-h * 0.0015, h * 0.0045)), Paint()..color = const Color(0xFF2B4670).withValues(alpha: 0.75 * snow));
+        c.drawPath(pad, Paint()..color = Color.lerp(const Color(0xFF5877AD), const Color(0xFFEAF2FF), (lum * lum * 0.80 + 0.22 * r.nextDouble()).clamp(0.0, 1.0))!.withValues(alpha: snow));
       }
     }
     c.drawCircle(Offset(foot.dx, foot.dy - h * 0.99), h * 0.012, Paint()..color = const Color(0xFFEDF4FF).withValues(alpha: snow));
@@ -1245,6 +1298,15 @@ class TownRow {
       }
     }
 
+    // Looped along the long eaves too.
+    for (var i = 0; i < houses.length; i++) {
+      final h = houses[i];
+      if (h.long == 0) continue;
+      for (var j = 0; j < h.long; j++) {
+        final w = (h.x1 - h.x0 - 0.06) / h.long;
+        hang(Offset(h.x0 + 0.03 + w * j, h.hook + 0.055), Offset(h.x0 + 0.03 + w * (j + 1), h.hook + 0.055), 0.045, i);
+      }
+    }
     for (var i = 0; i < houses.length - 1; i++) {
       final a = houses[i], b = houses[i + 1];
       if (b.x0 - a.x1 > 1.4 || b.x0 - a.x1 < -0.1 || a.hook == 0 || b.hook == 0) continue;

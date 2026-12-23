@@ -115,7 +115,7 @@ class SleighGift {
   final double fall;
   double t = 0, x0 = 0, y0 = 0;
 
-  double get open => ((t - 0.28) / 0.35).clamp(0.0, 1.0);
+  double get open => ((t - 0.55) / 0.40).clamp(0.0, 1.0);
 }
 
 /// A shooting star or a rocket's trail.
