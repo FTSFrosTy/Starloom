@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starloom/scenes/menorah/menorah_bake.dart';
 import 'package:starloom/scenes/menorah/menorah_dreidel.dart';
 import 'package:starloom/scenes/menorah/menorah_flames.dart';
 import 'package:starloom/scenes/menorah/menorah_layout.dart';
@@ -138,6 +139,14 @@ void main() {
         go(s, f, size, 30);
         await shot(s, f, size, '${n}_spin3', dpr: dpr);
       }
+    }
+    if (want('quick')) {
+      // The soft first frame of a new size.
+      MenorahBake.patient = true;
+      final s = MenorahScene(), f = SceneFrame();
+      go(s, f, pc, 60);
+      await shot(s, f, pc, 'pc_quick');
+      MenorahBake.patient = false;
     }
     if (want('strip')) {
       for (final size in const [Size(110, 52), Size(360, 110), Size(900, 110)]) {
@@ -338,10 +347,49 @@ void main() {
     }
   });
 
+  test('a new size shows at once and sharpens over the next frames', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    MenorahBake.patient = true;
+    addTearDown(() => MenorahBake.patient = false);
+    final prog = await ui.FragmentProgram.fromAsset('shaders/menorah.frag');
+    final s = MenorahScene(), f = SceneFrame.preview();
+    // Nothing is rastered here: only the order of the work is looked at.
+    void draw(Size size) {
+      s.step(f, size);
+      final sh = prog.fragmentShader();
+      setSceneUniforms(sh, size, f);
+      s.uniforms(sh, kSceneUniforms, f, size);
+      sh.dispose();
+    }
+
+    var frames = 0;
+    int untilSharp(Size size) {
+      frames = 0;
+      while (!s.sharp && frames++ < 200) {
+        draw(size);
+      }
+      return frames;
+    }
+
+    draw(const Size(600, 400));
+    expect(s.sharp, isFalse);
+    expect(untilSharp(const Size(600, 400)), inInclusiveRange(8, 60));
+    // Dragging the window's edge starts over each time, and only settles
+    // once it is let go.
+    for (var i = 0; i < 12; i++) {
+      draw(Size(610.0 + i * 7, 420));
+      expect(s.sharp, isFalse);
+    }
+    expect(untilSharp(const Size(687, 420)), lessThan(60));
+    // A small still card gets the real thing in its only frame.
+    draw(const Size(132, 132));
+    expect(s.sharp, isTrue);
+  });
+
   test('timing against other scenes', () async {
     if (Platform.environment['STARLOOM_TIMING'] == null) return;
     TestWidgetsFlutterBinding.ensureInitialized();
-    for (final id in const ['menorah', 'chrome', 'aurora', 'haze', 'warp', 'lava']) {
+    for (final id in Platform.environment['STARLOOM_TIMING']!.length > 1 ? Platform.environment['STARLOOM_TIMING']!.split(',') : const ['menorah', 'chrome', 'aurora', 'haze', 'warp', 'lava']) {
       final t = kSceneThemes.firstWhere((t) => t.id == id);
       final s = sceneFor(t)!(), f = SceneFrame.preview();
       s.step(f, pc);

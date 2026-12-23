@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import '../../theme/palette.dart';
 import '../scene.dart';
+import 'menorah_bake.dart';
 import 'menorah_dreidel.dart';
 import 'menorah_flames.dart';
 import 'menorah_fx.dart';
@@ -198,12 +199,14 @@ class MenorahScene extends Scene {
   static const int uniformCount = 20 + 36 + 8 + 48;
   final List<double> _u = List<double>.filled(uniformCount, 0);
 
-  ui.Image? _wall, _relief;
-  ui.Size _baked = ui.Size.zero;
+  final MenorahBake _room = MenorahBake();
+
+  /// The still parts of the picture are in place at full sharpness.
+  bool get sharp => _room.done;
+
   // The coins look the same at every size, so every copy of the scene
   // shares them.
   static ui.Image? _coins;
-  static ui.Image? _blank;
 
   /// Everything after the standard uniforms, for a render [target] pixels big.
   List<double> uniformValues(SceneFrame f, ui.Size target) {
@@ -267,37 +270,29 @@ class MenorahScene extends Scene {
     for (var k = 0; k < u.length; k++) {
       shader.setFloat(i + k, u[k].isFinite ? u[k] : 0);
     }
-    _bake(shader, i, size);
-    shader.setImageSampler(0, _wall!, filterQuality: ui.FilterQuality.low);
-    shader.setImageSampler(1, _relief!, filterQuality: ui.FilterQuality.low);
+    _coins ??= _bakeCoins(shader, i, size);
+    _room.bind(shader, i, size, _l, u);
     shader.setImageSampler(2, DreidelGlyphs.sheet, filterQuality: ui.FilterQuality.low);
   }
 
-  /// Draws the parts that never move, once for each size.
-  void _bake(ui.FragmentShader shader, int i, ui.Size size) {
-    if (_baked == size && _wall != null && _coins != null) return;
-    _blank ??= _paintOnce(null, const ui.Size(1, 1));
-    for (var s = 0; s < 3; s++) {
-      shader.setImageSampler(s, _blank!);
+  /// The gold coin at every tilt, once.
+  static ui.Image _bakeCoins(ui.FragmentShader shader, int i, ui.Size size) {
+    const to = ui.Size(MenorahGelt.cols * MenorahGelt.cell * 1.0, MenorahGelt.rows * MenorahGelt.cell * 1.0);
+    final blank = _paintOnce(null, const ui.Size(1, 1));
+    for (var s = 0; s < 4; s++) {
+      shader.setImageSampler(s, blank);
     }
-    ui.Image pass(double mode, ui.Size to) {
-      shader.setFloat(0, to.width);
-      shader.setFloat(1, to.height);
-      shader.setFloat(i + 8, mode);
-      return _paintOnce(shader, to);
-    }
-
-    _coins ??= pass(3, const ui.Size(MenorahGelt.cols * MenorahGelt.cell * 1.0, MenorahGelt.rows * MenorahGelt.cell * 1.0));
-    if (_baked != size || _wall == null) {
-      _wall?.dispose();
-      _relief?.dispose();
-      _wall = pass(1, size);
-      _relief = pass(2, size);
-      _baked = size;
-    }
-    shader.setFloat(0, size.width);
-    shader.setFloat(1, size.height);
-    shader.setFloat(i + 8, 0);
+    shader
+      ..setFloat(0, to.width)
+      ..setFloat(1, to.height)
+      ..setFloat(i + 8, 3);
+    final img = _paintOnce(shader, to);
+    shader
+      ..setFloat(0, size.width)
+      ..setFloat(1, size.height)
+      ..setFloat(i + 8, 0);
+    blank.dispose();
+    return img;
   }
 
   static ui.Image _paintOnce(ui.FragmentShader? shader, ui.Size size) {
