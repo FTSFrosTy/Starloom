@@ -40,16 +40,11 @@ void main() {
     }
   });
 
-  test('every scene keeps its shader where the trial looks for it', () {
-    for (final t in kSceneThemes) {
-      expect(sceneFor(t)!().shader, 'shaders/${t.id}.frag');
-    }
-  });
-
   group('a theme that never got drawn', () {
     setUp(() => ThemeTrial.enabled = true);
     tearDown(() {
       ThemeTrial.enabled = false;
+      ThemeTrial.drawn = SceneEngine.drawn;
       Clay.current = kMoonlit;
     });
 
@@ -79,9 +74,9 @@ void main() {
       void frames(int n) => tester.binding.platformDispatcher.onReportTimings!([
             for (var i = 0; i < n; i++) ui.FrameTiming(vsyncStart: 0, buildStart: 0, buildFinish: 1, rasterStart: 1, rasterFinish: 2, rasterFinishWallTime: 2),
           ]);
-      frames(20); // the page before it: the shader isn't there yet
+      frames(20); // the page before it: nothing of the scene is drawn yet
       expect((storage.files['prefs.json'] as Map)['themeOnTrial'], 'sleigh');
-      await tester.runAsync(() => SceneShaders.load('shaders/sleigh.frag'));
+      ThemeTrial.drawn = (id) => id == 'sleigh';
       await tester.pump(const Duration(seconds: 1));
       frames(8);
       expect((storage.files['prefs.json'] as Map).containsKey('themeOnTrial'), isFalse);
@@ -105,7 +100,7 @@ void main() {
       const zoom = 3.0;
       for (final t in kSceneThemes) {
         final scene = sceneFor(t)!();
-        final program = scene.shader == null ? null : await SceneShaders.load(scene.shader!);
+        final program = await SceneShaders.loadFor(scene);
         final f = SceneFrame.preview(), dt = f.dt;
         f.dt = 0;
         scene.step(f, size);

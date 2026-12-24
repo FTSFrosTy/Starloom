@@ -75,7 +75,7 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     final only = Platform.environment['SHOTS']?.split(',');
     final scale = double.parse(Platform.environment['SCALE'] ?? '1');
-    final prog = await ui.FragmentProgram.fromAsset('shaders/menorah.frag');
+    final prog = (await SceneShaders.loadFor(MenorahScene()))!;
     Directory(out).createSync(recursive: true);
     Future<void> shot(Rig r, String name) async {
       final size = r.size;

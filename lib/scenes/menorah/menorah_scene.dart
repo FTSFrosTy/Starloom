@@ -11,13 +11,14 @@ import 'menorah_flames.dart';
 import 'menorah_fx.dart';
 import 'menorah_gelt.dart';
 import 'menorah_layout.dart';
+import 'menorah_pens.dart';
 import 'menorah_story.dart';
 import 'menorah_strip.dart';
 import 'menorah_toys.dart';
 
 /// Festival of Lights: a silver and brass hanukkiah on a table of dark
 /// polished stone, before a stone arch that opens on the night
-/// (shaders/menorah.frag).
+/// (shaders/menorah*.frag).
 ///
 /// * Bands: the eight flames, bass on the left, air on the right. The
 ///   shamash in the middle is the kick.
@@ -82,6 +83,7 @@ class MenorahScene extends Scene {
       _placedWide = l.wide > 0.5;
       _l = l;
     }
+    if (_waiting) return;
     final play = f.play.clamp(0.0, 1.0);
     if (_first) {
       _first = false;
@@ -182,6 +184,17 @@ class MenorahScene extends Scene {
   final List<double> _u = List<double>.filled(uniformCount, 0);
 
   final MenorahBake _room = MenorahBake();
+  final MenorahPens _pens = MenorahPens();
+
+  @override
+  List<String> get parts => MenorahPens.assets;
+
+  /// The first time the theme is shown its shaders are met one by one
+  /// ([MenorahPens.warmUp]); the evening begins when there is something to see.
+  @override
+  bool get shaderReady => MenorahPens.warm;
+  bool get _waiting => !shaderReady && !MenorahPens.assets.any(SceneShaders.failed);
+
   ui.Size? _bakeAt;
   bool _wasSharp = false;
 
@@ -193,6 +206,10 @@ class MenorahScene extends Scene {
   @override
   bool prepare(ui.Size size, ui.Size target) {
     _bakeAt = target;
+    if (_waiting) {
+      _pens.warmUp();
+      return false;
+    }
     return !_room.started || _room.done;
   }
 
@@ -273,23 +290,36 @@ class MenorahScene extends Scene {
     final shape = size.width / math.max(1.0, size.height), was = _l.size.width / _l.size.height;
     if ((shape / was - 1).abs() > 0.012) _l = MenorahLayout(size);
     final u = uniformValues(f, size);
+    _pens
+      ..setFloat(0, size.width)
+      ..setFloat(1, size.height)
+      ..setFloat(2, f.time.isFinite ? f.time : 0);
     for (var k = 0; k < u.length; k++) {
-      shader.setFloat(i + k, u[k].isFinite ? u[k] : 0);
+      final v = u[k].isFinite ? u[k] : 0.0;
+      shader.setFloat(i + k, v);
+      _pens.setFloat(i + k, v);
     }
-    _room.bind(shader, i, size, _l, u, at: _bakeAt);
+    if (!MenorahPens.loaded) {
+      for (var k = 0; k < 4; k++) {
+        shader.setImageSampler(k, MenorahPens.blank);
+      }
+      return;
+    }
+    _room.bind(shader, _pens, i, size, _l, u, at: _bakeAt);
     shader.setImageSampler(2, DreidelGlyphs.sheet, filterQuality: ui.FilterQuality.low);
+    _pens.setPicture(2, DreidelGlyphs.sheet);
     if (_room.done != _wasSharp) {
       // What hides the coins behind the hanukkiah follows its sharp picture.
       _wasSharp = _room.done;
       if (_wasSharp) toys.rebake();
     }
-    toys.render(shader, i, u, size, _l);
+    toys.render(_pens, i, u, size, _l);
   }
 
   // ---- the canvas ---------------------------------------------------------
   @override
   void paintFront(ui.Canvas canvas, ui.Size size, SceneFrame f, StarTheme theme) {
-    if (size.isEmpty) return;
+    if (size.isEmpty || _waiting) return;
     if (_l.size != size) _l = MenorahLayout(size);
     final light = (story.power / (MenorahFlames.count * 0.95)).clamp(0.0, 1.6);
     toys.paint(canvas, _l, f, fx, light);

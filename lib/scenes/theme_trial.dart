@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/scheduler.dart';
 
-import 'scene.dart' show SceneShaders;
+import 'scene.dart' show SceneEngine;
 
 /// Watches a scene theme that was just picked until the graphics card has
 /// really drawn it.
@@ -21,6 +21,9 @@ class ThemeTrial {
   /// Tests have no graphics card to wait for.
   static bool enabled = !Platform.environment.containsKey('FLUTTER_TEST');
 
+  /// Whether a scene was handed to the graphics thread (tests replace it).
+  static bool Function(String id) drawn = SceneEngine.drawn;
+
   final String themeId;
   final void Function() onProven;
 
@@ -29,12 +32,10 @@ class ThemeTrial {
   bool _over = false;
   int _drawn = 0;
 
-  String get _shader => 'shaders/$themeId.frag';
-
   void _check() {
-    // Only frames after the shader arrived count. They are asked for, since
+    // Only frames after the scene was drawn count. They are asked for, since
     // a scene may be standing still (Reduce motion).
-    if (SceneShaders.ready(_shader) == null && !SceneShaders.failed(_shader)) return;
+    if (!drawn(themeId)) return;
     _asked = true;
     SchedulerBinding.instance.scheduleFrame();
   }

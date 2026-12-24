@@ -147,6 +147,13 @@ abstract class Scene {
   /// cropped, so [step], [paintBack] and [paintFront] always get one size.
   bool get interactive => false;
 
+  /// More shaders the scene draws with. They are loaded before [shader] is
+  /// used, and without one of them the scene goes without its shader.
+  List<String> get parts => const [];
+
+  /// False: don't draw the shader yet ([prepare] is still at it).
+  bool get shaderReady => true;
+
   /// Extra uniforms after the standard ones, from float index [i].
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, Size size) {}
 
@@ -254,6 +261,13 @@ class SceneShaders {
   /// Tried, and it can't be had.
   static bool failed(String asset) => _ready.containsKey(asset) && _ready[asset] == null;
 
+  /// The scene's shader with everything else it needs, or null.
+  static Future<ui.FragmentProgram?> loadFor(Scene scene) async {
+    if (scene.shader == null) return null;
+    final all = await Future.wait([for (final a in scene.parts) load(a), load(scene.shader!)]);
+    return all.contains(null) ? null : all.last;
+  }
+
   static Future<ui.FragmentProgram?> load(String asset) {
     if (_ready.containsKey(asset)) return Future.value(_ready[asset]);
     return _loading[asset] ??= ui.FragmentProgram.fromAsset(asset).then<ui.FragmentProgram?>((p) => p, onError: (Object e) {
@@ -291,7 +305,7 @@ class SceneEngine {
     _ticker = Ticker(_tick, debugLabel: 'scene ${scene.id}');
     StopMotion.instance.onScreen.addListener(_update);
     if (scene.shader != null) {
-      SceneShaders.load(scene.shader!).then((p) {
+      SceneShaders.loadFor(scene).then((p) {
         _program = p;
         _loaded = true;
         _update();
@@ -305,11 +319,17 @@ class SceneEngine {
 
   static final Map<String, SceneEngine> _engines = {};
 
-  /// The shared engine for [scene]'s id (made on first use).
   /// The scenes set up so far (tests).
   @visibleForTesting
   static Iterable<String> get made => _engines.keys;
 
+  /// Has the scene [id] been drawn, as far as it can be?
+  static bool drawn(String id) {
+    final e = _engines[id];
+    return e != null && e._loaded && (e.image != null || e._program == null);
+  }
+
+  /// The shared engine for [scene]'s id (made on first use).
   static SceneEngine of(Scene Function() make, String id) => _engines[id] ??= SceneEngine(make());
 
   final Scene scene;
@@ -590,7 +610,7 @@ class SceneEngine {
   /// Renders the shader into [image] at a reduced size.
   void _render() {
     final prog = _program;
-    if (prog == null || _size.isEmpty) return;
+    if (prog == null || _size.isEmpty || !scene.shaderReady) return;
     final target = _target(scene.interactive ? quality.scale : 1);
     final w = target.width.round(), h = target.height.round();
     final sh = prog.fragmentShader();

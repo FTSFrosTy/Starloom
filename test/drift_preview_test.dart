@@ -149,7 +149,7 @@ void main() {
         for (final a in ['round_0', 'round_1', 'round_2', 'pill_0', 'pill_1', 'pill_2', 'panel']) {
           await precacheImage(AssetImage('assets/clay/$a.png'), c);
         }
-        await SceneShaders.load('shaders/$theme.frag');
+        await SceneShaders.loadFor(sceneFor(kThemes.firstWhere((t) => t.id == theme))!());
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pump(const Duration(milliseconds: 600));

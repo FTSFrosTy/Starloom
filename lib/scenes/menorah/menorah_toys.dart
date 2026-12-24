@@ -8,6 +8,7 @@ import 'menorah_flames.dart';
 import 'menorah_fx.dart';
 import 'menorah_gelt.dart';
 import 'menorah_layout.dart';
+import 'menorah_pens.dart';
 import 'menorah_story.dart';
 
 /// Everything on the table one can play with: four dreidels, the gelt, a
@@ -321,9 +322,7 @@ class MenorahToys {
 
   /// One toy's square covers this many of its own sizes.
   static const double _span = 2.5, _stillSpan = 2.9;
-  // The shader's modes that are the toys', and where its uToy sits among
-  // the scene's own uniforms.
-  static const double _mCoins = 3, _mSheet = 6, _mStill = 7, _mCut = 8;
+  // Where the shaders' uToy sits among the scene's own uniforms.
   static const int _toy = 120;
   static const double _sd = 0.36, _cd = 0.933; // shader: SD, CD
   static const ui.Rect _cutBox = ui.Rect.fromLTRB(-5.0, -0.6, 5.0, 7.6);
@@ -352,18 +351,17 @@ class MenorahToys {
 
   static double get _dpr => (ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1).clamp(1.0, 3.0);
 
-  /// Draws the toys' own pictures with the scene's [shader], whose extra
-  /// uniforms (values [u]) start at float [i]; leaves it as it was.
-  void render(ui.FragmentShader shader, int i, List<double> u, ui.Size target, MenorahLayout l) {
-    ui.Image pass(double mode, int w, int h, {double cell = 0, double unit = 0}) {
-      shader
+  /// Draws the toys' own pictures with [pens], whose extra uniforms (values
+  /// [u]) start at float [i]. The numbers are left changed.
+  void render(MenorahPens pens, int i, List<double> u, ui.Size target, MenorahLayout l) {
+    ui.Image pass(MenorahPen pen, int w, int h, {double cell = 0, double unit = 0}) {
+      pens
         ..setFloat(0, w.toDouble())
         ..setFloat(1, h.toDouble())
-        ..setFloat(i + 8, mode)
         ..setFloat(i + _toy, cell)
         ..setFloat(i + _toy + 1, unit);
       final rec = ui.PictureRecorder();
-      ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = shader);
+      ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = pens.take(pen));
       final pic = rec.endRecording();
       final img = pic.toImageSync(w, h);
       pic.dispose();
@@ -371,11 +369,11 @@ class MenorahToys {
     }
 
     final dpr = math.max(_dpr, target.width / l.size.width);
-    _coins ??= pass(_mCoins, MenorahGelt.cell * 8, MenorahGelt.cell * 8);
+    _coins ??= pass(MenorahPen.coins, MenorahGelt.cell * 8, MenorahGelt.cell * 8);
     if (_still == null || _bakedFor != l.size || _bakedAt != dpr) {
       _bakedFor = l.size;
       _bakedAt = dpr;
-      _bakeStill(shader, i, u, pass, l, dpr);
+      _bakeStill(pens, i, u, pass, l, dpr);
     }
 
     // One scale for the whole sheet, in steps, so that what lies still can
@@ -396,13 +394,12 @@ class MenorahToys {
       any |= _fresh[k];
     }
     if (any) {
-      shader
+      pens
         ..setFloat(0, c * 4)
         ..setFloat(1, c * 1.5)
-        ..setFloat(i + 8, _mSheet)
         ..setFloat(i + _toy, c.toDouble())
         ..setFloat(i + _toy + 1, unit);
-      final paint = ui.Paint()..shader = shader;
+      final paint = ui.Paint()..shader = pens.take(MenorahPen.dreidel);
       final rec = ui.PictureRecorder();
       final canvas = ui.Canvas(rec);
       for (var k = 0; k < out; k++) {
@@ -436,12 +433,6 @@ class MenorahToys {
       _cell = c.toDouble();
       _scale = biggest;
     }
-    shader
-      ..setFloat(0, target.width)
-      ..setFloat(1, target.height)
-      ..setFloat(i + 8, u[8])
-      ..setFloat(i + _toy, 0)
-      ..setFloat(i + _toy + 1, 0);
   }
 
   /// A close outline round one dreidel on its square of the sheet, so that
@@ -482,10 +473,10 @@ class MenorahToys {
 
   /// The jug and the plate, drawn once with every candle burning evenly,
   /// and the shape behind which falling gelt is hidden.
-  void _bakeStill(ui.FragmentShader shader, int i, List<double> u, ui.Image Function(double, int, int, {double cell, double unit}) pass, MenorahLayout l, double dpr) {
+  void _bakeStill(MenorahPens pens, int i, List<double> u, ui.Image Function(MenorahPen, int, int, {double cell, double unit}) pass, MenorahLayout l, double dpr) {
     void put(int k, List<double> v) {
       for (var n = 0; n < v.length; n++) {
-        shader.setFloat(i + k + n, v[n]);
+        pens.setFloat(i + k + n, v[n]);
       }
     }
 
@@ -493,7 +484,7 @@ class MenorahToys {
     final cs = (l.s * dpr).clamp(4.0, 90.0), w = math.max(8, (_cutBox.width * cs).round()), h = math.max(8, (_cutBox.height * cs).round());
     put(0, [-_cutBox.left * cs, _cutBox.bottom * cs, cs]);
     _cut?.dispose();
-    _cut = pass(_mCut, w, h);
+    _cut = pass(MenorahPen.cutout, w, h);
 
     put(9, const [1.0]);
     put(20, [for (var k = 0; k < 9; k++) ...const [0.85, 0.0, 1.0, 0.0]]);
@@ -502,7 +493,7 @@ class MenorahToys {
     put(64, [a.x, a.y, 0, a.size]);
     put(76, [b.x, b.y, 0, b.size]);
     final c = (_stillSpan * math.max(a.size, b.size) * l.s * dpr).clamp(48.0, 560.0).roundToDouble();
-    final raw = pass(_mStill, (c * 2).round(), (c * 1.6).round(), cell: c, unit: c / _stillSpan);
+    final raw = pass(MenorahPen.still, (c * 2).round(), (c * 1.6).round(), cell: c, unit: c / _stillSpan);
     // What stands behind the hanukkiah is cut once and for all.
     final rec = ui.PictureRecorder();
     final canvas = ui.Canvas(rec)..drawImage(raw, ui.Offset.zero, ui.Paint());

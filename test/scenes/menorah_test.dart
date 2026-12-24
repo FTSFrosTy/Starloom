@@ -68,7 +68,7 @@ void main() {
     if (out == null) return;
     TestWidgetsFlutterBinding.ensureInitialized();
     final only = Platform.environment['SHOTS']?.split(',');
-    final prog = await ui.FragmentProgram.fromAsset('shaders/menorah.frag');
+    final prog = (await SceneShaders.loadFor(MenorahScene()))!;
     Directory(out).createSync(recursive: true);
     Future<void> shot(MenorahScene s, SceneFrame f, Size size, String name, {double dpr = 1}) async {
       final rec = ui.PictureRecorder();
@@ -536,7 +536,7 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     MenorahBake.patient = true;
     addTearDown(() => MenorahBake.patient = false);
-    final prog = await ui.FragmentProgram.fromAsset('shaders/menorah.frag');
+    final prog = (await SceneShaders.loadFor(MenorahScene()))!;
     final s = MenorahScene(), f = SceneFrame.preview();
     // Nothing is rastered here: only the order of the work is looked at.
     void draw(Size size) {
@@ -571,6 +571,28 @@ void main() {
     expect(s.sharp, isTrue);
   });
 
+  testWidgets('the first time, its shaders are drawn one by one before anything shows', (tester) async {
+    await tester.runAsync(() async {
+      scenesAtOnce = false;
+      final s = MenorahScene(), f = SceneFrame.preview();
+      expect(await SceneShaders.loadFor(s), isNotNull);
+      expect(s.shaderReady, isFalse);
+      var frames = 0;
+      while (!s.shaderReady) {
+        expect(frames++, lessThan(2000));
+        s.step(f, pc);
+        expect(s.prepare(pc, pc), isFalse);
+        await Future<void>.delayed(const Duration(milliseconds: 4));
+      }
+      expect(frames, greaterThanOrEqualTo(8));
+      // The evening waited.
+      expect(s.layout.size, pc);
+      s.step(f, pc);
+      expect(s.prepare(pc, pc), isTrue, reason: 'nothing left to wait for but the first drawing');
+    });
+    addTearDown(() => scenesAtOnce = true);
+  });
+
   test('timing against other scenes', () async {
     if (Platform.environment['STARLOOM_TIMING'] == null) return;
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -578,7 +600,7 @@ void main() {
       final t = kSceneThemes.firstWhere((t) => t.id == id);
       final s = sceneFor(t)!(), f = SceneFrame.preview();
       s.step(f, pc);
-      final prog = await ui.FragmentProgram.fromAsset('shaders/$id.frag');
+      final prog = (await SceneShaders.loadFor(s))!;
       const target = Size(1400, 900);
       Future<void> once() async {
         final sh = prog.fragmentShader();

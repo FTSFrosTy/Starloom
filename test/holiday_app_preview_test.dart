@@ -180,8 +180,7 @@ void main() {
       for (final t in kHolidayThemes.where((t) => only == null || t.id == only)) {
         await tester.runAsync(() => app.prefs.setTheme(t.id));
         await tester.pump(const Duration(milliseconds: 100));
-        final shader = sceneFor(t)!().shader;
-        if (shader != null) await tester.runAsync(() => SceneShaders.load(shader));
+        await tester.runAsync(() => SceneShaders.loadFor(sceneFor(t)!()));
         await tester.pump(const Duration(milliseconds: 300));
         await shoot(t, 'home');
         openNowPlaying(tester.element(find.byType(HomeShell)));

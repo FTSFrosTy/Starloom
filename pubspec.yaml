@@ -52,6 +52,14 @@ flutter:
     - shaders/frostpane.frag
     - shaders/evergreen.frag
     - shaders/menorah.frag
+    - shaders/menorah_colour.frag
+    - shaders/menorah_relief.frag
+    - shaders/menorah_coins.frag
+    - shaders/menorah_height.frag
+    - shaders/menorah_silver.frag
+    - shaders/menorah_dreidel.frag
+    - shaders/menorah_still.frag
+    - shaders/menorah_cutout.frag
     - shaders/snowglobe.frag
     - shaders/sleigh.frag
     - shaders/sleigh_sky.frag

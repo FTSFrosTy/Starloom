@@ -4,10 +4,11 @@ import 'dart:ui' as ui;
 
 import '../../widgets/clay.dart' show StopMotion;
 import 'menorah_layout.dart';
+import 'menorah_pens.dart';
 import 'menorah_town.dart';
 
-/// The pictures of everything that never moves, drawn once per size by the
-/// scene's own shader (its uMode) for the live frames to look up:
+/// The pictures of everything that never moves, drawn once per size by
+/// shaders of their own (MenorahPens) for the live frames to look up:
 ///
 /// * [_wall]: the stone, the sky and town, the table's marble.
 /// * [_relief]: how each group of candles lights the stone, its shadows
@@ -21,8 +22,8 @@ class MenorahBake {
   /// as do small pictures and scenes that stand still.
   static bool patient = !Platform.environment.containsKey('FLUTTER_TEST');
 
-  // The shader's modes and samplers.
-  static const double _colour = 1, _light = 2, _height = 4, _metal = 5;
+  // The shaders and their samplers.
+  static const MenorahPen _colour = MenorahPen.colour, _light = MenorahPen.relief, _height = MenorahPen.height, _metal = MenorahPen.silver;
   static const int _sWall = 0, _sRelief = 1, _sGlyph = 2, _sSilver = 3;
 
   /// The hanukkiah's sheet: three by two pictures of 9.5 x 6.2 candle gaps.
@@ -36,9 +37,8 @@ class MenorahBake {
   int _next = 0;
   bool _atOnce = false;
 
-  late ui.FragmentShader _sh;
+  late MenorahPens _pens;
   late int _i;
-  ui.Image? _blank;
   final List<double> _made = List<double>.filled(12, 0);
 
   /// Whether the sharp pictures for the last size are in place.
@@ -57,10 +57,10 @@ class MenorahBake {
 
   bool get done => _wall != null && _next >= _todo.length && _calm < 0;
 
-  /// Hands the pictures for a frame [frame] pixels big to [shader], whose own
-  /// uniforms ([live], from float [i] on) are already set. The pictures are
+  /// Hands the pictures for a frame [frame] pixels big to [shader]. The scene's
+  /// own uniforms ([live], from float [i] on) are already set in [pens]. The pictures are
   /// made for frames of size [at], when it has the same shape.
-  void bind(ui.FragmentShader shader, int i, ui.Size frame, MenorahLayout l, List<double> live, {ui.Size? at}) {
+  void bind(ui.FragmentShader shader, MenorahPens pens, int i, ui.Size frame, MenorahLayout l, List<double> live, {ui.Size? at}) {
     var size = frame;
     final u = _made..setRange(0, 12, live);
     if (at != null && !at.isEmpty && (at.aspectRatio / frame.aspectRatio - 1).abs() < 0.012) {
@@ -69,7 +69,7 @@ class MenorahBake {
       u[1] *= at.height / frame.height;
       u[2] *= at.width / frame.width;
     }
-    _sh = shader;
+    _pens = pens;
     _i = i;
     var touched = false;
     if (size != _size) {
@@ -103,16 +103,17 @@ class MenorahBake {
       if (_next == _todo.length) _drop();
     }
     if (touched) {
-      shader.setFloat(0, frame.width);
-      shader.setFloat(1, frame.height);
+      pens
+        ..setFloat(0, frame.width)
+        ..setFloat(1, frame.height);
       for (var k = 0; k < 3; k++) {
-        shader.setFloat(i + k, live[k]);
+        pens.setFloat(i + k, live[k]);
       }
-      shader.setFloat(i + 8, 0);
     }
-    shader.setImageSampler(_sWall, _wall!, filterQuality: ui.FilterQuality.low);
-    shader.setImageSampler(_sRelief, _relief!, filterQuality: ui.FilterQuality.low);
-    shader.setImageSampler(_sSilver, _silver!, filterQuality: ui.FilterQuality.low);
+    for (final (at, img) in [(_sWall, _wall!), (_sRelief, _relief!), (_sSilver, _silver!)]) {
+      shader.setImageSampler(at, img, filterQuality: ui.FilterQuality.low);
+      pens.setPicture(at, img);
+    }
   }
 
   // ---- the work -----------------------------------------------------------
@@ -194,24 +195,22 @@ class MenorahBake {
   }
 
   /// Adds strip [k] of [n] of one picture to [before], which it replaces.
-  ui.Image _tile(ui.Image? before, ui.Size to, double mode, int k, int n, List<double> u) {
-    _blank ??= _paint(1, 1, (c) => c.drawColor(const ui.Color(0xFF000000), ui.BlendMode.src));
+  ui.Image _tile(ui.Image? before, ui.Size to, MenorahPen pen, int k, int n, List<double> u) {
     final scale = to.width / _size.width;
-    _sh
+    _pens
       ..setFloat(0, to.width)
       ..setFloat(1, to.height)
-      ..setFloat(_i + 8, mode)
-      ..setImageSampler(_sWall, _blank!)
-      ..setImageSampler(_sRelief, mode == _height || mode == _metal ? _blank! : _h!)
-      ..setImageSampler(_sGlyph, _blank!)
-      ..setImageSampler(_sSilver, _blank!);
+      ..setPicture(_sWall, null)
+      ..setPicture(_sRelief, pen == _height || pen == _metal ? null : _h!)
+      ..setPicture(_sGlyph, null)
+      ..setPicture(_sSilver, null);
     for (var j = 0; j < 3; j++) {
-      _sh.setFloat(_i + j, u[j] * scale);
+      _pens.setFloat(_i + j, u[j] * scale);
     }
     final w = to.width.toInt(), h = to.height.toInt();
     final y0 = (h * k / n).floorToDouble(), y1 = (h * (k + 1) / n).floorToDouble();
     final p = ui.Paint()
-      ..shader = _sh
+      ..shader = _pens.take(pen)
       ..blendMode = ui.BlendMode.src;
     final img = _paint(w, h, (c) {
       if (before != null) c.drawImage(before, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);

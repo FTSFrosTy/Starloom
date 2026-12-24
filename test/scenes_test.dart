@@ -114,7 +114,8 @@ void main() {
         final scene = sceneFor(t)!();
         ui.FragmentProgram? program;
         if (scene.shader != null) {
-          program = await ui.FragmentProgram.fromAsset(scene.shader!);
+          program = await SceneShaders.loadFor(scene);
+          expect(program, isNotNull);
         }
         for (final (name, size) in const [('phone', Size(390, 844)), ('pc', Size(1400, 900)), ('card', Size(132, 132))]) {
           for (final (moment, secs) in const [('verse', 4.0), ('drop', 11.0)]) {
