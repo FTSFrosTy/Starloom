@@ -183,6 +183,21 @@ class PlayerService extends ChangeNotifier {
     ));
   }
 
+  /// Repeat-one belongs to the song you turned it on for. Moving to another
+  /// song (any skip, media key or new list) turns it off, so the next song
+  /// doesn't loop as well. Repeat all stays.
+  void _endRepeatOne() {
+    // A party puts your saved repeat setting back when you leave.
+    if (_loopBeforeParty == Loop.file) _loopBeforeParty = Loop.off;
+    if (loop != Loop.file) return;
+    loop = Loop.off;
+    onModesChanged?.call(shuffle, loop);
+    player.setLoop(loop).ignore();
+  }
+
+  @visibleForTesting
+  void debugOnPlaylist(Playlist pl) => _onPlaylist(pl);
+
   void _onPlaylist(Playlist pl) {
     if (_bulk > 0) return;
     // One queue row per mpv playlist entry, so a row's number is the
@@ -222,6 +237,9 @@ class PlayerService extends ChangeNotifier {
     );
     final now = current?.id;
     if (now != null && now != before) {
+      // Repeat-one never moves on by itself, so this was a skip. Putting
+      // a saved queue back isn't one.
+      if (before != null && !inParty && !_restoring) _endRepeatOne();
       if (sleepAfterSong && before != null) {
         sleepAfterSong = false;
         _sleepWatch?.cancel();
@@ -274,6 +292,9 @@ class PlayerService extends ChangeNotifier {
   String? _restoredId;
   String? _uncounted;
 
+  /// [restoreQueue] is loading; mpv may pass through other rows on the way.
+  bool _restoring = false;
+
   /// Replace the queue with [songs] and start at [start]. With shuffle on,
   /// that song plays first and the rest come in random order; turning
   /// shuffle off later puts the list back in order.
@@ -283,6 +304,7 @@ class PlayerService extends ChangeNotifier {
   Future<void> playSongs(List<Song> songs, int start, {bool shuffled = false, String? from}) async {
     if (songs.isEmpty) return;
     // Picking your own music takes you out of a party.
+    _endRepeatOne();
     partyGuest?.leave();
     playingFrom = from;
     if (shuffled && !shuffle) {
@@ -307,10 +329,15 @@ class PlayerService extends ChangeNotifier {
     final at = index.clamp(0, songs.length - 1);
     _restoredId = songs[at].id;
     _opens++;
-    await player.openAll(songs.map(_media).toList(), index: at, play: false);
-    // The file has to be open before mpv can seek in it.
-    for (var i = 0; i < 40 && duration == Duration.zero; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    _restoring = true;
+    try {
+      await player.openAll(songs.map(_media).toList(), index: at, play: false);
+      // The file has to be open before mpv can seek in it.
+      for (var i = 0; i < 40 && duration == Duration.zero; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    } finally {
+      _restoring = false;
     }
     if (position > const Duration(seconds: 1)) await player.seek(position);
     // Only songs after the current one can be "queued next".
