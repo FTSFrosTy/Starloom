@@ -16,11 +16,15 @@ concurrency:
 
 jobs:
   test:
-    name: Unit tests
+    name: Unit tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # The scene/theme tests draw shaders in software: ~30 min with every
-    # feature and the holiday themes together.
-    timeout-minutes: 60
+    # The scene/theme tests draw shaders in software: ~30 min in one go
+    # with every feature, so the suite runs as 3 parallel shards.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -31,7 +35,7 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Run tests
-        run: flutter test
+        run: flutter test --total-shards 3 --shard-index ${{ matrix.shard }}
 
   # Runs alongside the tests (not after them); the release still waits for both.
   windows:
