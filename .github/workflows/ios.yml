@@ -142,3 +142,34 @@ jobs:
           PY
           gh release edit latest --notes-file body.md
           grep -E '^(Build|iPhone app)' body.md
+
+  # Branch builds: the .ipa on its own pre-release (test-iphone-<branch>),
+  # a plain download that needs no GitHub sign-in. Never touches `latest`.
+  test-publish:
+    name: Put the .ipa on a test pre-release
+    needs: ios
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ios-test-release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Starloom-iPhone
+          path: out
+      - name: Publish test-iphone-${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="test-iphone-${GITHUB_REF_NAME//\//-}"
+          ls -lh out
+          sha256sum out/Starloom.ipa out/Starloom-SideStore.ipa
+          gh release delete "$tag" --yes --cleanup-tag || true
+          gh release create "$tag" out/Starloom.ipa out/Starloom-SideStore.ipa \
+            --title "Test iPhone build: ${GITHUB_REF_NAME} (build ${{ needs.ios.outputs.build }})" \
+            --notes "For trying the ${GITHUB_REF_NAME} branch on an iPhone. Not the normal download. Commit ${GITHUB_SHA::7}." \
+            --target "$GITHUB_SHA" --prerelease --latest=false
