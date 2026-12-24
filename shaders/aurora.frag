@@ -47,11 +47,15 @@ float vnoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash12(i);
-  float b = hash12(i + vec2(1.0, 0.0));
-  float c = hash12(i + vec2(0.0, 1.0));
-  float d = hash12(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  // hash12() of the four corners at once.
+  vec4 x = fract((i.x + vec4(0.0, 1.0, 0.0, 1.0)) * 0.1031);
+  vec4 y = fract((i.y + vec4(0.0, 0.0, 1.0, 1.0)) * 0.1031);
+  vec4 xx = x + 33.33, yy = y + 33.33;
+  vec4 s = vec4(dot(vec3(x.x, y.x, x.x), vec3(yy.x, xx.x, xx.x)), dot(vec3(x.y, y.y, x.y), vec3(yy.y, xx.y, xx.y)),
+      dot(vec3(x.z, y.z, x.z), vec3(yy.z, xx.z, xx.z)), dot(vec3(x.w, y.w, x.w), vec3(yy.w, xx.w, xx.w)));
+  vec4 h = fract(((x + s) + (y + s)) * (x + s));
+  h.xy = mix(h.xz, h.yw, u.x);
+  return mix(h.x, h.y, u.y);
 }
 
 float fbm3(vec2 p) {
@@ -220,15 +224,18 @@ vec3 aurora(vec2 q, float A, float ySign, float fine, float band, float rip) {
   float nm = fine < 0.0 ? 7.0 : 8.0 + 2.0 * hq;
 
   vec3 L = vec3(0.0);
-  // Far away, low over the mountains.
-  // (Its reflection is a thin line hidden under the far shore: skipped.)
-  if (fine >= 0.0) {
-    L += curtain(X, Y, vec4(11.0, 1.05, 1.0, 2.6), vec4(0.33, 0.9, 0.9, 4.7), vec4(0.42, 0.12, rd * 0.5, 0.5), rip * 0.5, band, nf, 0.0);
+  // Three curtains, one call in a loop (Direct3D's shader compiler pastes in
+  // every call, and one per curtain froze the app for seconds on Windows):
+  // far away, low over the mountains (its reflection is a thin line hidden
+  // under the far shore: skipped), behind, and the main curtain.
+  for (int i = 0; i < 3; i++) {
+    if (i == 0 && fine < 0.0) continue;
+    vec4 geo = i == 0 ? vec4(11.0, 1.05, 1.0, 2.6) : (i == 1 ? vec4(6.0, 1.15, 1.4, 1.8) : vec4(3.2, 1.15, 1.6, 1.3));
+    vec4 shape = i == 0 ? vec4(0.33, 0.9, 0.9, 4.7) : (i == 1 ? vec4(0.5, 0.6, 1.35, 2.3) : vec4(0.75, 0.45, 1.9, 0.0));
+    vec4 look = i == 0 ? vec4(0.42, 0.12, rd * 0.5, 0.5) : (i == 1 ? vec4(0.58, 0.06, rd * 0.75, 0.8) : vec4(1.05, 0.0, rd, 1.0));
+    L += curtain(X, Y, geo, shape, look, rip * (i == 0 ? 0.5 : (i == 1 ? 0.7 : 1.0)), band,
+        i == 0 ? nf : nm, i == 0 ? 0.0 : (i == 1 ? min(fine, 0.0) : fine));
   }
-  // Behind.
-  L += curtain(X, Y, vec4(6.0, 1.15, 1.4, 1.8), vec4(0.5, 0.6, 1.35, 2.3), vec4(0.58, 0.06, rd * 0.75, 0.8), rip * 0.7, band, nm, min(fine, 0.0));
-  // The main curtain.
-  L += curtain(X, Y, vec4(3.2, 1.15, 1.6, 1.3), vec4(0.75, 0.45, 1.9, 0.0), vec4(1.05, 0.0, rd, 1.0), rip, band, nm, fine);
   // Under the corona the curtains step back a little.
   return L * (1.0 - 0.3 * uLook3.x * max(ySign, 0.0));
 }
@@ -296,8 +303,26 @@ void main() {
   float bandX = bandAt(x01);
   float ripX = ripple(x01);
 
+  // The aurora, above the horizon or mirrored in polished ice: sharp at the
+  // far shore, rougher and streaked toward us.
+  bool sky = q.y >= hz;
+  float ld = hz - q.y;
+  float near = clamp(ld / max(hz, 0.05), 0.0, 1.0);
+  // Ground-plane coordinates for perspective textures.
+  float z = 0.22 / (max(ld, 0.0) + 0.012);
+  vec2 pl = vec2((q.x - 0.5 * A) * z, z);
+  float n1 = 0.0;
+  vec2 rq = q;
+  if (!sky) {
+    n1 = vnoise(vec2(pl.x * 2.2, pl.y * 7.0));
+    float wob = (n1 - 0.5) * (0.003 + 0.022 * near);
+    float smear = (vnoise(vec2(q.x * 60.0, pl.y * 2.0)) - 0.5) * 0.03 * near;
+    rq += vec2(wob, smear);
+  }
+  vec3 aur = aurora(rq, A, sky ? 1.0 : -1.0, sky ? 1.0 : -1.0, bandX, ripX);
+
   vec3 c;
-  if (q.y >= hz) {
+  if (sky) {
     // ---- sky ----
     float k = clamp((q.y - hz) / S, 0.0, 1.0);
     vec3 horizon = vec3(0.03, 0.07, 0.11);
@@ -356,26 +381,16 @@ void main() {
     // Snowfall: a soft overcast haze, lit faintly by the aurora.
     c = mix(c, vec3(0.04, 0.06, 0.09) + auroraAmb * 0.025 * glow, snowK * 0.22 * smoothstep(0.0, 0.6, k + 0.2));
 
-    c += aurora(q, A, 1.0, 1.0, bandX, ripX);
+    c += aur;
     if (uLook3.x > 0.01) c += corona(q, A, hz, bandX, ripX);
   } else {
     // ---- black ice ----
-    float ld = hz - q.y;
-    float near = clamp(ld / max(hz, 0.05), 0.0, 1.0);
-    // Ground-plane coordinates for perspective textures.
-    float z = 0.22 / (ld + 0.012);
-    vec2 pl = vec2((q.x - 0.5 * A) * z, z);
     float far = clamp(z / 18.0, 0.0, 1.0);
 
-    // The sky mirrored in polished ice: sharp at the far shore, rougher
-    // and streaked toward us.
-    float n1 = vnoise(vec2(pl.x * 2.2, pl.y * 7.0));
-    float wob = (n1 - 0.5) * (0.003 + 0.022 * near);
-    float smear = (vnoise(vec2(q.x * 60.0, pl.y * 2.0)) - 0.5) * 0.03 * near;
-    vec2 rq = vec2(q.x + wob, q.y + smear);
+    // The sky mirrored in it.
     float k = clamp(ld / S, 0.0, 1.0);
     vec3 skyR = mix(vec3(0.028, 0.06, 0.098), vec3(0.01, 0.024, 0.055), smoothstep(0.0, 0.5, k));
-    vec3 refl = skyR + aurora(rq, A, -1.0, -1.0, bandX, ripX) * 0.62;
+    vec3 refl = skyR + aur * 0.62;
     if (uLook3.z > 0.001) {
       vec2 mq = vec2(uLook4.x, 2.0 * hz - uLook4.y);
       vec2 dq = (rq - mq) * vec2(1.0, 0.45);

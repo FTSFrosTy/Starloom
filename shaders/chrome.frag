@@ -297,18 +297,15 @@ vec3 studio(vec3 r, float b, float direct) {
   return c;
 }
 
-// The colour of the chrome at pos (normal n, seen along rd from t away,
-// its reflection blurred by blur).
-vec3 shade(vec3 pos, vec3 n, vec3 rd, float t, float blur, float fw) {
+// v, no lower than y.
+vec3 keepUp(vec3 v, float y) { return vec3(v.x, max(v.y, y), v.z); }
+
+// The colour of the chrome at pos (normal n, seen along rd, one pixel
+// being fw wide there) reflecting env of the studio.
+vec3 shade(vec3 pos, vec3 n, vec3 rd, float fw, vec3 env) {
   float spike = uFx.x;
   float R = crownRadius();
-  vec3 v = -rd;
-  vec3 r = reflect(rd, n);
-  // Reflections from just under the horizon would look into the pool
-  // itself: keep them on the horizon line.
-  r.y = max(r.y, -0.02);
-  float ndv = clamp(dot(n, v), 0.0, 1.0);
-  vec3 env = studio(r, blur, 0.85 * clamp((1.0 - uFx2.w) * 1.08, 0.0, 1.0));
+  float ndv = clamp(-dot(n, rd), 0.0, 1.0);
   // Polished chrome: bright everywhere, a touch brighter at grazing angles.
   float fres = 0.62 + 0.38 * pow(1.0 - ndv, 4.0);
   vec3 col = env * vec3(0.86, 0.9, 0.98) * fres;
@@ -343,11 +340,6 @@ vec3 shade(vec3 pos, vec3 n, vec3 rd, float t, float blur, float fw) {
     star = star * star + 0.5 * max(0.0, 1.0 - abs(gf.x) * 14.0) * max(0.0, 1.0 - abs(gf.y) * 2.2) + 0.5 * max(0.0, 1.0 - abs(gf.y) * 14.0) * max(0.0, 1.0 - abs(gf.x) * 2.2);
     col += vec3(0.9, 0.97, 1.0) * star * step(0.93, g) * gVis * smoothstep(0.25, 1.0, lum) * 1.6;
   }
-  // Distance haze into the horizon.
-  float fog = 1.0 - exp(-max(0.0, t - 6.0) * 0.045);
-  if (fog > 0.001) {
-    col = mix(col, studio(normalize(vec3(rd.x, 0.02, rd.z)), blur, 0.0) * 0.7, fog);
-  }
   return col;
 }
 
@@ -361,10 +353,16 @@ vec3 dropRad(vec4 s, float k) {
   return s.w * vec3(1.06 + 0.5 * w + w2, 0.9 - w, 1.06 + 0.5 * w - w2);
 }
 
-// One droplet against a ray: keeps the nearest, with how much of this
-// pixel it covers (a soft, exact edge) and the t of that.
+// One droplet (number k) against a ray: keeps the nearest, with how much
+// of this pixel it covers (a soft, exact edge) and the t of that.
 void drop(vec4 s, float k, vec3 ro, vec3 rd, float pa, inout vec4 best, inout vec3 bt, inout vec3 brad) {
   if (s.w < 0.003) return;
+  // Most rays pass well clear of it: leave at once (its largest radius,
+  // plus the soft edge, on the safe side).
+  vec3 m = s.xyz - ro;
+  float along = dot(m, rd);
+  float reach = 1.3 * s.w + 0.9 * pa * (length(m) + 1.3 * s.w);
+  if (dot(m, m) - along * along > reach * reach) return;
   vec3 rad = dropRad(s, k);
   vec3 oc = (ro - s.xyz) / rad;
   vec3 dq = rd / rad;
@@ -384,15 +382,11 @@ void drop(vec4 s, float k, vec3 ro, vec3 rd, float pa, inout vec4 best, inout ve
 
 // Liquid chrome hanging in the air: the studio, the rig's two colours
 // wrapped round it, a bright coloured rim, and the pool's glow underneath.
-vec3 shadeDrop(vec3 pos, vec3 n, vec3 rd, float blur, float k) {
-  // The skin is never quite still: a slow, soft ripple over the normal.
-  vec3 wq = pos * 38.0 + vec3(uTime * 1.7, k * 3.1, -uTime * 1.3);
-  n = normalize(n + 0.06 * vec3(sin(wq.y + wq.z), sin(wq.z * 1.3 - wq.x), sin(wq.x * 0.9 + wq.y)));
+// (env: the studio where dropLook() said.)
+vec3 shadeDrop(vec3 pos, vec3 n, vec3 rd, vec3 env) {
   vec3 r = reflect(rd, n);
   float ndv = clamp(-dot(n, rd), 0.0, 1.0);
-  // Its lower half mirrors the bright, rippling pool (softly), not a void.
-  float under = smoothstep(0.0, 0.1, -r.y);
-  vec3 env = studio(vec3(r.x, abs(r.y), r.z), blur + 0.035 + 0.06 * under + 0.06 * smoothstep(0.0, -0.8, r.z), 0.0) * mix(1.0, 0.7, under);
+  env *= mix(1.0, 0.7, smoothstep(0.0, 0.1, -r.y));
   float fres = 0.66 + 0.34 * pow(1.0 - ndv, 4.0);
   vec3 col = env * vec3(0.88, 0.92, 0.98) * fres;
   float lum = dot(env, vec3(0.3, 0.5, 0.2));
@@ -409,21 +403,32 @@ vec3 shadeDrop(vec3 pos, vec3 n, vec3 rd, float blur, float k) {
   return col;
 }
 
-// The droplets along a ray: returns the colour, with coverage in w.
-vec4 drops(vec3 ro, vec3 rd, float pa, float tMax, float blur) {
+// The droplets along a ray: how much of this pixel the nearest one covers,
+// where it is and its normal.
+float drops(vec3 ro, vec3 rd, float pa, float tMax, out vec3 pos, out vec3 n) {
   vec4 best = vec4(0.0);
   vec3 bt = vec3(tMax, 0.0, 0.0);
   vec3 brad = vec3(1.0);
-  drop(uDrop0, 0.0, ro, rd, pa, best, bt, brad);
-  drop(uDrop1, 1.0, ro, rd, pa, best, bt, brad);
-  drop(uDrop2, 2.0, ro, rd, pa, best, bt, brad);
-  drop(uDrop3, 3.0, ro, rd, pa, best, bt, brad);
-  drop(uDrop4, 4.0, ro, rd, pa, best, bt, brad);
-  if (bt.y <= 0.0) return vec4(0.0);
-  vec3 pos = ro + rd * bt.x;
-  vec3 n = (pos - best.xyz) / (brad * brad);
+  for (int k = 0; k < 5; k++) {
+    vec4 s = k == 0 ? uDrop0 : (k == 1 ? uDrop1 : (k == 2 ? uDrop2 : (k == 3 ? uDrop3 : uDrop4)));
+    drop(s, float(k), ro, rd, pa, best, bt, brad);
+  }
+  pos = ro + rd * bt.x;
+  n = -rd;
+  if (bt.y <= 0.0) return 0.0;
+  n = (pos - best.xyz) / (brad * brad);
   n *= inversesqrt(max(dot(n, n), 1e-10));
-  return vec4(shadeDrop(pos, n, rd, blur, bt.z), bt.y);
+  // The skin is never quite still: a slow, soft ripple over the normal.
+  vec3 wq = pos * 38.0 + vec3(uTime * 1.7, bt.z * 3.1, -uTime * 1.3);
+  n = normalize(n + 0.06 * vec3(sin(wq.y + wq.z), sin(wq.z * 1.3 - wq.x), sin(wq.x * 0.9 + wq.y)));
+  return bt.y;
+}
+
+// What a droplet mirrors along r: the direction to look up and the blur.
+// Its lower half mirrors the bright, rippling pool (softly), not a void.
+vec4 dropLook(vec3 r, float blur) {
+  float under = smoothstep(0.0, 0.1, -r.y);
+  return vec4(r.x, abs(r.y), r.z, blur + 0.035 + 0.06 * under + 0.06 * smoothstep(0.0, -0.8, r.z));
 }
 
 // The droplets' soft glow on the pool right under them (their contact
@@ -474,8 +479,22 @@ void main() {
   float fr = 7.0 + 4.0 * uBandsLo.y;
   vec3 col;
   float tScene = 1e9;
+  // What the ray finds below the horizon (for the shading further down).
+  bool below = rd.y < -0.0005;
+  vec3 pos = vec3(0.0);
+  vec3 n = vec3(0.0, 1.0, 0.0);
+  vec2 g = vec2(0.0);
+  float tHit = 0.0;
+  float fwP = 0.0;
+  float blur = 0.0;
+  float wl = 1.0;
+  bool onSpike = false;
+  vec4 hitP = vec4(0.0);   // the hit spike's plane (height, slope x, slope z) and height
+  float edgeCov = 0.0;     // closest near miss: coverage, t
+  float edgeT = 0.0;
+  vec3 edgeS = vec3(0.0);  // the spike there: its height, slope x, slope z
 
-  if (rd.y < -0.0005) {
+  if (below) {
     float down = -rd.y;
     vec2 o = ro.xz;
     vec2 dxz = rd.xz;
@@ -498,7 +517,6 @@ void main() {
     vec4 hi = exp(-0.5 * pow2(fwB) * k2 * k2);
 
     // ---- the pool: bracket between the planes, then secant steps -----
-    vec2 g;
     float ta0 = tHi;
     float ga = ro.y + rd.y * ta0 - poolH(o + dxz * ta0, 1.0 / (1.0 + 0.04 * ta0 * ta0), lo, hi);
     float tb0 = tLo;
@@ -520,17 +538,11 @@ void main() {
       if (gm < 0.0) { tb0 = tm; gb = gm; } else { ta0 = tm; ga = gm; }
     }
     float tBase = ta0 + (tb0 - ta0) * clamp(ga / max(ga - gb, 1e-6), 0.0, 1.0);
-    float tHit = tBase;
+    tHit = tBase;
 
     // ---- the crown: walk the hex cells the ray crosses -------------------
-    bool onSpike = false;
     vec2 hitC = vec2(0.0);   // the hit spike's centre (world xz)
-    vec4 hitP = vec4(0.0);   // its plane (height, slope x, slope z) and height
-    float edgeCov = 0.0;     // closest near miss: coverage, t, spike
-    float edgeT = 0.0;
-    vec2 edgeC = vec2(0.0);
-    vec4 edgeP = vec4(0.0);
-    float hitD = 0.0, edgeD = 0.0;
+    float hitD = 0.0;
     // The liquid's curvature bound, all but the kick rings (per cell).
     float kapS = 0.31 * uFx2.w + 0.164 * (uFx2.w + wild) + 0.372 * wild + 185.0 * snareA + 0.9 * uFx3.y + 2.0 * moundA / (R * R);
     float Rc = 1.8 * R + 0.6 * CELL;
@@ -601,9 +613,7 @@ void main() {
             if (cov > edgeCov) {
               edgeCov = cov;
               edgeT = tc;
-              edgeC = cw;
-              edgeP = P;
-              edgeD = D;
+              edgeS = vec3(ro.y + rd.y * tc - gS, gc - sl * dv / max(length(dv), 1e-5));
             }
             ta = tc;
             for (int k = 1; k <= 3; k++) {
@@ -638,12 +648,9 @@ void main() {
     }
 
     // ---- shading -------------------------------------------------------
-    vec3 pos = ro + rd * tHit;
+    pos = ro + rd * tHit;
     float far = 1.0 / (1.0 + 0.04 * tHit * tHit);
-    float fwP = tHit * pa * stretch;
-    vec3 n;
-    float blur;
-    float wl = 1.0;
+    fwP = tHit * pa * stretch;
     if (onSpike) {
       vec2 dv = pos.xz - hitC;
       float rr2 = dot(dv, dv) / (CELL * CELL);
@@ -673,50 +680,106 @@ void main() {
       float curv = fwP * (dot(s1 * k1, lo) + dot(s2 * k2, hi));
       blur = 2.0 * (lost + curv) + 0.5 * pa;
     }
-    col = shade(pos, n, rd, tHit, blur, fwP);
     tScene = tHit;
-    // The droplets, mirrored in the pool.
-    if (!onSpike && (uDrop0.w + uDrop1.w + uDrop2.w + uDrop3.w + uDrop4.w > 0.0)) {
+  }
+
+  // ---- everything that mirrors the studio ------------------------------
+  // The layers of this pixel, back to front: the pool or the crown (the
+  // bare room above the horizon), the droplets mirrored in the pool, the
+  // spikes' melting feet, the nearest spike silhouette, the droplets.
+  // First where each one looks into the studio (xyz) and how blurred (w,
+  // below 0: not there); then one loop looks them all up and colours them.
+  // Direct3D's shader compiler pastes in every call, and a studio() call per
+  // layer froze the app for seconds on Windows: keep it to the one here.
+  vec4 none = vec4(0.0, 0.0, 0.0, -1.0);
+  float dirK = below ? 0.85 * clamp((1.0 - uFx2.w) * 1.08, 0.0, 1.0) : 1.0;
+  bool beads = uDrop0.w + uDrop1.w + uDrop2.w + uDrop3.w + uDrop4.w > 0.0;
+  // Reflections from just under the horizon would look into the pool
+  // itself: keep them on the horizon line.
+  vec4 q0 = below ? vec4(keepUp(reflect(rd, n), -0.02), blur) : vec4(rd, 0.5 * pa);
+
+  // Where a spike meets the liquid it melts into the pool's own
+  // reflection (a soft meniscus, not a hard, stair-stepped crease); far
+  // off or tiny, more of the spike melts so it never turns to specks.
+  float melt = below ? 1.0 - smoothstep(-0.005, 0.04 + 3.0 * fwP, wl) : 0.0;
+  vec3 mn = normalize(vec3(-hitP.y, 1.0, -hitP.z));
+  vec4 q1 = melt > 0.003 ? vec4(keepUp(reflect(rd, mn), -0.02), 0.5 * pa + 0.03) : none;
+
+  // Antialias the nearest spike silhouette this ray just missed.
+  vec3 ep = vec3(ro.x + rd.x * edgeT, edgeS.x, ro.z + rd.z * edgeT);
+  vec3 en = normalize(vec3(-edgeS.y, 1.0, -edgeS.z));
+  vec4 q2 = edgeCov > 0.0 && edgeT < tHit ? vec4(keepUp(reflect(rd, en), -0.02), 0.5 * pa + 0.05) : none;
+
+  // The droplets, mirrored in the pool.
+  vec3 mp = pos, mpn = n, md = rd;
+  float mw = 0.0;
+  vec4 q3 = none;
+  // ... and the droplets themselves.
+  vec3 dp = pos, dn = n;
+  float dw = 0.0;
+  vec4 q4 = none;
+  if (beads) {
+    // (None in a pool too rough to mirror them.)
+    if (below && !onSpike && blur < 0.25) {
       // A clean mirror: the crown's broad mound would bend the image into
       // a blob, so the reflection sees the pool as flat with only its
       // ripples (softened) left to break it up.
-      float rp2 = dot(pos.xz, pos.xz);
-      vec2 gm = -2.0 * pos.xz / (R * R) * moundA * exp(-rp2 / (R * R));
-      vec3 nr = normalize(vec3(-0.14 * (g.x - gm.x), 1.0, -0.14 * (g.y - gm.y)));
-      vec3 rr = reflect(rd, nr);
-      rr.y = max(rr.y, 0.002);
-      float tR = 40.0;
-      vec4 rdc = drops(pos, rr, pa + 2.0 * blur, tR, blur + 0.01);
-      if (rdc.w > 0.0) col = mix(col, rdc.rgb * 0.7, rdc.w * mix(0.35, 0.85, 1.0 - uFx2.w) * (1.0 - smoothstep(0.02, 0.25, blur)));
-      col += dropGlow(pos.xz) * 0.5;
+      vec2 gm = -2.0 * pos.xz / (R * R) * moundA * exp(-dot(pos.xz, pos.xz) / (R * R));
+      md = keepUp(reflect(rd, normalize(vec3(-0.14 * (g.x - gm.x), 1.0, -0.14 * (g.y - gm.y)))), 0.002);
+      mw = drops(pos, md, pa + 2.0 * blur, 40.0, mp, mpn) * mix(0.35, 0.85, 1.0 - uFx2.w) * (1.0 - smoothstep(0.02, 0.25, blur));
+      if (mw > 0.0) q3 = dropLook(reflect(md, mpn), blur + 0.01);
     }
-    // Where a spike meets the liquid it melts into the pool's own
-    // reflection (a soft meniscus, not a hard, stair-stepped crease); far
-    // off or tiny, more of the spike melts so it never turns to specks.
-    float melt = 1.0 - smoothstep(-0.005, 0.04 + 3.0 * fwP, wl);
-    if (melt > 0.003) {
-      vec3 np = normalize(vec3(-hitP.y, 1.0, -hitP.z));
-      col = mix(col, shade(pos, np, rd, tHit, 0.5 * pa + 0.03, fwP), melt);
-    }
-
-    // Antialias the nearest spike silhouette this ray just missed.
-    if (edgeCov > 0.0 && edgeT < tHit) {
-      vec3 ep = ro + rd * edgeT;
-      vec2 dv = ep.xz - edgeC;
-      float sl;
-      ep.y = edgeP.x + dot(edgeP.yz, dv) + spikeRel(dv, edgeP.w, edgeD, sharp, tipr, sl);
-      vec2 grad = edgeP.yz - sl * dv / max(length(dv), 1e-5);
-      vec3 en = normalize(vec3(-grad.x, 1.0, -grad.y));
-      vec3 ec = shade(ep, en, rd, edgeT, 0.5 * pa + 0.05, edgeT * pa);
-      col = mix(col, ec, edgeCov);
-    }
-  } else {
-    // Above the horizon: the dark studio itself.
-    col = studio(rd, 0.5 * pa, 1.0);
+    dw = drops(ro, rd, pa, tScene, dp, dn);
+    if (dw > 0.0) q4 = dropLook(reflect(rd, dn), 0.5 * pa + 0.004);
   }
 
-  vec4 dc = drops(ro, rd, pa, tScene, 0.5 * pa + 0.004);
-  col = mix(col, dc.rgb, dc.w);
+  // Distance haze into the horizon: the studio straight ahead, as blurred
+  // as the layer it covers.
+  float fogB = below ? 1.0 - exp(-max(0.0, tHit - 6.0) * 0.045) : 0.0;
+  float fogE = 1.0 - exp(-max(0.0, edgeT - 6.0) * 0.045);
+  vec3 ahead = normalize(vec3(rd.x, 0.02, rd.z));
+  vec4 q5 = fogB > 0.001 ? vec4(ahead, q0.w) : none;
+  vec4 q6 = fogB > 0.001 && q1.w >= 0.0 ? vec4(ahead, q1.w) : none;
+  vec4 q7 = fogE > 0.001 && q2.w >= 0.0 ? vec4(ahead, q2.w) : none;
+
+  // The colour of each layer (c0 ... c4) and of the haze over 0, 1 and 2.
+  // Most pixels only have the first two of these, so they stop there.
+  vec3 c0 = vec3(0.0), c1 = c0, c2 = c0, c3 = c0, c4 = c0, h0 = c0, h1 = c0, h2 = c0;
+  bool more = max(max(q1.w, q2.w), max(q3.w, q4.w)) >= 0.0;
+  for (int i = 0; i < 8; i++) {
+    if (i > 1 && !more) break;
+    vec4 q = i < 4 ? (i < 2 ? (i == 0 ? q0 : q5) : (i == 2 ? q1 : q2))
+        : (i < 6 ? (i == 4 ? q3 : q4) : (i == 6 ? q6 : q7));
+    if (q.w >= 0.0) {
+      bool metal = i == 0 || i == 2 || i == 3;
+      vec3 c = studio(q.xyz, q.w, metal ? dirK : 0.0);
+      if (metal) {
+        if (below) c = shade(i == 3 ? ep : pos, i == 0 ? n : (i == 2 ? mn : en), rd, i == 3 ? edgeT * pa : fwP, c);
+      } else if (i == 4 || i == 5) {
+        c = shadeDrop(i == 4 ? mp : dp, i == 4 ? mpn : dn, i == 4 ? md : rd, c);
+      } else {
+        c *= 0.7;
+      }
+      if (i == 0) c0 = c;
+      if (i == 1) h0 = c;
+      if (i == 2) c1 = c;
+      if (i == 3) c2 = c;
+      if (i == 4) c3 = c;
+      if (i == 5) c4 = c;
+      if (i == 6) h1 = c;
+      if (i == 7) h2 = c;
+    }
+  }
+
+  // Stack them.
+  if (q5.w < 0.0) fogB = 0.0;
+  if (q7.w < 0.0) fogE = 0.0;
+  col = mix(c0, h0, fogB);
+  if (q3.w >= 0.0) col = mix(col, c3 * 0.7, mw);
+  if (below && beads && !onSpike) col += dropGlow(pos.xz) * 0.5;
+  if (q1.w >= 0.0) col = mix(col, mix(c1, h1, fogB), melt);
+  if (q2.w >= 0.0) col = mix(col, mix(c2, h2, fogE), edgeCov);
+  if (q4.w >= 0.0) col = mix(col, c4, dw);
 
   // The kick lifts the whole room only a little.
   col *= 1.0 + 0.1 * uHits.x * play + 0.06 * uHits.y * play;
