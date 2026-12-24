@@ -600,10 +600,15 @@ class SceneEngine {
     repaint.value++;
   }
 
+  /// Tests that open the whole app but don't look at the scene's picture draw
+  /// it smaller: without a graphics card, big shaders take most of their time.
+  @visibleForTesting
+  static double testShare = 1;
+
   /// The shader's size in pixels, at [share] of full quality.
   Size _target(double share) {
     final longest = math.max(_size.width, _size.height) * _dpr;
-    final scale = math.min(_dpr, scene.maxPixels / longest * _dpr) * share;
+    final scale = math.min(_dpr, scene.maxPixels / longest * _dpr) * share * testShare;
     return Size(math.max(1, (_size.width * scale).round()).toDouble(), math.max(1, (_size.height * scale).round()).toDouble());
   }
 

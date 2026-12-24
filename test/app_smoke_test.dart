@@ -63,6 +63,8 @@ void main() {
   final noFonts = !File('$material/Roboto-Regular.ttf').existsSync();
 
   setUpAll(() async {
+    // Everything is still laid out and drawn at the real window size.
+    SceneEngine.testShare = 0.15;
     // Real fonts, so text is measured like on a device (the test font's
     // square letters are much wider and would overflow everywhere).
     Future<void> load(String family, List<String> files) async {
