@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
@@ -9,6 +11,10 @@ import '../services/beat.dart';
 import '../services/pulse.dart';
 import '../theme/palette.dart';
 import '../widgets/clay.dart' show StopMotion;
+import 'quality.dart';
+import 'touch.dart';
+
+export 'touch.dart' show SceneTouch, SceneTap;
 
 /// One moment of the music, handed to a [Scene] every frame.
 ///
@@ -53,6 +59,9 @@ class SceneFrame {
 
   /// Count of hits so far: compare with last frame's to spot a new one.
   int kicks = 0, snares = 0, hats = 0;
+
+  /// The finger or mouse. Only moves in scenes that are [Scene.interactive].
+  final SceneTouch touch = SceneTouch();
 
   /// A frame mid-song, for previews and tests.
   factory SceneFrame.preview({double time = 7.3}) {
@@ -133,11 +142,37 @@ abstract class Scene {
   /// How dark the reading scrim over the scene is (top, middle, bottom).
   List<double> get scrim => const [0.25, 0.4, 0.62];
 
+  /// Follows the finger and mouse ([SceneFrame.touch]). Such a scene is laid
+  /// out once, for its biggest place on screen, and smaller places show it
+  /// cropped, so [step], [paintBack] and [paintFront] always get one size.
+  bool get interactive => false;
+
+  /// More shaders the scene draws with. They are loaded before [shader] is
+  /// used, and without one of them the scene goes without its shader.
+  List<String> get parts => const [];
+
+  /// False: don't draw the shader yet ([prepare] is still at it).
+  bool get shaderReady => true;
+
   /// Extra uniforms after the standard ones, from float index [i].
   void uniforms(ui.FragmentShader shader, int i, SceneFrame f, Size size) {}
 
   /// Called once per frame before painting: move particles etc.
   void step(SceneFrame f, Size size) {}
+
+  /// Interactive scenes: does one small piece of the work that is only needed
+  /// once (or once per size), called once a frame before drawing. [target] is
+  /// the shader's size in pixels at full quality; a slow machine may draw it
+  /// smaller, so pictures should be made for this and not for the size
+  /// [uniforms] gets. False while something is still missing or fading in:
+  /// until then the scene draws a simpler version of itself. Heavy work goes
+  /// to an isolate. With [scenesAtOnce] everything is done in one call.
+  bool prepare(Size size, Size target) => true;
+
+  /// Nobody shows the scene any more (called some seconds later): drop the
+  /// big pictures. [prepare] makes them again when it comes back. The rest of
+  /// the state stays, so it carries on where it was.
+  void release() {}
 
   /// Painted under the shader frame (or alone when there is no shader or
   /// it failed to load). Default: the theme's bg gradient.
@@ -155,6 +190,36 @@ abstract class Scene {
   /// usually ~360x110 on a phone and up to ~900x110 on PC, and as small
   /// as 110x52.
   void paintStrip(Canvas canvas, Size size, SceneFrame f, StarTheme theme);
+}
+
+/// Scenes make their pictures on the spot instead of bit by bit and in
+/// isolates. For tests, which draw a scene right after making it.
+bool scenesAtOnce = Platform.environment.containsKey('FLUTTER_TEST');
+
+/// Eases from 0 to 1 by the wall clock once [begin] was called, for pictures
+/// that arrive late: they fade in instead of popping up.
+class SoftStart {
+  SoftStart([this.seconds = 0.7]);
+
+  final double seconds;
+  final Stopwatch _clock = Stopwatch();
+
+  void begin() => _clock
+    ..reset()
+    ..start();
+
+  void reset() => _clock
+    ..stop()
+    ..reset();
+
+  bool get done => value >= 1;
+
+  double get value {
+    if (scenesAtOnce) return 1;
+    if (!_clock.isRunning) return 0;
+    final t = _clock.elapsedMicroseconds / 1e6 / seconds;
+    return t >= 1 ? 1 : t * t * (3 - 2 * t);
+  }
 }
 
 /// Number of standard float uniforms every scene shader starts with.
@@ -193,6 +258,16 @@ class SceneShaders {
 
   static ui.FragmentProgram? ready(String asset) => _ready[asset];
 
+  /// Tried, and it can't be had.
+  static bool failed(String asset) => _ready.containsKey(asset) && _ready[asset] == null;
+
+  /// The scene's shader with everything else it needs, or null.
+  static Future<ui.FragmentProgram?> loadFor(Scene scene) async {
+    if (scene.shader == null) return null;
+    final all = await Future.wait([for (final a in scene.parts) load(a), load(scene.shader!)]);
+    return all.contains(null) ? null : all.last;
+  }
+
   static Future<ui.FragmentProgram?> load(String asset) {
     if (_ready.containsKey(asset)) return Future.value(_ready[asset]);
     return _loading[asset] ??= ui.FragmentProgram.fromAsset(asset).then<ui.FragmentProgram?>((p) => p, onError: (Object e) {
@@ -230,7 +305,7 @@ class SceneEngine {
     _ticker = Ticker(_tick, debugLabel: 'scene ${scene.id}');
     StopMotion.instance.onScreen.addListener(_update);
     if (scene.shader != null) {
-      SceneShaders.load(scene.shader!).then((p) {
+      SceneShaders.loadFor(scene).then((p) {
         _program = p;
         _loaded = true;
         _update();
@@ -243,6 +318,16 @@ class SceneEngine {
   }
 
   static final Map<String, SceneEngine> _engines = {};
+
+  /// The scenes set up so far (tests).
+  @visibleForTesting
+  static Iterable<String> get made => _engines.keys;
+
+  /// Has the scene [id] been drawn, as far as it can be?
+  static bool drawn(String id) {
+    final e = _engines[id];
+    return e != null && e._loaded && (e.image != null || e._program == null);
+  }
 
   /// The shared engine for [scene]'s id (made on first use).
   static SceneEngine of(Scene Function() make, String id) => _engines[id] ??= SceneEngine(make());
@@ -267,6 +352,24 @@ class SceneEngine {
   double _idle = 0; // seconds without music
   double _sinceRender = 0;
 
+  // Interactive scenes only: how sharp the shader is, from real frame times.
+  final quality = SceneQuality();
+  final Set<int> _shaderFrames = {}; // numbers of the frames that drew it
+  int _lastShaderVsync = 0;
+  bool _timing = false;
+  double _sinceShader = 0;
+
+  /// Tests have no graphics card, so their frame times mean nothing.
+  @visibleForTesting
+  static bool watchTimings = !Platform.environment.containsKey('FLUTTER_TEST');
+
+  bool _busy = false; // pictures still being made
+  bool _atRest = false;
+  Timer? _letGo;
+
+  /// How long a scene nobody shows keeps its pictures.
+  static const Duration keepFor = Duration(seconds: 12);
+
   bool get loaded => _loaded;
   ui.FragmentProgram? get program => _program;
   Size get size => _size;
@@ -275,44 +378,184 @@ class SceneEngine {
 
   void addClient() {
     _clients++;
+    _letGo?.cancel();
+    _letGo = null;
+    if (scene.interactive && image == null && _loaded) _render(); // back after release()
     _update();
   }
 
   void removeClient() {
     _clients = math.max(0, _clients - 1);
     _update();
+    if (_clients == 0 && scene.interactive) {
+      _letGo ??= Timer(keepFor, () {
+        _letGo = null;
+        if (_clients > 0) return;
+        scene.release();
+        image?.dispose();
+        image = null;
+        _whole?.dispose();
+        _whole = null;
+      });
+    }
+  }
+
+  // ---- finger and mouse (interactive scenes only) -------------------------
+  // Every place the scene shows, with its size.
+  final Map<Object, (RenderBox? Function(), Size)> _places = {};
+  bool _listening = false;
+
+  /// One backdrop's place: the scene takes the biggest one's size.
+  void place(Object client, RenderBox? Function() box, Size size, double dpr) {
+    if (!scene.interactive) return layout(size, dpr);
+    if (_places[client]?.$2 == size && _dpr == dpr) return;
+    _places[client] = (box, size);
+    layout(_biggest(), dpr);
+  }
+
+  void unplace(Object client) {
+    if (_places.remove(client) == null || _places.isEmpty) return;
+    layout(_biggest(), _dpr);
+  }
+
+  Size _biggest() => _places.values.map((p) => p.$2).reduce((a, b) => b.width * b.height > a.width * a.height ? b : a);
+
+  void _listen(bool on) {
+    if (on == _listening || !scene.interactive) return;
+    _listening = on;
+    final router = GestureBinding.instance.pointerRouter;
+    if (on) {
+      router.addGlobalRoute(_onPointer);
+    } else {
+      router.removeGlobalRoute(_onPointer);
+      frame.touch.leave();
+    }
+  }
+
+  void _onPointer(PointerEvent e) {
+    final t = frame.touch;
+    if (e is PointerRemovedEvent || e is PointerExitEvent) return t.leave();
+    if (e is! PointerHoverEvent && e is! PointerMoveEvent && e is! PointerDownEvent && e is! PointerUpEvent && e is! PointerCancelEvent) return;
+    final p = _toScene(e.position);
+    if (p == null) return t.leave();
+    if (e is PointerDownEvent) {
+      t.press(p, free: !pressesApp(e.position, e.viewId));
+    } else if (e is PointerUpEvent || e is PointerCancelEvent) {
+      t.release(mouse: e.kind == PointerDeviceKind.mouse, cancelled: e is PointerCancelEvent);
+    } else {
+      t.move(p);
+    }
+    // A touch wakes a resting scene.
+    _idle = 0;
+    if (!_ticker.isActive) _update();
+  }
+
+  /// [global] in the scene's own pixels, through the smallest place under it
+  /// (a page inside the window sits on top of the window's own backdrop).
+  Offset? _toScene(Offset global) {
+    Offset? best;
+    var area = double.infinity;
+    for (final (box, size) in _places.values) {
+      final b = box();
+      if (b == null || !b.attached || !b.hasSize || size.isEmpty) continue;
+      final p = b.globalToLocal(global);
+      if (!(Offset.zero & size).contains(p) || size.width * size.height >= area) continue;
+      area = size.width * size.height;
+      final (s, o) = coverFit(_size, size);
+      best = (p - o) / s;
+    }
+    return best;
   }
 
   void layout(Size size, double dpr) {
     if (size == _size && dpr == _dpr) return;
     _size = size;
     _dpr = dpr;
+    quality.settle();
     // A new size needs a new frame even when resting.
     scheduleMicrotask(() {
       _render();
       repaint.value++;
+      _workAtRest();
     });
     _update();
+  }
+
+  /// With animations off (or while the scene rests) no ticks come: makes the
+  /// scene's pictures all the same, one piece a frame.
+  void _workAtRest() {
+    if (!scene.interactive || _atRest || _ticker.isActive || _clients == 0 || _size.isEmpty || !StopMotion.instance.onScreen.value) return;
+    _atRest = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _atRest = false;
+      if (_ticker.isActive || _clients == 0) return;
+      frame.dt = 0;
+      scene.step(frame, _size);
+      _busy = !scene.prepare(_size, _target(1));
+      _render();
+      repaint.value++;
+      if (_busy) _workAtRest();
+    });
   }
 
   void _update() {
     if (!_wanted || _size.isEmpty) {
       _stop();
+      _listen(false);
+      _workAtRest();
       return;
     }
+    _listen(true);
     if (!_ticker.isActive) {
       _wake?.cancel();
       _wake = null;
       _idle = 0;
       _last = Duration.zero;
       _ticker.start();
+      _watch(true);
     }
   }
 
   void _stop() {
     if (_ticker.isActive) _ticker.stop();
+    _watch(false);
     _wake?.cancel();
     _wake = null;
+  }
+
+  // ---- frame times (interactive scenes only) --------------------------------
+  void _watch(bool on) {
+    if (on == _timing || !scene.interactive || !watchTimings) return;
+    _timing = on;
+    if (on) {
+      quality.settle();
+      _shaderFrames.clear();
+      _lastShaderVsync = 0;
+      SchedulerBinding.instance.addTimingsCallback(_onTimings);
+    } else {
+      SchedulerBinding.instance.removeTimingsCallback(_onTimings);
+    }
+  }
+
+  void _onTimings(List<FrameTiming> timings) {
+    if (_busy) quality.settle();
+    for (final t in timings) {
+      if (!_shaderFrames.remove(t.frameNumber)) continue;
+      final at = t.timestampInMicroseconds(ui.FramePhase.vsyncStart), before = _lastShaderVsync;
+      _lastShaderVsync = at;
+      if (before == 0) continue;
+      quality.add(
+          raster: t.rasterDuration.inMicroseconds / 1e6, build: t.buildDuration.inMicroseconds / 1e6, gap: (at - before) / 1e6, pace: _pace(quality.halfRate ? 1 / 31 : 1 / 62));
+    }
+  }
+
+  /// The time between two shader frames when nothing is late: whole frames
+  /// of the display, at least [least] seconds.
+  double _pace(double least) {
+    final views = SchedulerBinding.instance.platformDispatcher.views;
+    final hz = views.isEmpty ? 60.0 : views.first.display.refreshRate;
+    final one = hz.isFinite && hz >= 24 ? 1 / hz : 1 / 60;
+    return (least / one - 0.02).ceilToDouble() * one;
   }
 
   void _tick(Duration now) {
@@ -320,17 +563,29 @@ class SceneEngine {
     _last = now;
     final p = Pulse.instance..tick();
     frame.readMusic(dt, p, Beat.instance.drive);
+    frame.touch.advance(dt);
     scene.step(frame, _size);
+    frame.touch.endFrame();
+    if (scene.interactive) _busy = !scene.prepare(_size, _target(1));
     _idle = p.playing ? 0 : _idle + dt;
     // Quiet: a slow 15 fps drift, then rest after a while. Playing: at most
     // ~60 renders a second, so 120 Hz screens don't double the shader cost.
     _sinceRender += dt;
-    if (_sinceRender < (frame.play < 0.02 ? 1 / 15 : 1 / 62)) return;
+    _sinceShader += dt;
+    final quiet = frame.play < 0.02 && frame.touch.still > 4 && !_busy;
+    if (_sinceRender < (quiet ? 1 / 15 : 1 / 62)) return;
     _sinceRender = 0;
-    _render();
+    // On a very slow machine the shader takes every other turn.
+    if (!(scene.interactive && quality.halfRate) || image == null || _sinceShader >= 1 / 31) {
+      _sinceShader = 0;
+      _render();
+      if (_timing) quiet ? _lastShaderVsync = 0 : _shaderFrames.add(SchedulerBinding.instance.platformDispatcher.frameData.frameNumber);
+      if (_shaderFrames.length > 600) _shaderFrames.clear(); // no reports come
+    }
     repaint.value++;
     if (_idle > 30 && frame.play < 0.01) {
       _ticker.stop();
+      _watch(false);
       // Wake when music comes back.
       _wake ??= Timer.periodic(const Duration(milliseconds: 400), (_) {
         if (Pulse.instance.playing) _update();
@@ -338,14 +593,26 @@ class SceneEngine {
     }
   }
 
+  /// Draws again with whatever [frame] holds now (previews and tests).
+  @visibleForTesting
+  void renderNow() {
+    _render();
+    repaint.value++;
+  }
+
+  /// The shader's size in pixels, at [share] of full quality.
+  Size _target(double share) {
+    final longest = math.max(_size.width, _size.height) * _dpr;
+    final scale = math.min(_dpr, scene.maxPixels / longest * _dpr) * share;
+    return Size(math.max(1, (_size.width * scale).round()).toDouble(), math.max(1, (_size.height * scale).round()).toDouble());
+  }
+
   /// Renders the shader into [image] at a reduced size.
   void _render() {
     final prog = _program;
-    if (prog == null || _size.isEmpty) return;
-    final longest = math.max(_size.width, _size.height) * _dpr;
-    final scale = math.min(_dpr, scene.maxPixels / longest * _dpr);
-    final w = math.max(1, (_size.width * scale).round()), h = math.max(1, (_size.height * scale).round());
-    final target = Size(w.toDouble(), h.toDouble());
+    if (prog == null || _size.isEmpty || !scene.shaderReady) return;
+    final target = _target(scene.interactive ? quality.scale : 1);
+    final w = target.width.round(), h = target.height.round();
     final sh = prog.fragmentShader();
     setSceneUniforms(sh, target, frame);
     scene.uniforms(sh, kSceneUniforms, frame, target);
@@ -358,6 +625,45 @@ class SceneEngine {
     image?.dispose();
     image = next;
   }
+
+  // ---- one drawing for every place ------------------------------------------
+  ui.Picture? _whole;
+  int _wholeAt = -1;
+  Size _wholeSize = Size.zero;
+  StarTheme? _wholeTheme;
+
+  /// Back, shader and front at the scene's own [size]. An interactive scene
+  /// looks the same in every place that shows it, so when there are several
+  /// (a page over the window's own backdrop) it is painted once a frame and
+  /// the drawing is used again.
+  void paint(Canvas canvas, StarTheme theme) {
+    if (_places.length < 2) {
+      _whole?.dispose();
+      _whole = null;
+      return _paintAll(canvas, theme);
+    }
+    if (_whole == null || _wholeAt != repaint.value || _wholeSize != _size || _wholeTheme != theme) {
+      final rec = ui.PictureRecorder();
+      _paintAll(Canvas(rec), theme);
+      _whole?.dispose();
+      _whole = rec.endRecording();
+      _wholeAt = repaint.value;
+      _wholeSize = _size;
+      _wholeTheme = theme;
+    }
+    canvas.drawPicture(_whole!);
+  }
+
+  void _paintAll(Canvas canvas, StarTheme theme) => _paintScene(canvas, _size, this, theme);
+}
+
+void _paintScene(Canvas canvas, Size size, SceneEngine engine, StarTheme theme) {
+  final img = engine.image;
+  engine.scene.paintBack(canvas, size, engine.frame, theme);
+  if (img != null) {
+    paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
+  }
+  engine.scene.paintFront(canvas, size, engine.frame, theme);
 }
 
 /// Paints a [SceneEngine]'s current frame: back, shader image, front.
@@ -369,16 +675,23 @@ class _ScenePainter extends CustomPainter {
   final bool scrim;
 
   @override
-  void paint(Canvas canvas, Size size) {
+  void paint(Canvas canvas, Size box) {
     final scene = engine.scene;
-    final f = engine.frame;
-    scene.paintBack(canvas, size, f, theme);
-    final img = engine.image;
-    if (img != null) {
-      paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
+    canvas.save();
+    if (scene.interactive && !engine.size.isEmpty) {
+      if (engine.size != box) {
+        final (s, o) = coverFit(engine.size, box);
+        canvas.clipRect(Offset.zero & box);
+        canvas.translate(o.dx, o.dy);
+        canvas.scale(s);
+      }
+      engine.paint(canvas, theme);
+    } else {
+      _paintScene(canvas, box, engine, theme);
     }
-    scene.paintFront(canvas, size, f, theme);
+    canvas.restore();
     if (scrim) {
+      final size = box;
       final a = scene.scrim;
       canvas.drawRect(
         Offset.zero & size,
@@ -437,6 +750,25 @@ class _SceneBackdropState extends State<SceneBackdrop> with _EngineClient {
   @override
   SceneEngine get engine => SceneEngine.of(widget.make, widget.theme.id);
 
+  // Hidden pages and other themes give up their place.
+  void _place(bool on, Size size, double dpr) {
+    if (!engine.scene.interactive) {
+      _placedIn?.unplace(this);
+      _placedIn = null;
+      engine.layout(size, dpr);
+      return;
+    }
+    if (on) {
+      if (!identical(_placedIn, engine)) _placedIn?.unplace(this);
+      _placedIn = engine..place(this, () => mounted ? context.findRenderObject() as RenderBox? : null, size, dpr);
+    } else {
+      _placedIn?.unplace(this);
+      _placedIn = null;
+    }
+  }
+
+  SceneEngine? _placedIn;
+
   @override
   void didUpdateWidget(SceneBackdrop old) {
     super.didUpdateWidget(old);
@@ -444,12 +776,19 @@ class _SceneBackdropState extends State<SceneBackdrop> with _EngineClient {
   }
 
   @override
+  void dispose() {
+    _placedIn?.unplace(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final e = engine;
+    final shown = TickerMode.valuesOf(context).enabled;
     return IgnorePointer(
       child: LayoutBuilder(builder: (context, box) {
-        e.layout(box.biggest, dpr);
+        _place(shown, box.biggest, dpr);
         return RepaintBoundary(child: CustomPaint(size: box.biggest, painter: _ScenePainter(e, widget.theme, widget.scrim)));
       }),
     );
@@ -497,59 +836,25 @@ class _StripPainter extends CustomPainter {
   bool shouldRepaint(_StripPainter old) => old.engine != engine || old.theme != theme;
 }
 
-/// A still of the scene (Settings' theme cards).
-class ScenePreview extends StatefulWidget {
-  const ScenePreview({super.key, required this.theme, required this.make});
+/// A still of the scene (Settings' theme cards): a ready-made picture.
+///
+/// Settings is built when the app opens, whatever the theme, so nothing
+/// here may set up a scene or load its shader: compiling them all can keep
+/// the graphics thread of a Windows PC busy for a long time. The pictures
+/// are drawn by test/scene_cards_test.dart.
+class ScenePreview extends StatelessWidget {
+  const ScenePreview({super.key, required this.theme});
 
   final StarTheme theme;
-  final Scene Function() make;
+
+  static String asset(String id) => 'assets/cards/$id.jpg';
 
   @override
-  State<ScenePreview> createState() => _ScenePreviewState();
-}
-
-class _ScenePreviewState extends State<ScenePreview> {
-  late final Scene _scene = widget.make();
-  ui.FragmentProgram? _program;
-
-  @override
-  void initState() {
-    super.initState();
-    final asset = _scene.shader;
-    if (asset != null) {
-      _program = SceneShaders.ready(asset);
-      if (_program == null) {
-        SceneShaders.load(asset).then((p) {
-          if (mounted && p != null) setState(() => _program = p);
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _StillPainter(_scene, widget.theme, _program)));
-  }
-}
-
-class _StillPainter extends CustomPainter {
-  _StillPainter(this.scene, this.theme, this.program);
-
-  final Scene scene;
-  final StarTheme theme;
-  final ui.FragmentProgram? program;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final f = SceneFrame.preview();
-    scene.step(f, size);
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    paintSceneStill(canvas, size, scene, f, theme, program: program);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_StillPainter old) => old.program != program || old.theme != theme;
+  Widget build(BuildContext context) => Image.asset(
+        asset(theme.id),
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
+        errorBuilder: (context, _, _) => const SizedBox.expand(),
+      );
 }

@@ -33,6 +33,7 @@ import 'services/auto_lyrics.dart';
 import 'services/youtube_search.dart';
 import 'services/youtube_tracks.dart';
 import 'theme/palette.dart';
+import 'widgets/drift_snow.dart';
 import 'widgets/clay.dart';
 import 'widgets/nav.dart';
 import 'widgets/panels.dart' show loadLyrics;
@@ -333,7 +334,7 @@ class _StarloomAppState extends State<StarloomApp> with WidgetsBindingObserver {
               child: TapFx(
                 child: UiFx(
                   player: AppScope.of(context).player,
-                  child: Stack(fit: StackFit.expand, children: [child!, const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
+                  child: Stack(fit: StackFit.expand, children: [child!, if (Clay.current.trim == Trim.drift) DriftOverlay.now(), const UpdateBanner(), const PartyYouTubeOverlay(), const PartyBanner()]),
                 ),
               ),
             ),

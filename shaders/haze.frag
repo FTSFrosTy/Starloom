@@ -51,11 +51,15 @@ float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash(i);
-  float b = hash(i + vec2(1.0, 0.0));
-  float c = hash(i + vec2(0.0, 1.0));
-  float d = hash(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  // hash() of the four corners at once.
+  vec4 x = fract((i.x + vec4(0.0, 1.0, 0.0, 1.0)) * 0.1031);
+  vec4 y = fract((i.y + vec4(0.0, 0.0, 1.0, 1.0)) * 0.1031);
+  vec4 xx = x + 33.33, yy = y + 33.33;
+  vec4 s = vec4(dot(vec3(x.x, y.x, x.x), vec3(yy.x, xx.x, xx.x)), dot(vec3(x.y, y.y, x.y), vec3(yy.y, xx.y, xx.y)),
+      dot(vec3(x.z, y.z, x.z), vec3(yy.z, xx.z, xx.z)), dot(vec3(x.w, y.w, x.w), vec3(yy.w, xx.w, xx.w)));
+  vec4 h = fract(((x + s) + (y + s)) * (x + s));
+  h.xy = mix(h.xz, h.yw, u.x);
+  return mix(h.x, h.y, u.y);
 }
 
 const mat2 ROT = mat2(0.80, 0.60, -0.60, 0.80);
@@ -333,8 +337,13 @@ void main() {
   col += mix(ambCol * 1.8, flashCol * 0.5, 0.4) * shD * 0.26;
 
   // Smoke rings from the kicks.
-  vec2 rg = smokeRing(pr, uRing0, uRingT.x, uRingS.x, uRingE.x, t) + smokeRing(pr, uRing1, uRingT.y, uRingS.y, uRingE.y, t)
-          + smokeRing(pr, uRing2, uRingT.z, uRingS.z, uRingE.z, t) + smokeRing(pr, uRing3, uRingT.w, uRingS.w, uRingE.w, t);
+  // (One call in a loop: Direct3D's shader compiler pastes in every call.)
+  vec2 rg = vec2(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec4 R = i < 2 ? (i == 0 ? uRing0 : uRing1) : (i == 2 ? uRing2 : uRing3);
+    vec4 pick = vec4(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0, i == 3 ? 1.0 : 0.0);
+    rg += smokeRing(pr, R, dot(uRingT, pick), dot(uRingS, pick), dot(uRingE, pick), t);
+  }
   float rD = clamp(rg.x, 0.0, 1.0);
   if (rD > 0.002) {
     float rl = rg.y / max(rg.x, 1e-3);

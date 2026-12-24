@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/palette.dart';
+import 'drift_snow.dart';
+import 'trim_filigree.dart';
 
 /// The stop-motion clock. Real claymation is shot "on twos" (12 frames a
 /// second), so every animated clay thing steps on this shared 12 fps beat
@@ -452,13 +454,16 @@ class ClayBox extends StatelessWidget {
     final trim = Clay.current.trim;
     Widget slab(int frame) => DecoratedBox(
           decoration: _SculptDecoration(kind, kind.asset(frame + seed.abs() % 3), tint, depth),
-          child: trim == Trim.none
+          child: trim == Trim.none || trim == Trim.drift
               ? Padding(padding: padding, child: child)
-              : CustomPaint(foregroundPainter: TrimPainter(trim, kind.index, seed), child: Padding(padding: padding, child: child)),
+              : CustomPaint(
+                  painter: trim == Trim.filigree ? EnamelPainter(c, TrimPainter.radiusOf(kind.index), panel: kind == _Sculpt.panel) : null,
+                  foregroundPainter: TrimPainter(trim, kind.index, seed),
+                  child: Padding(padding: padding, child: child)),
         );
-    if (!boil) return RepaintBoundary(child: slab(0));
+    final piece = boil ? ListenableBuilder(listenable: StopMotion.instance, builder: (context, _) => slab(StopMotion.instance.frame ~/ 2)) : slab(0);
     return RepaintBoundary(
-      child: ListenableBuilder(listenable: StopMotion.instance, builder: (context, _) => slab(StopMotion.instance.frame ~/ 2)),
+      child: trim == Trim.drift ? DriftSlab(shape: kind.index, scaleFor: kind.scaleFor, seed: seed, depth: depth, child: piece) : piece,
     );
   }
 
@@ -510,7 +515,10 @@ class TrimPainter extends CustomPainter {
   final int shape;
   final int seed;
 
-  double _radius(Size s) => switch (shape) {
+  double _radius(Size s) => radiusOf(shape)(s);
+
+  /// How round a piece of this [shape] is at a size.
+  static double Function(Size) radiusOf(int shape) => (s) => switch (shape) {
         0 => s.shortestSide / 2,
         1 => s.height / 2,
         _ => (s.shortestSide * 0.24).clamp(14.0, 64.0) * 0.8,
@@ -534,7 +542,7 @@ class TrimPainter extends CustomPainter {
     }
 
     switch (trim) {
-      case Trim.none:
+      case Trim.none || Trim.drift:
         return;
       case Trim.brass:
         canvas.drawRRect(
@@ -618,6 +626,9 @@ class TrimPainter extends CustomPainter {
         canvas.drawPath(cap.shift(const Offset(0, 1)), Paint()..color = const Color(0xFF7A8AA8).withValues(alpha: 0.35));
         canvas.drawPath(cap, Paint()..shader = ui.Gradient.linear(const Offset(0, -4), const Offset(0, 8), const [Color(0xFFFFFFFF), Color(0xFFDDE8F6)]));
         canvas.restore();
+      case Trim.filigree:
+        // Panels have theirs under what they hold (EnamelPainter).
+        if (!big) paintFiligree(canvas, size, r, big: false);
     }
   }
 
