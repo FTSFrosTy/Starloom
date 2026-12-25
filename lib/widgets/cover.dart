@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/app_scope.dart';
 import '../theme/palette.dart';
 import 'clay.dart';
+import 'soft_shadow.dart';
 
 /// Album art thumbnail, or a clay pebble when the song has none.
 class Cover extends StatelessWidget {
@@ -24,10 +25,11 @@ class Cover extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(r),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: size * 0.08, offset: Offset(0, size * 0.04))],
+      child: CustomPaint(
+        painter: SoftShadowPainter(
+          radius: r,
+          shadow: BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: size * 0.08, offset: Offset(0, size * 0.04)),
+          dpr: dpr,
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(r),

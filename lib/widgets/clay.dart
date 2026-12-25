@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/palette.dart';
 import 'drift_snow.dart';
+import 'soft_shadow.dart';
 import 'trim_filigree.dart';
 
 /// The stop-motion clock. Real claymation is shot "on twos" (12 frames a
@@ -182,12 +183,7 @@ void paintGlass(Canvas canvas, Rect rect, Color color, {double radius = 14, doub
   final r = math.min(radius, rect.shortestSide / 2);
   final rr = RRect.fromRectAndRadius(rect, Radius.circular(r));
   if (depth > 0) {
-    canvas.drawRRect(
-      rr.shift(Offset(0, depth * 0.5)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.45)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, depth * 0.7),
-    );
+    SoftShadow.drawRRect(canvas, rr.shift(Offset(0, depth * 0.5)), Colors.black.withValues(alpha: 0.45), depth * 0.7, dpr: _screenDpr());
   }
   canvas.drawRRect(
     rr,
@@ -246,11 +242,12 @@ void paintLiquid(Canvas canvas, Rect rect, Color color, {double radius = 20, dou
   final rr = RRect.fromRectAndRadius(rect, Radius.circular(r));
   final lit = _vivid(color);
   if (depth > 0) {
-    canvas.drawRRect(
+    SoftShadow.drawRRect(
+      canvas,
       lit ? rr : rr.shift(Offset(0, depth * 0.4)),
-      Paint()
-        ..color = lit ? color.withValues(alpha: 0.38 * (1 - pressed * 0.4)) : Colors.black.withValues(alpha: 0.3 * (1 - pressed * 0.4))
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, lit ? math.min(depth * 1.2 + 3, 14) : math.min(depth * 1.1, 16)),
+      lit ? color.withValues(alpha: 0.38 * (1 - pressed * 0.4)) : Colors.black.withValues(alpha: 0.3 * (1 - pressed * 0.4)),
+      lit ? math.min(depth * 1.2 + 3, 14) : math.min(depth * 1.1, 16),
+      dpr: _screenDpr(),
     );
   }
   final body = Color.lerp(color, Colors.black, pressed * 0.14)!;
@@ -688,12 +685,9 @@ class _SculptPainter extends BoxPainter {
         _Sculpt.pill => size.height / 2,
         _Sculpt.panel => 72 / scale * 0.8,
       };
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect.shift(Offset(0, d.depth * 0.55)).deflate(1), Radius.circular(r)),
-        Paint()
-          ..color = Colors.black.withValues(alpha: 0.42)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, d.depth * 0.55),
-      );
+      SoftShadow.drawRRect(canvas, RRect.fromRectAndRadius(rect.shift(Offset(0, d.depth * 0.55)).deflate(1), Radius.circular(r)),
+          Colors.black.withValues(alpha: 0.42), d.depth * 0.55,
+          dpr: configuration.devicePixelRatio ?? _screenDpr());
     }
     _painter!.paint(canvas, rect, null, configuration);
   }
@@ -1450,4 +1444,10 @@ class _ProgressLinePainter extends CustomPainter {
 double sheetBottomSpace(BuildContext context) {
   final keyboard = MediaQuery.viewInsetsOf(context).bottom;
   return math.max(keyboard, MediaQuery.viewPaddingOf(context).bottom);
+}
+
+/// The window's pixels per logical pixel, for painters that aren't told.
+double _screenDpr() {
+  final views = ui.PlatformDispatcher.instance.views;
+  return views.isEmpty ? 1.0 : views.first.devicePixelRatio;
 }
