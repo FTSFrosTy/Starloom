@@ -71,8 +71,9 @@ def main() -> None:
     with open(sys.argv[4], encoding="utf-8", errors="replace") as f:
         commits = [clean(l) for l in f if l.strip()]
 
-    # Skip noise like merge commits and "wip".
-    commits = [c for c in commits if not re.match(r"(?i)^(merge|wip\b|fixup!|squash!)", c)]
+    # Skip noise like merge commits and "wip", and build/test work ("CI: ...",
+    # "Tests: ...") that means nothing to people reading What's new.
+    commits = [c for c in commits if not re.match(r"(?i)^(merge|wip\b|fixup!|squash!|(ci|build|tests?)\s*:)", c)]
     seen = set()
     commits = [c for c in commits if not (c in seen or seen.add(c))][:40]
     if not commits:
