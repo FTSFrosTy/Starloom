@@ -913,6 +913,7 @@ class FrostPaneScene extends Scene {
   }
 
   double _creep = 1;
+  bool _blurTurn = false;
 
   /// Makes and refreshes every picture the shader reads. [target] is the
   /// shader's own size in pixels.
@@ -943,12 +944,19 @@ class FrostPaneScene extends Scene {
     }
 
     _live = _sized(_live, _picture(w, h, (c, s) => _paintLive(c, s, f.time)));
-    _mid = _sized(_mid, _picture(w2, h2, (c, s) => _paintMid(c, s, f.time)));
-    final sigma = math.max(0.4, math.min(w4, h4) * 0.020);
-    _haze = _sized(
-        _haze,
-        _picture(w4, h4,
-            (c, s) => _blit(c, _mid!, s, Paint()..filterQuality = ui.FilterQuality.low..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp))));
+    // The out-of-focus copies (the street through thicker frost, and the
+    // haze) change every other picture: they're blurred, so 30 updates a
+    // second look the same, and each picture costs the graphics card about
+    // half as much.
+    _blurTurn = !_blurTurn;
+    if (_mid == null || _haze == null || stale || _blurTurn || _mid!.width != w2 || _haze!.width != w4) {
+      _mid = _sized(_mid, _picture(w2, h2, (c, s) => _paintMid(c, s, f.time)));
+      final sigma = math.max(0.4, math.min(w4, h4) * 0.020);
+      _haze = _sized(
+          _haze,
+          _picture(w4, h4,
+              (c, s) => _blit(c, _mid!, s, Paint()..filterQuality = ui.FilterQuality.low..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp))));
+    }
 
     // The wipe map: only when a step is due or something new was wiped.
     final dr = _fade.floor(), dg = _wetFade.floor(), db = _pileFade.floor();

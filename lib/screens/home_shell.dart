@@ -18,6 +18,7 @@ import '../widgets/nav.dart';
 import '../widgets/panels.dart';
 import '../widgets/ui_fx.dart';
 import '../widgets/scenery.dart';
+import '../widgets/song_position.dart';
 import '../widgets/song_swipe.dart';
 import '../widgets/visualizer.dart';
 import 'eq_screen.dart';
@@ -356,12 +357,11 @@ class _ProgressLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
-      initialData: player.position,
-      builder: (context, snap) {
+    return SongPosition(
+      player: player,
+      builder: (context, pos) {
         final total = player.duration.inMilliseconds;
-        final v = total > 0 ? ((snap.data ?? Duration.zero).inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
+        final v = total > 0 ? (pos.inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
         return StageLine(player: player, value: v, inset: 2, width: 4, child: ClayProgressLine(value: v, height: 4));
       },
     );
@@ -549,11 +549,10 @@ class _ScrubberState extends State<Scrubber> {
   @override
   Widget build(BuildContext context) {
     final total = widget.player.duration;
-    return StreamBuilder<Duration>(
-      stream: widget.player.positionStream,
-      initialData: widget.player.position,
-      builder: (context, snap) {
-        final pos = snap.data ?? Duration.zero;
+    return SongPosition(
+      player: widget.player,
+      seconds: true,
+      builder: (context, pos) {
         final totalMs = total.inMilliseconds;
         final frac = _drag ?? (totalMs > 0 ? pos.inMilliseconds / totalMs : 0.0);
         final shown = _drag != null ? Duration(milliseconds: (_drag! * totalMs).round()) : pos;

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starloom/services/storage.dart';
+import 'package:starloom/widgets/song_position.dart';
 
 void main() {
   test('big JSON is encoded and read back the same off the main thread', () async {
@@ -46,5 +47,23 @@ void main() {
     small.add('new');
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(File('${dir.path}/b.log').readAsLinesSync(), ['new']);
+  });
+
+  test('the progress bar redraws only when it would look different', () {
+    const total = Duration(minutes: 4);
+    final steps = SongPosition.stepsFor(600, 1); // half pixels of a 600 px bar
+    expect(steps, 1200);
+    var redraws = 0, last = -1;
+    // The player reports the position ~30 times a second.
+    for (var ms = 0; ms < total.inMilliseconds; ms += 33) {
+      final s = SongPosition.stepOf(Duration(milliseconds: ms), total, steps);
+      if (s != last) redraws++;
+      last = s;
+    }
+    // ~5 a second instead of ~30.
+    expect(redraws, lessThanOrEqualTo(1201));
+    expect(redraws / total.inSeconds, lessThan(5.1));
+    expect(SongPosition.stepOf(Duration.zero, Duration.zero, steps), 0);
+    expect(SongPosition.stepOf(const Duration(minutes: 9), total, steps), steps);
   });
 }

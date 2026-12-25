@@ -615,7 +615,11 @@ class _FramePainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF000000));
     final img = frame.value;
     if (img == null) return;
-    paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
+    // Stretched bigger, plain smoothing looks the same and skips mipmaps.
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    final dpr = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
+    final up = img.width < size.width * dpr * 0.98;
+    paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: up ? FilterQuality.low : FilterQuality.medium);
     // A soft vignette, like an old screen.
     canvas.drawRect(
       Offset.zero & size,

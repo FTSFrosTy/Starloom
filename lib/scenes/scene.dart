@@ -666,7 +666,12 @@ void _paintScene(Canvas canvas, Size size, SceneEngine engine, StarTheme theme) 
   final img = engine.image;
   engine.scene.paintBack(canvas, size, engine.frame, theme);
   if (img != null) {
-    paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
+    // Stretched bigger (the usual case: the shader is drawn smaller than the
+    // window) plain smoothing looks exactly the same as mipmapped smoothing,
+    // and the graphics card doesn't have to build mipmaps for every new
+    // picture.
+    final up = img.width < size.width * engine._dpr * 0.98;
+    paintImage(canvas: canvas, rect: Offset.zero & size, image: img, fit: BoxFit.fill, filterQuality: up ? FilterQuality.low : FilterQuality.medium);
   }
   engine.scene.paintFront(canvas, size, engine.frame, theme);
 }
